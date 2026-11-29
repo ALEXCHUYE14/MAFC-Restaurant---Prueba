@@ -206,6 +206,32 @@ const PAYMENT_METHODS_M = [
 // SVG). Este mapa es SOLO para los botones/tarjetas visuales (JSX).
 const PAYMENT_ICON_SVG = { efectivo: Banknote, tarjeta: CreditCard, yape: Smartphone, plin: Smartphone };
 
+// Logos reales de los métodos de pago (public/pagos/). Tarjeta no tiene logo
+// propio → usa el ícono SVG de siempre. Si una imagen no carga (sin conexión
+// y sin caché), se cae al SVG para no dejar un hueco roto.
+const PAYMENT_ICON_IMG = { efectivo: 'pagos/efectivo.png', yape: 'pagos/yape.png', plin: 'pagos/plin.png' };
+function PayIcon({ method, size = 36 }) {
+  const [broken, setBroken] = useState(false);
+  const src = PAYMENT_ICON_IMG[method];
+  if (!src || broken) {
+    const Icon = PAYMENT_ICON_SVG[method] || Banknote;
+    return (
+      <span style={{ width: size, height: size, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--mist)' }}>
+        <Icon size={Math.round(size * 0.78)} strokeWidth={1.6} />
+      </span>
+    );
+  }
+  const label = (PAYMENT_METHODS_M.find(m => m.key === method) || {}).label || method;
+  return (
+    <img
+      src={src} alt={label} width={size} height={size} draggable={false}
+      className={`pay-ico ${method === 'efectivo' ? 'cash' : 'brand'}`}
+      style={{ width: size, height: size }}
+      onError={() => setBroken(true)}
+    />
+  );
+}
+
 function buildPayStatusM(method) {
   if (method === 'mixto') return 'Pagado - Mixto';
   const found = PAYMENT_METHODS_M.find(m => m.key === method);
@@ -2272,10 +2298,10 @@ function PrinterConfigModal({ onClose }) {
 /* ══════════════════════════════════════════════
    CLOCK
 ══════════════════════════════════════════════ */
-function Clock() {
+function Clock({ plain = false }) {
   const [t,setT] = useState(nowT());
   useEffect(()=>{ const i=setInterval(()=>setT(nowT()),1000); return()=>clearInterval(i); },[]);
-  return <span className="clock-chip">{t}</span>;
+  return plain ? <>{t}</> : <span className="clock-chip">{t}</span>;
 }
 
 /* ══════════════════════════════════════════════
@@ -2801,7 +2827,7 @@ function CartSheet({mesa,items,waiter,zone,btConnected,onClose,onQty,onNote,onSe
                 <div key={r.n} style={{
                   fontSize:10, fontWeight:800, padding:'3px 9px', borderRadius:20,
                   color:ROUND_COLOR[r.status]||'#666',
-                  background:'#fff', border:`1px solid ${ROUND_COLOR[r.status]||'#ccc'}55`,
+                  background:'var(--ink2)', border:`1px solid ${ROUND_COLOR[r.status]||'#ccc'}55`,
                 }}>
                   Ronda {r.n} · {ROUND_LABEL[r.status]||r.status}
                 </div>
@@ -2939,8 +2965,8 @@ function CartSheet({mesa,items,waiter,zone,btConnected,onClose,onQty,onNote,onSe
         <div className="sheet-foot">
           {/* Envases descartables para llevar (precio fijo; no usan stock) */}
           {packaging && items.length > 0 && (packaging.enabled || packaging.count > 0) && (
-            <div style={{display:'flex',alignItems:'center',gap:10,padding:'8px 2px 10px',marginBottom:6,borderBottom:'1px dashed var(--line2)'}}>
-              <ShoppingBag size={16} style={{color:'var(--amber)',flexShrink:0}}/>
+            <div className="pack-box" style={{display:'flex',alignItems:'center',gap:10,padding:'8px 2px 10px',marginBottom:6,borderBottom:'1px dashed var(--line2)'}}>
+              <ShoppingBag size={18} style={{color:'var(--amber)',flexShrink:0}}/>
               <div style={{flex:1,minWidth:0}}>
                 <div style={{fontSize:12.5,fontWeight:800,color:'var(--snow)'}}>Envases para llevar</div>
                 <div style={{fontSize:10.5,color:'var(--fog)'}}>
@@ -3050,7 +3076,7 @@ function MesasScreen({tables,waiter,onSelectTable,selectedTable,orderStatuses}) 
     <div className="screen anim-fadeUp">
       {/* Waiter stats bar */}
       <div className="waiter-bar">
-        <div className="waiter-bar-avatar" style={{background:waiter.bg,color:waiter.color}}>
+        <div className="waiter-bar-avatar av-adapt" style={{background:waiter.bg,color:waiter.color}}>
           {waiter.initial}
         </div>
         <div className="waiter-bar-info">
@@ -3212,29 +3238,20 @@ function MenuScreen({selectedTable,tables,waiter,onAddItem,invMap,customItems,on
   return (
     <div className="screen anim-fadeUp" style={{display:'flex',flexDirection:'column',overflow:'hidden'}}>
       {/* Selected table bar */}
-      <div style={{
-        background:'var(--ink2)',borderBottom:'1px solid var(--line)',
-        padding:'8px 12px',display:'flex',alignItems:'center',gap:10,flexShrink:0
-      }}>
-        <div style={{
-          background:'linear-gradient(135deg,var(--amber3),var(--amber))',
-          color:'#000',fontFamily:'var(--display)',fontSize:13,
-          padding:'4px 12px',borderRadius:20,letterSpacing:'.5px'
-        }}>Mesa {selectedTable}</div>
-        <div style={{fontSize:11,color:'var(--mist)',flex:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{zone} · {waiter.name}</div>
+      <div className="menu-tablebar">
+        <div className="menu-tablebar-info">
+          <div className="menu-tablebar-mesa">Mesa {selectedTable}</div>
+          <div className="menu-tablebar-sub">{zone} · {waiter.name}</div>
+        </div>
         {onScanOrder && (
           <button
+            type="button"
+            className="btn-outline"
             onClick={onScanOrder}
             title="Escanear el QR del pedido del cliente (carta digital)"
-            style={{
-              display:'inline-flex',alignItems:'center',gap:5,flexShrink:0,
-              padding:'5px 10px',borderRadius:20,cursor:'pointer',
-              border:'1px solid var(--amber)',background:'rgba(245,158,11,.1)',
-              color:'var(--amber3)',fontSize:11,fontWeight:800,
-            }}
-          ><ScanLine size={14}/> Escanear</button>
+          ><ScanLine size={18} strokeWidth={1.8}/> Escanear</button>
         )}
-        <div style={{fontFamily:'var(--mono)',fontSize:12,color:'var(--amber)',fontWeight:700,flexShrink:0}}>
+        <div className="menu-tablebar-total">
           {fmt((tables.find(t=>t.id===selectedTable)?.items||[]).reduce((s,i)=>s+i.price*i.qty,0))}
         </div>
       </div>
@@ -3302,8 +3319,14 @@ function MenuScreen({selectedTable,tables,waiter,onAddItem,invMap,customItems,on
                 </div>
                 <div className="mi-right">
                   <div className="mi-price">
-                    {hasVariants(item) && <span style={{fontSize:10,fontWeight:700,color:'var(--fog)'}}>desde </span>}
-                    {fmt(hasVariants(item) ? minVariantPrice(item.variants, item.price) : item.price)}
+                    {(() => {
+                      if (!hasVariants(item)) return fmt(item.price);
+                      // Rango de precios por tamaño: "S/ 25.00 – S/ 35.00"
+                      const vs = normalizeVariants(item.variants);
+                      const lo = minVariantPrice(item.variants, item.price);
+                      const hi = vs.length ? Math.max(...vs.map(v => v.price)) : lo;
+                      return hi > lo ? <>{fmt(lo)} – {fmt(hi)}</> : fmt(lo);
+                    })()}
                   </div>
                   <div className="mi-add">{disabled ? <X size={16} strokeWidth={3}/> : <Plus size={18} strokeWidth={3}/>}</div>
                 </div>
@@ -3383,77 +3406,43 @@ function StatusScreen({tables, waiter, ventasTurno, onGoToTable}) {
   // Métricas del turno — derivadas del estado elevado en App (sin fetch propio)
   const turnoTotalVentas    = (ventasTurno||[]).reduce((s,v) => s + (v.total||0), 0);
   const turnoMesasAtendidas = new Set((ventasTurno||[]).map(v => v.mesa_nro)).size;
-  const turnoEfectivo       = (ventasTurno||[]).filter(v=>v.metodo_pago==='efectivo').reduce((s,v)=>s+(v.total||0),0);
-  const turnoYape           = (ventasTurno||[]).filter(v=>v.metodo_pago==='yape').reduce((s,v)=>s+(v.total||0),0);
+  // Totales por método — Efectivo y Yape siempre; Plin/Tarjeta solo si hubo cobros
+  const turnoPorMetodo      = PAYMENT_METHODS_M
+    .map(m => ({ ...m, total: (ventasTurno||[]).filter(v=>v.metodo_pago===m.key).reduce((s,v)=>s+(v.total||0),0) }))
+    .filter(m => m.total > 0 || m.key === 'efectivo' || m.key === 'yape');
 
   return (
     <div className="screen anim-fadeUp">
       <div className="status-screen">
 
         {/* ── Panel de turno personal ── */}
-        <div style={{
-          background:'linear-gradient(135deg,rgba(245,166,35,.10),rgba(245,166,35,.03))',
-          border:'1px solid rgba(245,166,35,.25)', borderRadius:'var(--r)',
-          padding:'12px 14px', marginBottom:10,
-        }}>
-          <div style={{fontSize:9,fontWeight:800,letterSpacing:2,color:'var(--amber)',
-            textTransform:'uppercase',marginBottom:8}}>
-            Mi turno actual
-          </div>
-          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:6}}>
-            <div style={{textAlign:'center',background:'var(--ink3)',borderRadius:'var(--r2)',padding:'8px 4px'}}>
-              <div style={{fontFamily:'var(--mono)',fontSize:22,fontWeight:700,color:'var(--amber)',lineHeight:1}}>
-                {turnoMesasAtendidas}
-              </div>
-              <div style={{fontSize:8,color:'var(--fog)',textTransform:'uppercase',letterSpacing:1,marginTop:3}}>
-                Mesas atendidas
-              </div>
+        <div className="card-soft">
+          <div className="card-title">Mi turno actual</div>
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8}}>
+            <div className="kpi-box">
+              <div className="kpi-val">{turnoMesasAtendidas}</div>
+              <div className="kpi-lbl">Mesas atendidas</div>
             </div>
-            <div style={{textAlign:'center',background:'var(--ink3)',borderRadius:'var(--r2)',padding:'8px 4px'}}>
-              <div style={{fontFamily:'var(--mono)',fontSize:13,fontWeight:700,color:'var(--amber)',lineHeight:1,marginTop:5}}>
-                {fmt(turnoTotalVentas)}
-              </div>
-              <div style={{fontSize:8,color:'var(--fog)',textTransform:'uppercase',letterSpacing:1,marginTop:3}}>
-                Ventas turno
-              </div>
+            <div className="kpi-box">
+              <div className="kpi-val sm">{fmt(turnoTotalVentas)}</div>
+              <div className="kpi-lbl">Ventas del turno</div>
             </div>
-            <div style={{textAlign:'center',background:'var(--ink3)',borderRadius:'var(--r2)',padding:'8px 4px'}}>
-              <div style={{fontFamily:'var(--mono)',fontSize:22,fontWeight:700,color:'var(--amber)',lineHeight:1}}>
-                {mine.length}
-              </div>
-              <div style={{fontSize:8,color:'var(--fog)',textTransform:'uppercase',letterSpacing:1,marginTop:3}}>
-                Mesas abiertas
-              </div>
+            <div className="kpi-box">
+              <div className="kpi-val">{mine.length}</div>
+              <div className="kpi-lbl">Mesas abiertas</div>
             </div>
           </div>
-          {/* Desglose por método de pago */}
-          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,marginTop:6}}>
-            <div style={{
-              display:'flex',alignItems:'center',gap:7,
-              background:'rgba(46,204,113,.08)',border:'1px solid rgba(46,204,113,.2)',
-              borderRadius:8,padding:'6px 10px',
-            }}>
-              <Banknote size={14} color="#2ecc71" />
-              <div>
-                <div style={{fontFamily:'var(--mono)',fontSize:12,fontWeight:700,color:'var(--emerald)'}}>
-                  {fmt(turnoEfectivo)}
+          {/* Desglose por método de pago (Plin/Tarjeta solo si hubo cobros con ellos) */}
+          <div className="pay-grid" style={{marginTop:10,marginBottom:0}}>
+            {turnoPorMetodo.map(m => (
+              <div key={m.key} className="pay-card tight">
+                <PayIcon method={m.key} size={34}/>
+                <div style={{minWidth:0}}>
+                  <div className="pay-card-val">{fmt(m.total)}</div>
+                  <div className="pay-card-lbl">{m.label}</div>
                 </div>
-                <div style={{fontSize:8,color:'var(--fog)',letterSpacing:1}}>EFECTIVO</div>
               </div>
-            </div>
-            <div style={{
-              display:'flex',alignItems:'center',gap:7,
-              background:'rgba(116,46,255,.08)',border:'1px solid rgba(116,46,255,.2)',
-              borderRadius:8,padding:'6px 10px',
-            }}>
-              <Smartphone size={14} color="#742eff" />
-              <div>
-                <div style={{fontFamily:'var(--mono)',fontSize:12,fontWeight:700,color:'#742eff'}}>
-                  {fmt(turnoYape)}
-                </div>
-                <div style={{fontSize:8,color:'var(--fog)',letterSpacing:1}}>YAPE</div>
-              </div>
-            </div>
+            ))}
           </div>
         </div>
 
@@ -3472,7 +3461,7 @@ function StatusScreen({tables, waiter, ventasTurno, onGoToTable}) {
             <div className="status-card-lbl">Salón ocupado</div>
           </div>
           <div className="status-card">
-            <div className="status-card-val emerald">{30-allOcc.length}</div>
+            <div className="status-card-val emerald">{Math.max(0, tables.length-allOcc.length)}</div>
             <div className="status-card-lbl">Mesas libres</div>
           </div>
         </div>
@@ -3500,9 +3489,9 @@ function StatusScreen({tables, waiter, ventasTurno, onGoToTable}) {
           </>
         )}
         {mine.length === 0 && (
-          <div style={{textAlign:'center',padding:'30px 20px',color:'var(--fog)',fontSize:12}}>
-            <Armchair size={36} strokeWidth={1.5} style={{marginBottom:8,opacity:.4}} />
-            Sin mesas activas a tu cargo
+          <div className="empty-state" style={{padding:'34px 20px'}}>
+            <Armchair size={40} strokeWidth={1.4} style={{opacity:.45}} />
+            <div className="empty-state-sub" style={{fontSize:14.5}}>Sin mesas activas a tu cargo</div>
           </div>
         )}
 
@@ -3946,8 +3935,8 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
       <div className="ticket-box" onClick={e => e.stopPropagation()} style={{maxWidth:320}}>
 
         {/* Header */}
-        <div style={{fontFamily:'var(--display)',fontSize:22,color:'var(--amber)',marginBottom:2,display:'flex',alignItems:'center',gap:7}}>
-          <CreditCard size={19}/> Cobrar Mesa {mesa}
+        <div style={{fontFamily:'var(--display)',fontSize:22,color:'var(--snow)',marginBottom:2,display:'flex',alignItems:'center',gap:8}}>
+          <CreditCard size={20}/> Cobrar Mesa {mesa}
         </div>
         <div style={{fontSize:11,color:'var(--mist)',marginBottom:16}}>
           {zone} · {waiter.name}
@@ -3955,8 +3944,8 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
 
         {/* Total */}
         <div style={{
-          background:'rgba(245,166,35,0.08)', border:'1px solid rgba(245,166,35,0.2)',
-          borderRadius:10, padding:'10px 14px', marginBottom:18,
+          background:'var(--ink3)', border:'1px solid var(--line)',
+          borderRadius:14, padding:'12px 14px', marginBottom:18,
           display:'flex', alignItems:'center', justifyContent:'space-between',
         }}>
           <span style={{fontSize:11,color:'var(--mist)',fontWeight:700,letterSpacing:1}}>
@@ -3964,7 +3953,7 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
             {packTotal > 0 && <span style={{display:'block',fontSize:10,letterSpacing:0,marginTop:2}}>Incluye {packaging.count} envase{packaging.count !== 1 ? 's' : ''}: S/ {packTotal.toFixed(2)}</span>}
             {descTotal > 0 && <span style={{display:'block',fontSize:10,letterSpacing:0,marginTop:2,color:'var(--emerald)'}}>{descuento.label}: −S/ {descTotal.toFixed(2)}</span>}
           </span>
-          <span style={{fontFamily:'var(--display)',fontSize:26,color:'var(--amber)',lineHeight:1}}>
+          <span style={{fontFamily:'var(--display)',fontSize:26,color:'var(--snow)',lineHeight:1,whiteSpace:'nowrap'}}>
             S/ {total.toFixed(2)}
           </span>
         </div>
@@ -3979,18 +3968,14 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
               {PAYMENT_METHODS_M.map(m => (
                 <div
                   key={m.key}
+                  role="button"
+                  aria-pressed={method===m.key}
+                  className={`pay-option ${method===m.key ? 'on' : ''}`}
                   onClick={() => setMethod(m.key)}
-                  style={{
-                    flex:'1 1 40%', padding:'14px 8px', borderRadius:12, cursor:'pointer', textAlign:'center',
-                    border:`2px solid ${method===m.key ? m.color : 'var(--line2)'}`,
-                    background: method===m.key ? m.color + '1a' : 'var(--ink3)',
-                    transition:'all .2s',
-                  }}>
-                  {(() => { const MIcon = PAYMENT_ICON_SVG[m.key]; return <MIcon size={28} strokeWidth={1.75} color={method===m.key ? m.color : 'var(--fog)'} />; })()}
-                  <div style={{fontWeight:800,fontSize:13,marginTop:6,
-                    color: method===m.key ? m.color : 'var(--snow)'}}>
-                    {m.label}
-                  </div>
+                  style={method===m.key ? { borderColor: m.color, boxShadow: `0 0 0 1px ${m.color}` } : undefined}
+                >
+                  <PayIcon method={m.key} size={40}/>
+                  <div className="pay-option-lbl">{m.label}</div>
                 </div>
               ))}
             </div>
@@ -4014,7 +3999,7 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
               {PAYMENT_METHODS_M.map(m => (
                 <div key={m.key} style={{display:'flex',alignItems:'center',gap:10}}>
                   <span style={{width:90,fontSize:12,fontWeight:700,color:'var(--snow)',display:'flex',alignItems:'center',gap:4}}>
-                    {(() => { const MIcon = PAYMENT_ICON_SVG[m.key]; return <MIcon size={14} strokeWidth={2} />; })()} {m.label}
+                    <PayIcon method={m.key} size={20}/> {m.label}
                   </span>
                   <span style={{color:'var(--fog)',fontSize:12}}>S/</span>
                   <input
@@ -4106,7 +4091,7 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
             </div>
             {biz.yapeNumero && (
               <div style={{fontFamily:'var(--mono)',fontSize:22,color:yapeColor,fontWeight:800,letterSpacing:2,display:'flex',alignItems:'center',justifyContent:'center',gap:6}}>
-                <Smartphone size={18}/> {biz.yapeNumero}
+                <PayIcon method="yape" size={24}/> {biz.yapeNumero}
               </div>
             )}
             {biz.yapeTitular && (
@@ -4623,10 +4608,12 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
   }
 
   const total    = ventas.reduce((s,v) => s + (v.total||0), 0);
-  const efectivo = ventas.filter(v => v.metodo_pago === 'efectivo');
-  const yape     = ventas.filter(v => v.metodo_pago === 'yape');
-  const totEfect = efectivo.reduce((s,v) => s + (v.total||0), 0);
-  const totYape  = yape.reduce((s,v) => s + (v.total||0), 0);
+  const porMetodo = PAYMENT_METHODS_M
+    .map(m => {
+      const vs = ventas.filter(v => v.metodo_pago === m.key);
+      return { ...m, count: vs.length, total: vs.reduce((s,v) => s + (v.total||0), 0) };
+    })
+    .filter(m => m.count > 0 || m.key === 'efectivo' || m.key === 'yape');
   const fechaHoy = new Date().toLocaleDateString('es-PE',{weekday:'long',day:'numeric',month:'long'});
   const turnoEs0 = turnoStart.getHours() === 0 && turnoStart.getMinutes() === 0;
   const turnoHora = turnoStart.toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'});
@@ -4636,84 +4623,50 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
       <div style={{padding:'12px 14px 0'}}>
 
         {/* Header identidad del mesero */}
-        <div style={{
-          background:'linear-gradient(135deg,rgba(245,166,35,.12),rgba(245,166,35,.04))',
-          border:'1px solid rgba(245,166,35,.25)', borderRadius:'var(--r)',
-          padding:'14px 16px', marginBottom:14,
-          display:'flex', alignItems:'center', gap:12,
-        }}>
-          <div style={{
-            width:46, height:46, borderRadius:'50%',
-            background:waiter.bg, color:waiter.color,
-            display:'flex', alignItems:'center', justifyContent:'center',
-            fontSize:20, fontWeight:700, flexShrink:0,
-          }}>{waiter.initial}</div>
-          <div style={{flex:1}}>
-            <div style={{fontFamily:'var(--display)',fontSize:17,color:'var(--amber)',letterSpacing:1}}>
-              {waiter.name}
+        <div className="turno-card">
+          <div className="turno-head">
+            <div className="turno-avatar av-adapt" style={{background:waiter.bg, color:waiter.color}}>{waiter.initial}</div>
+            <div style={{flex:1,minWidth:0}}>
+              <div className="turno-name">Turno de {waiter.name}</div>
+              <div className="turno-sub">
+                {fechaHoy} · {turnoEs0 ? 'desde el inicio del día' : `desde las ${turnoHora}`}
+              </div>
             </div>
-            <div style={{fontSize:10,color:'var(--mist)',marginTop:2}}>
-              Reporte de Turno · {fechaHoy}
-            </div>
-            <div style={{fontSize:10,color:'var(--fog)',marginTop:1}}>
-              Turno desde: {turnoEs0 ? 'Inicio del día' : turnoHora}
-            </div>
+            <div className="turno-count">{ventas.length} venta{ventas.length!==1?'s':''}</div>
           </div>
-          <div style={{textAlign:'right'}}>
-            <div style={{fontFamily:'var(--mono)',fontSize:24,color:'var(--amber)',fontWeight:700,lineHeight:1}}>
-              {fmt(total)}
-            </div>
-            <div style={{fontSize:9,color:'var(--fog)',marginTop:3,letterSpacing:1}}>
-              {ventas.length} VENTA{ventas.length!==1?'S':''}
-            </div>
-          </div>
+          <div className="turno-total">{fmt(total)}</div>
         </div>
 
-        {/* Resumen por método de pago */}
-        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:12}}>
-          <div className="status-card" style={{borderLeft:'3px solid var(--emerald)'}}>
-            <div className="status-card-val emerald">{fmt(totEfect)}</div>
-            <div className="status-card-lbl"><Banknote size={11} style={{verticalAlign:-2}} /> Efectivo · {efectivo.length} vta{efectivo.length!==1?'s':''}</div>
-          </div>
-          <div className="status-card" style={{borderLeft:'3px solid #742eff'}}>
-            <div className="status-card-val" style={{color:'#742eff'}}>{fmt(totYape)}</div>
-            <div className="status-card-lbl"><Smartphone size={11} style={{verticalAlign:-2}} /> Yape · {yape.length} vta{yape.length!==1?'s':''}</div>
-          </div>
+        {/* Resumen por método de pago — Efectivo y Yape siempre; Plin/Tarjeta si hubo cobros */}
+        <div className="pay-grid">
+          {porMetodo.map(m => (
+            <div key={m.key} className="pay-card">
+              <PayIcon method={m.key} size={34}/>
+              <div style={{minWidth:0}}>
+                <div className="pay-card-val">{fmt(m.total)}</div>
+                <div className="pay-card-lbl">{m.label} · {m.count} venta{m.count!==1?'s':''}</div>
+              </div>
+            </div>
+          ))}
         </div>
 
         {/* Botones de acción del turno */}
-        <div style={{display:'flex',gap:8,marginBottom:14,flexWrap:'wrap'}}>
-          {/* Generar Reporte */}
+        <div style={{display:'flex',gap:10,marginBottom:14}}>
           <button
+            type="button"
+            className="btn-soft"
             onClick={() => setShowReporte(true)}
             disabled={cerrandoTurno}
-            style={{
-              flex:1, padding:'10px 16px', borderRadius:'var(--r2)',
-              fontWeight:800, fontSize:12,
-              cursor: cerrandoTurno ? 'not-allowed' : 'pointer', transition:'all .2s',
-              border: '1px solid rgba(245,166,35,.4)',
-              background: 'rgba(245,166,35,.10)',
-              color: 'var(--amber)', opacity: cerrandoTurno ? 0.6 : 1,
-              display:'flex', alignItems:'center', justifyContent:'center', gap:6,
-            }}
           >
-            <BarChart3 size={14}/> Generar Reporte
+            <BarChart3 size={18} strokeWidth={1.8}/> Generar reporte
           </button>
-          {/* Cerrar Turno */}
           <button
+            type="button"
+            className="btn-soft danger"
             onClick={abrirModalCierreTurno}
             disabled={cerrandoTurno}
-            style={{
-              flex:1, padding:'10px 16px', borderRadius:'var(--r2)',
-              fontWeight:800, fontSize:12,
-              cursor: cerrandoTurno ? 'not-allowed' : 'pointer', transition:'all .2s',
-              border: '1px solid rgba(230,57,70,.4)',
-              background: cerrandoTurno ? 'rgba(230,57,70,.08)' : 'rgba(230,57,70,.12)',
-              color: '#e63946', opacity: cerrandoTurno ? 0.6 : 1,
-              display:'flex', alignItems:'center', justifyContent:'center', gap:6,
-            }}
           >
-            {cerrandoTurno ? <><Loader2 size={14} style={{animation:'spin .8s linear infinite'}}/> Cerrando turno...</> : <><RotateCw size={14}/> Cerrar Turno</>}
+            {cerrandoTurno ? <><Loader2 size={17} style={{animation:'spin .8s linear infinite'}}/> Cerrando…</> : <><RotateCw size={17} strokeWidth={2}/> Cerrar turno</>}
           </button>
         </div>
 
@@ -4829,7 +4782,7 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
                     background:'rgba(46,204,113,.08)',border:'1px solid rgba(46,204,113,.2)',
                     borderRadius:8,padding:'8px 10px',
                   }}>
-                    <Banknote size={16} color="#2ecc71" />
+                    <PayIcon method="efectivo" size={28}/>
                     <div>
                       <div style={{fontFamily:'var(--mono)',fontSize:13,fontWeight:700,color:'var(--emerald)'}}>
                         S/ {totEfectRpt.toFixed(2)}
@@ -4842,7 +4795,7 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
                     background:'rgba(116,46,255,.08)',border:'1px solid rgba(116,46,255,.2)',
                     borderRadius:8,padding:'8px 10px',
                   }}>
-                    <Smartphone size={16} color="#742eff" />
+                    <PayIcon method="yape" size={28}/>
                     <div>
                       <div style={{fontFamily:'var(--mono)',fontSize:13,fontWeight:700,color:'#742eff'}}>
                         S/ {totYapeRpt.toFixed(2)}
@@ -5001,35 +4954,32 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
 
         {/* Lista de ventas — datos en tiempo real desde estado App */}
         {ventas.length === 0 ? (
-          <div style={{textAlign:'center',padding:'40px 20px',color:'var(--fog)'}}>
-            <BarChart3 size={44} strokeWidth={1.5} style={{opacity:.25,marginBottom:10}} />
-            <div style={{fontSize:13,fontWeight:600}}>Sin ventas en este turno</div>
-            <div style={{fontSize:11,marginTop:5,color:'var(--ghost)'}}>
+          <div className="empty-state">
+            <BarChart3 size={64} strokeWidth={1.2} style={{opacity:.35}} />
+            <div className="empty-state-title">Sin ventas en este turno</div>
+            <div className="empty-state-sub">
               Aquí aparecen las mesas que cobres durante el turno actual
             </div>
           </div>
         ) : (
           <>
-            <div style={{fontSize:9,fontWeight:700,color:'var(--fog)',letterSpacing:1.5,marginBottom:8}}>
-              HISTORIAL DEL TURNO
+            <div style={{fontSize:15,fontWeight:600,color:'var(--snow)',margin:'4px 0 10px'}}>
+              Historial del turno
             </div>
             <div style={{display:'flex',flexDirection:'column',gap:6}}>
               {ventas.map((v,i) => {
                 const isEfect = v.metodo_pago === 'efectivo';
+                const metColor = isEfect ? 'var(--emerald)' : v.metodo_pago === 'yape' ? '#742eff' : v.metodo_pago === 'plin' ? '#0ea5e9' : v.metodo_pago === 'tarjeta' ? '#3b9eff' : 'var(--line2)';
                 const hora = new Date(v.fecha_hora).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'});
                 const productList = (v.items||[]).map(it=>`${it.qty}× ${it.name}`).join(', ');
                 return (
                   <div key={v.id||i} style={{
                     background:'var(--ink2)', border:'1px solid var(--line)',
-                    borderLeft:`3px solid ${isEfect?'var(--emerald)':'#742eff'}`,
-                    borderRadius:10, padding:'10px 12px',
-                    display:'flex', alignItems:'center', gap:10,
+                    borderLeft:`3px solid ${metColor}`,
+                    borderRadius:14, padding:'12px 14px',
+                    display:'flex', alignItems:'center', gap:12,
                   }}>
-                    <div style={{
-                      width:34,height:34,borderRadius:8,flexShrink:0,
-                      background:isEfect?'rgba(46,204,113,.12)':'rgba(116,46,255,.12)',
-                      display:'flex',alignItems:'center',justifyContent:'center',
-                    }}>{isEfect ? <Banknote size={16} color="#2ecc71" /> : <Smartphone size={16} color="#742eff" />}</div>
+                    <PayIcon method={v.metodo_pago} size={34}/>
                     <div style={{flex:1,minWidth:0}}>
                       <div style={{fontSize:12,fontWeight:700,color:'var(--snow)'}}>
                         Mesa {v.mesa_nro} · {v.zona||'General'}
@@ -5041,7 +4991,7 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
                       }}>{productList||'Sin detalle'}</div>
                     </div>
                     <div style={{textAlign:'right',flexShrink:0}}>
-                      <div style={{fontFamily:'var(--mono)',fontSize:14,color:'var(--amber)',fontWeight:700}}>
+                      <div style={{fontSize:15,color:'var(--snow)',fontWeight:700}}>
                         {fmt(v.total)}
                       </div>
                       <div style={{fontSize:9,color:'var(--fog)',marginTop:2}}>{hora}</div>
@@ -7489,66 +7439,81 @@ function App() {
       {/* ── TOPBAR ── */}
       <div className="topbar">
         <div className="tb-brand">
+          <img className="tb-logo" src="img/logo/logo.png" alt="" onError={e => { e.currentTarget.style.visibility = 'hidden'; }}/>
           <div className="tb-titles">
-            <div className="tb-name" title={bizName(bizInfo)}>{bizName(bizInfo).toUpperCase()}</div>
-            <div className="tb-sub">{['App Mesero Pro', bizCity(bizInfo)].filter(Boolean).join(' · ')}</div>
+            <div className="tb-name" title={bizName(bizInfo)}>{bizName(bizInfo)}</div>
+            <div className="tb-sub">{selectedTable ? <>Mesa {selectedTable} · </> : null}<Clock plain/></div>
           </div>
         </div>
         <div className="tb-right">
-          <Clock/>
-          {selectedTable && (
-            <div className="mesa-badge">Mesa {selectedTable}</div>
-          )}
-
-          {/* Chip de notificaciones — indica si las alertas en segundo plano están activas */}
+          {/* Notificaciones — punto verde: activas · rojo: bloqueadas · sin punto: sin pedir */}
           {'Notification' in window && (
-            <div
-              className={`notif-chip ${notifStatus==='granted'?'active':notifStatus==='denied'?'denied':''}`}
+            <button
+              type="button"
+              className="tb-icon"
               onClick={handleNotifRequest}
+              aria-label="Notificaciones"
               title={notifStatus==='granted'?'Notificaciones activas':notifStatus==='denied'?'Notificaciones bloqueadas — toca para ver cómo activarlas':'Toca para activar alertas en segundo plano'}
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
                 <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
                 {notifStatus==='denied' && <line x1="2" y1="2" x2="22" y2="22"/>}
               </svg>
-              {notifStatus==='granted'?'ON':notifStatus==='denied'?'OFF':'?'}
-            </div>
+              {notifStatus==='granted' && <span className="tb-dot ok"/>}
+              {notifStatus==='denied' && <span className="tb-dot err"/>}
+            </button>
           )}
 
-          {/* Botón Impresoras — abre el panel de 1 o más impresoras Bluetooth */}
-          <div
-            className={`bt-chip ${PrinterRegistry.anyConnected()?'on':''}`}
-            onClick={handleOpenPrinters}
-            title="Impresoras Bluetooth"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
-            {(() => {
-              const list = PrinterRegistry.list();
-              const n = list.filter(p => p.connected).length;
-              const tag = list.every(p => p.kind === 'red') ? 'RED' : list.some(p => p.kind === 'red') ? 'IMP' : 'BT';
-              return list.length > 1 ? `${tag} ${n}/${list.length}` : (n ? `${tag} ✓` : tag);
-            })()}
-          </div>
+          {/* Impresoras — abre el panel de 1 o más impresoras (Bluetooth / red) */}
+          {(() => {
+            const list = PrinterRegistry.list();
+            const n = list.filter(p => p.connected).length;
+            const tag = list.every(p => p.kind === 'red') ? 'Red' : list.some(p => p.kind === 'red') ? 'Impresoras' : 'Bluetooth';
+            return (
+              <button
+                type="button"
+                className="tb-icon"
+                onClick={handleOpenPrinters}
+                aria-label="Impresoras"
+                title={`${tag}: ${n}/${list.length} conectada${list.length !== 1 ? 's' : ''}`}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
+                {n > 0 && <span className="tb-dot ok"/>}
+              </button>
+            );
+          })()}
 
-          {/* Botón Modo Oscuro */}
+          {/* Modo claro / oscuro — muestra el modo al que se cambia */}
           <button
+            type="button"
+            className="tb-icon"
             onClick={toggleDark}
+            aria-label="Cambiar tema"
             title={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
-            style={{
-              background:'var(--ink3)', border:'1px solid var(--line2)',
-              borderRadius:'50%', width:34, height:34, minHeight:'unset',
-              display:'flex', alignItems:'center', justifyContent:'center',
-              cursor:'pointer', transition:'all .18s',
-              color:'var(--snow)', flexShrink:0,
-            }}
-          >{darkMode ? <Moon size={16}/> : <Sun size={16}/>}</button>
+          >{darkMode ? <Sun size={21} strokeWidth={1.7}/> : <Moon size={21} strokeWidth={1.7}/>}</button>
 
-          {/* Waiter chip — tap to change */}
-          <div className="waiter-chip" onClick={()=>{ setWaiter(null); persistWaiter(null); }}>
-            <div className="waiter-chip-avatar" style={{background:waiter.bg,color:waiter.color}}>{waiter.initial}</div>
-            <div className="waiter-chip-name">{waiter.name}</div>
-          </div>
+          {/* Ajustes (impresoras / etiquetera) */}
+          <button
+            type="button"
+            className={`tb-icon ${page==='ajustes'?'active':''}`}
+            onClick={()=>setPage('ajustes')}
+            aria-label="Ajustes"
+            title="Ajustes"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            {PrinterRegistry.list().some(p => p.deviceId && !p.connected) && <span className="tb-dot warn"/>}
+          </button>
+
+          {/* Avatar del mesero — tocar para cambiar de mesero (igual que antes) */}
+          <button
+            type="button"
+            className="tb-avatar av-adapt"
+            style={{background:waiter.bg,color:waiter.color}}
+            onClick={()=>{ setWaiter(null); persistWaiter(null); }}
+            aria-label={`Mesero: ${waiter.name}. Cambiar mesero`}
+            title={`${waiter.name} · toca para cambiar de mesero`}
+          >{waiter.initial}</button>
         </div>
       </div>
 
@@ -7559,7 +7524,6 @@ function App() {
           {id:'menu',label:'Menú',icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="M9 12h6M9 16h4"/></svg>,badge:null},
           {id:'status',label:'Estado',icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>,badge:tables.filter(t=>t.waiterId===waiter.id&&t.occupied).length||null},
           {id:'turno',label:'Turno',icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M6 7h4M6 11h8M6 15h2"/></svg>,badge:null},
-          {id:'ajustes',label:'Ajustes',icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>,badge:PrinterRegistry.list().some(p => p.deviceId && !p.connected) ? '!' : null},
         ].map(t=>(
           <div key={t.id} className={`nav-tab ${page===t.id?'active':''}`} onClick={()=>setPage(t.id)}>
             {t.badge!=null && (t.badge==='!' || t.badge>0) && <div className="tab-badge">{t.badge}</div>}
@@ -7625,11 +7589,11 @@ function App() {
 
       {/* ── FOOTER ── */}
       <div className="app-footer">
-        <span className="footer-brand" style={{display:'flex',alignItems:'center',gap:5}}>
-          <img src="img/logo/logo.png" alt="" style={{width:16,height:16,objectFit:'contain',borderRadius:'50%'}}/>
+        <span className="footer-brand" style={{display:'flex',alignItems:'center',gap:7}}>
+          <img src="img/logo/logo.png" alt="" style={{width:20,height:20,objectFit:'contain',borderRadius:'50%',background:'#fff'}}/>
           {bizName(bizInfo)}
         </span>
-        {' · '}{[bizAddress(bizInfo), 'App Mesero Pro', `${TABLE_LAYOUT.length} Mesas`].filter(Boolean).join(' · ')}
+        <span className="footer-line">{' · '}{[bizAddress(bizInfo), 'App Mesero Pro', `${TABLE_LAYOUT.length} Mesas`].filter(Boolean).join(' · ')}</span>
       </div>
     </div>
   );
