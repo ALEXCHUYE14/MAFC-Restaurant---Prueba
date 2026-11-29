@@ -302,6 +302,11 @@ img { user-select: none; }
 [data-theme="dark"] [style^="color: rgb(200, 97, 42)"],
 [data-theme="dark"] [style*="; color: rgb(200, 97, 42)"] { color: #E0844E !important; }
 
+/* ── Logos de métodos de pago (PayIcon) ── */
+.pay-ico { display: inline-block; object-fit: contain; flex-shrink: 0; vertical-align: middle; user-select: none; -webkit-user-drag: none; }
+.pay-ico.brand { border-radius: 22%; }
+[data-theme="dark"] .pay-ico.cash { filter: invert(1) brightness(.95); }
+
 /* ── Transición suave al cambiar de tema (clase aplicada brevemente) ── */
 .color-theme-in-transition,
 .color-theme-in-transition * {

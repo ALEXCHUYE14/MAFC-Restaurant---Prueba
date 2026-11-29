@@ -1,3 +1,4 @@
+import PayIcon from '@/components/PayIcon'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DB, DEMO_MODE } from '@/services/supabase'
 import { formatPEN } from '@/utils/currency'
@@ -130,7 +131,7 @@ export default function DayReportPanel() {
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {Object.keys(c.byMethod).length === 0 && <span style={{ fontSize: 12, color: 'var(--fog)' }}>Sin ventas en este día</span>}
                 {Object.entries(c.byMethod).map(([m, v]) => (
-                  <div key={m} style={chip}><span style={{ color: 'var(--fog)' }}>{methodLabel(m)}</span> <strong style={{ color: 'var(--snow)', fontFamily: 'var(--mono)' }}>{formatPEN(v)}</strong></div>
+                  <div key={m} style={chip}><span style={{ color: 'var(--fog)', display: 'inline-flex', alignItems: 'center', gap: 8 }}>{['efectivo', 'yape', 'plin', 'tarjeta'].includes(m) && <PayIcon method={m} size={22} />}{methodLabel(m)}</span> <strong style={{ color: 'var(--snow)', fontFamily: 'var(--mono)' }}>{formatPEN(v)}</strong></div>
                 ))}
               </div>
               {(c.envasesCount > 0 || c.anuladosCount > 0 || c.descuentosCount > 0) && (

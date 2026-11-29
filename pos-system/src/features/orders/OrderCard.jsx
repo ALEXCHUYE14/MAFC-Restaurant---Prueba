@@ -1,3 +1,4 @@
+import PayIcon from '@/components/PayIcon'
 import { useState } from 'react'
 import Badge from '@/components/Badge'
 import { formatPEN } from '@/utils/currency'
@@ -167,7 +168,7 @@ export default function OrderCard({ order, onUpdate, onCancel, compact, role }) 
             borderRadius: 'var(--r3)', padding: '1px 6px',
             display: 'inline-flex', alignItems: 'center', gap: 3,
           }}>
-            {PM_ICONS[payMethod] && (() => { const PmIcon = PM_ICONS[payMethod]; return <PmIcon size={10}/>; })()}
+            {PM_ICONS[payMethod] && <PayIcon method={payMethod} size={14} />}
             {PM_LABELS[payMethod] || payMethod}
           </span>
         )}

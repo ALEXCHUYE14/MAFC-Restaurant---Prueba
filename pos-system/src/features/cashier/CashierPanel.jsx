@@ -1,3 +1,4 @@
+import PayIcon from '@/components/PayIcon'
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react'
 import { useOrders } from '@/features/orders/OrdersContext'
 import { useAuth } from '@/features/auth/AuthContext'
@@ -962,7 +963,7 @@ export default function CashierPanel() {
               borderRadius: 'var(--r2)', padding: '6px 12px',
               display: 'flex', alignItems: 'center', gap: 6,
             }}>
-              {(() => { const PmIcon = PAYMENT_ICONS[pm] || Wallet; return <PmIcon size={14}/>; })()}
+              <PayIcon method={pm} size={26} />
               <div>
                 <div style={{ fontSize: 10, color: 'var(--fog)', textTransform: 'capitalize' }}>{pm}</div>
                 <div style={{ fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--emerald)', fontWeight: 700 }}>

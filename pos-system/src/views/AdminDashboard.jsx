@@ -1,3 +1,4 @@
+import PayIcon from '@/components/PayIcon'
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import { useAuth } from '@/features/auth/AuthContext'
@@ -2226,8 +2227,8 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
                 background: method === m.key ? m.color + '18' : 'var(--ink3)',
                 transition: 'all .2s',
               }}>
-                {(() => { const MIcon = PAYMENT_ICON_SVG[m.key]; return <MIcon size={26} strokeWidth={1.75} color={method === m.key ? m.color : 'var(--fog)'} />; })()}
-                <div style={{ fontWeight: 800, fontSize: 12, marginTop: 5, color: method === m.key ? m.color : 'var(--snow)' }}>
+                <div style={{ display: 'flex', justifyContent: 'center' }}><PayIcon method={m.key} size={38} /></div>
+                <div style={{ fontWeight: 800, fontSize: 12, marginTop: 6, color: method === m.key ? m.color : 'var(--snow)' }}>
                   {m.label}
                 </div>
               </div>
@@ -2257,7 +2258,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
               {PAYMENT_METHODS.map(m => (
                 <div key={m.key} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                   <span style={{ width: 90, fontSize: 12, fontWeight: 700, color: 'var(--snow)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                    {(() => { const MIcon = PAYMENT_ICON_SVG[m.key]; return <MIcon size={13}/>; })()} {m.label}
+                    <PayIcon method={m.key} size={20} /> {m.label}
                   </span>
                   <span style={{ color: 'var(--fog)', fontSize: 12 }}>S/</span>
                   <input
@@ -2340,7 +2341,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
             )}
             {business.yapeNumero && (
               <div style={{ fontFamily: 'var(--mono)', fontSize: 20, color: yapeColor, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                <Smartphone size={17}/> {business.yapeNumero}
+                <PayIcon method="yape" size={24} /> {business.yapeNumero}
               </div>
             )}
             {business.yapeTitular && (
