@@ -272,8 +272,8 @@ export function useTables() {
 
 // ─── Colores de estado — Light Mode Enterprise ───────────────────────────────
 export const TABLE_STATUS_COLORS = {
-  available: { bg: 'rgba(22,163,74,.08)',  border: 'rgba(22,163,74,.25)',  text: '#16A34A', icon: '✓' },
-  occupied:  { bg: 'rgba(220,38,38,.08)', border: 'rgba(220,38,38,.25)',  text: '#DC2626', icon: '●' },
-  reserved:  { bg: 'rgba(37,99,235,.08)', border: 'rgba(37,99,235,.25)',  text: '#2563EB', icon: '◎' },
-  cleaning:  { bg: 'rgba(217,119,6,.08)', border: 'rgba(217,119,6,.25)',  text: '#D97706', icon: '○' },
+  available: { bg: 'var(--ink2)',          border: 'var(--line)',           text: '#2E8B57', icon: '✓' },
+  occupied:  { bg: 'rgba(192,57,43,.08)', border: 'rgba(192,57,43,.25)',  text: '#C0392B', icon: '●' },
+  reserved:  { bg: 'rgba(140,109,44,.08)', border: 'rgba(140,109,44,.25)',  text: '#8C6D2C', icon: '◎' },
+  cleaning:  { bg: 'rgba(181,131,42,.08)', border: 'rgba(181,131,42,.25)',  text: '#B5832A', icon: '○' },
 }

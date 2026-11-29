@@ -1,19 +1,19 @@
 const PRESET = {
-  pending:     { label: 'Pendiente',    bg: 'rgba(217,119,6,.10)',   color: '#92400E', dot: '#D97706'  },
-  in_progress: { label: 'Preparando',   bg: 'rgba(234,88,12,.10)',   color: '#9A3412', dot: '#EA580C'  },
-  ready:       { label: 'Listo',        bg: 'rgba(22,163,74,.10)',   color: '#14532D', dot: '#16A34A'  },
-  served:      { label: 'Servido',      bg: 'rgba(124,58,237,.10)',  color: '#4C1D95', dot: '#7C3AED'  },
-  paid:        { label: 'Pagado',       bg: 'rgba(22,163,74,.10)',   color: '#14532D', dot: '#16A34A'  },
-  available:   { label: 'Disponible',   bg: 'rgba(22,163,74,.10)',   color: '#14532D', dot: '#16A34A'  },
-  occupied:    { label: 'Ocupada',      bg: 'rgba(220,38,38,.10)',   color: '#7F1D1D', dot: '#DC2626'  },
-  reserved:    { label: 'Reservada',    bg: 'rgba(37,99,235,.10)',   color: '#1E3A8A', dot: '#2563EB'  },
-  cleaning:    { label: 'Por Limpiar',  bg: 'rgba(217,119,6,.10)',   color: '#92400E', dot: '#D97706'  },
+  pending:     { label: 'Pendiente',    bg: 'rgba(181,131,42,.10)',   color: '#7A561A', dot: '#B5832A'  },
+  in_progress: { label: 'Preparando',   bg: 'rgba(200,97,42,.10)',   color: '#9A3412', dot: '#C8612A'  },
+  ready:       { label: 'Listo',        bg: 'rgba(46,139,87,.10)',   color: '#1E5C3A', dot: '#2E8B57'  },
+  served:      { label: 'Servido',      bg: 'rgba(116,46,255,.10)',  color: '#4C1D95', dot: '#742EFF'  },
+  paid:        { label: 'Pagado',       bg: 'rgba(46,139,87,.10)',   color: '#1E5C3A', dot: '#2E8B57'  },
+  available:   { label: 'Disponible',   bg: 'rgba(46,139,87,.10)',   color: '#1E5C3A', dot: '#2E8B57'  },
+  occupied:    { label: 'Ocupada',      bg: 'rgba(192,57,43,.10)',   color: '#7F1D1D', dot: '#C0392B'  },
+  reserved:    { label: 'Reservada',    bg: 'rgba(140,109,44,.10)',   color: '#5E4A1C', dot: '#8C6D2C'  },
+  cleaning:    { label: 'Por Limpiar',  bg: 'rgba(181,131,42,.10)',   color: '#7A561A', dot: '#B5832A'  },
 }
 
 export default function Badge({ status, label, color, bg, pulse, small }) {
   const p = PRESET[status] || {}
   const text  = label  || p.label  || status
-  const bg_   = bg     || p.bg     || 'rgba(100,116,139,.10)'
+  const bg_   = bg     || p.bg     || 'rgba(120,113,108,.10)'
   const color_= color  || p.color  || 'var(--mist)'
   const dot   = p.dot  || color_
 

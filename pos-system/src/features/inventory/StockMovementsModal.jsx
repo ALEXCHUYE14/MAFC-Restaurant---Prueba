@@ -14,12 +14,12 @@ import { History, X, Loader2, AlertTriangle, RefreshCw } from 'lucide-react'
    ══════════════════════════════════════════════════════════════════ */
 
 const MOTIVOS = {
-  venta_pos:    { label: 'Venta POS',     color: '#DC2626' },
-  venta_mesero: { label: 'Venta mesero',  color: '#DC2626' },
-  compra:       { label: 'Compra',        color: '#16A34A' },
-  ajuste:       { label: 'Ajuste manual', color: '#D97706' },
-  devolucion:   { label: 'Devuelto (pedido)', color: '#16A34A' },
-  anulacion_compra: { label: 'Compra anulada', color: '#DC2626' },
+  venta_pos:    { label: 'Venta POS',     color: '#C0392B' },
+  venta_mesero: { label: 'Venta mesero',  color: '#C0392B' },
+  compra:       { label: 'Compra',        color: '#2E8B57' },
+  ajuste:       { label: 'Ajuste manual', color: '#B5832A' },
+  devolucion:   { label: 'Devuelto (pedido)', color: '#2E8B57' },
+  anulacion_compra: { label: 'Compra anulada', color: '#C0392B' },
   sistema:      { label: 'Sistema',       color: 'var(--fog)' },
 }
 
@@ -85,13 +85,13 @@ export default function StockMovementsModal({ item = null, onClose }) {
 
   return (
     <div style={{
-      position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15,23,42,.5)',
+      position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(31,29,27,.5)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
     }} onClick={onClose}>
       <div onClick={e => e.stopPropagation()} style={{
         background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16,
         padding: '18px 18px 14px', maxWidth: 560, width: '100%', maxHeight: '88vh',
-        display: 'flex', flexDirection: 'column', boxShadow: '0 20px 60px rgba(15,23,42,.3)',
+        display: 'flex', flexDirection: 'column', boxShadow: '0 20px 60px rgba(31,29,27,.3)',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
           <History size={16} color="var(--amber)" />
@@ -118,8 +118,8 @@ export default function StockMovementsModal({ item = null, onClose }) {
 
         {!missing && !forStaticItem && !loading && !error && (
           <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-            <div style={sumBox}><span style={{ color: '#16A34A', fontWeight: 800 }}>+{resumen.entradas}</span> entradas</div>
-            <div style={sumBox}><span style={{ color: '#DC2626', fontWeight: 800 }}>−{resumen.salidas}</span> salidas</div>
+            <div style={sumBox}><span style={{ color: '#2E8B57', fontWeight: 800 }}>+{resumen.entradas}</span> entradas</div>
+            <div style={sumBox}><span style={{ color: '#C0392B', fontWeight: 800 }}>−{resumen.salidas}</span> salidas</div>
             <div style={sumBox}><span style={{ color: 'var(--snow)', fontWeight: 800 }}>{visible.length}</span> movimientos</div>
           </div>
         )}
@@ -163,7 +163,7 @@ export default function StockMovementsModal({ item = null, onClose }) {
                     </div>
                     <div style={{
                       fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 800, minWidth: 44, textAlign: 'right',
-                      color: delta === null ? 'var(--fog)' : delta > 0 ? '#16A34A' : '#DC2626',
+                      color: delta === null ? 'var(--fog)' : delta > 0 ? '#2E8B57' : '#C0392B',
                     }}>
                       {delta === null ? '—' : delta > 0 ? `+${delta}` : `−${-delta}`}
                     </div>
@@ -181,8 +181,8 @@ export default function StockMovementsModal({ item = null, onClose }) {
 function Notice({ children }) {
   return (
     <div style={{
-      padding: '10px 12px', background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)',
-      borderRadius: 8, fontSize: 11, color: '#D97706', lineHeight: 1.5, display: 'flex', gap: 6,
+      padding: '10px 12px', background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)',
+      borderRadius: 8, fontSize: 11, color: '#B5832A', lineHeight: 1.5, display: 'flex', gap: 6,
     }}>
       <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
       <span>{children}</span>
@@ -202,6 +202,6 @@ const sumBox = {
 function chip(active) {
   return {
     padding: '3px 12px', borderRadius: 14, border: 'none', cursor: 'pointer', fontSize: 11, fontWeight: 700,
-    background: active ? 'var(--amber)' : 'var(--ink3)', color: active ? '#fff' : 'var(--mist)',
+    background: active ? 'var(--primary)' : 'var(--ink3)', color: active ? 'var(--primary-fg)' : 'var(--mist)',
   }
 }

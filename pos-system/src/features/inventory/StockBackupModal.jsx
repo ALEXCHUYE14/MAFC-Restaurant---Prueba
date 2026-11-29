@@ -135,14 +135,14 @@ export default function StockBackupModal({ onClose }) {
                 </span>
               </button>
               <button onClick={() => fileRef.current && fileRef.current.click()} style={{ ...cardBtn }}>
-                <Upload size={20} color="var(--sapphire, #2563EB)" />
+                <Upload size={20} color="var(--sapphire, #8C6D2C)" />
                 <span style={{ flex: 1, textAlign: 'left' }}>
                   <strong style={{ display: 'block', fontSize: 14, color: 'var(--snow)' }}>Importar respaldo</strong>
                   <span style={{ fontSize: 11.5, color: 'var(--fog)' }}>Elige un .zip exportado. Verás una vista previa antes de aplicar.</span>
                 </span>
               </button>
               <div style={{ display: 'flex', gap: 8, fontSize: 11, color: 'var(--fog)', lineHeight: 1.5 }}>
-                <ShieldCheck size={14} style={{ flexShrink: 0, marginTop: 1, color: '#16A34A' }} />
+                <ShieldCheck size={14} style={{ flexShrink: 0, marginTop: 1, color: '#2E8B57' }} />
                 <span>Importar nunca borra productos y conserva el identificador de cada uno, así las mesas abiertas y los QR de la carta siguen funcionando.</span>
               </div>
             </div>
@@ -171,10 +171,10 @@ export default function StockBackupModal({ onClose }) {
                 {backup.exportedAt ? <>del <strong>{new Date(backup.exportedAt).toLocaleString('es-PE')}</strong></> : ''} · {backup.items.length} productos
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-                {stat(<PackagePlus size={16} />, 'NUEVOS', plan.create.length, '#16A34A')}
-                {stat(<RefreshCw size={16} />, 'SE ACTUALIZAN', plan.update.length, '#D97706')}
+                {stat(<PackagePlus size={16} />, 'NUEVOS', plan.create.length, '#2E8B57')}
+                {stat(<RefreshCw size={16} />, 'SE ACTUALIZAN', plan.update.length, '#B5832A')}
                 {stat(<Equal size={16} />, 'SIN CAMBIOS', plan.same.length, 'var(--fog)')}
-                {stat(<ImageIcon size={16} />, 'IMÁGENES', imgCount, 'var(--sapphire, #2563EB)')}
+                {stat(<ImageIcon size={16} />, 'IMÁGENES', imgCount, 'var(--sapphire, #8C6D2C)')}
               </div>
 
               <label style={{
@@ -192,14 +192,14 @@ export default function StockBackupModal({ onClose }) {
               </label>
 
               {imgMissing > 0 && (
-                <div style={{ display: 'flex', gap: 8, fontSize: 11.5, color: '#D97706', marginBottom: 10 }}>
+                <div style={{ display: 'flex', gap: 8, fontSize: 11.5, color: '#B5832A', marginBottom: 10 }}>
                   <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
                   <span>{imgMissing} {imgMissing === 1 ? 'producto no trae' : 'productos no traen'} su imagen en el .zip: conservarán la imagen que tengan hoy.</span>
                 </div>
               )}
 
               {toWrite === 0 ? (
-                <div style={{ display: 'flex', gap: 8, fontSize: 12, color: '#16A34A' }}>
+                <div style={{ display: 'flex', gap: 8, fontSize: 12, color: '#2E8B57' }}>
                   <CheckCircle2 size={15} style={{ flexShrink: 0 }} /> Tu Stock ya coincide con este respaldo. No hay nada que aplicar.
                 </div>
               ) : (
@@ -213,7 +213,7 @@ export default function StockBackupModal({ onClose }) {
 
           {phase === 'done' && result && (
             <div style={{ textAlign: 'center', padding: '14px 4px' }}>
-              <CheckCircle2 size={38} color="#16A34A" />
+              <CheckCircle2 size={38} color="#2E8B57" />
               {result.kind === 'export' ? (
                 <>
                   <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--snow)', marginTop: 10 }}>Respaldo descargado</div>
@@ -222,7 +222,7 @@ export default function StockBackupModal({ onClose }) {
                     Guárdalo en un lugar seguro (Drive, USB o correo).
                   </div>
                   {result.missing.length > 0 && (
-                    <div style={{ fontSize: 11.5, color: '#D97706', marginTop: 10 }}>
+                    <div style={{ fontSize: 11.5, color: '#B5832A', marginTop: 10 }}>
                       Sin imagen descargable: {result.missing.join(', ')}. Sus datos sí están en el respaldo.
                     </div>
                   )}
@@ -234,7 +234,7 @@ export default function StockBackupModal({ onClose }) {
                     {result.created} nuevos · {result.updated} actualizados · {result.same} sin cambios · {result.uploaded} imágenes subidas
                   </div>
                   {result.imageErrors.length > 0 && (
-                    <div style={{ fontSize: 11.5, color: '#D97706', marginTop: 10 }}>
+                    <div style={{ fontSize: 11.5, color: '#B5832A', marginTop: 10 }}>
                       No se pudo subir la imagen de: {result.imageErrors.join(', ')}. Conservan su imagen anterior.
                     </div>
                   )}
@@ -245,7 +245,7 @@ export default function StockBackupModal({ onClose }) {
 
           {phase === 'error' && (
             <div style={{ textAlign: 'center', padding: '14px 4px' }}>
-              <AlertTriangle size={36} color="#DC2626" />
+              <AlertTriangle size={36} color="#C0392B" />
               <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--snow)', marginTop: 10 }}>No se completó la operación</div>
               <div style={{ fontSize: 12, color: 'var(--mist)', marginTop: 6, lineHeight: 1.6 }}>{error}</div>
             </div>

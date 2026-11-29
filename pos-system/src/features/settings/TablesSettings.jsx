@@ -156,7 +156,7 @@ export default function TablesSettings() {
       {missingBase.length > 0 && (
         <div style={{
           marginBottom: 14, padding: '10px 12px', borderRadius: 8, fontSize: 12, lineHeight: 1.5,
-          background: 'rgba(217,119,6,.10)', border: '1px solid rgba(217,119,6,.3)', color: '#D97706',
+          background: 'rgba(181,131,42,.10)', border: '1px solid rgba(181,131,42,.3)', color: '#B5832A',
         }}>
           <div style={{ display: 'flex', gap: 6 }}>
             <AlertTriangle size={13} style={{flexShrink:0, marginTop: 1}}/>
@@ -169,7 +169,7 @@ export default function TablesSettings() {
             onClick={handleCreateBase} disabled={busy}
             style={{
               marginTop: 8, padding: '7px 16px', borderRadius: 'var(--r2)', border: 'none',
-              background: busy ? 'var(--ink3)' : '#D97706', color: busy ? 'var(--fog)' : '#fff',
+              background: busy ? 'var(--ink3)' : '#B5832A', color: busy ? 'var(--fog)' : '#fff',
               fontWeight: 800, fontSize: 12, cursor: busy ? 'not-allowed' : 'pointer',
               display: 'flex', alignItems: 'center', gap: 6,
             }}
@@ -217,7 +217,7 @@ export default function TablesSettings() {
         onClick={handleAdd} disabled={busy}
         style={{
           padding: '9px 20px', borderRadius: 'var(--r2)', border: 'none',
-          background: busy ? 'var(--ink3)' : 'linear-gradient(135deg, #D97706, #B45309)',
+          background: busy ? 'var(--ink3)' : 'linear-gradient(135deg, #B5832A, #94681F)',
           color: busy ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 12,
           cursor: busy ? 'not-allowed' : 'pointer', letterSpacing: .3,
           display: 'flex', alignItems: 'center', gap: 6,
@@ -227,9 +227,9 @@ export default function TablesSettings() {
       {msg && (
         <div style={{
           marginTop: 10, padding: '8px 12px', borderRadius: 8, fontSize: 12, lineHeight: 1.5,
-          background: msg.ok ? 'rgba(22,163,74,.10)' : 'rgba(220,38,38,.10)',
-          border: `1px solid ${msg.ok ? 'rgba(22,163,74,.3)' : 'rgba(220,38,38,.3)'}`,
-          color: msg.ok ? '#16A34A' : '#DC2626',
+          background: msg.ok ? 'rgba(46,139,87,.10)' : 'rgba(192,57,43,.10)',
+          border: `1px solid ${msg.ok ? 'rgba(46,139,87,.3)' : 'rgba(192,57,43,.3)'}`,
+          color: msg.ok ? '#2E8B57' : '#C0392B',
           display: 'flex', alignItems: 'center', gap: 5,
         }}>{!msg.ok && <AlertTriangle size={13}/>}{msg.text}</div>
       )}
@@ -252,7 +252,7 @@ export default function TablesSettings() {
                   background: 'var(--ink3)', border: '1px solid var(--line2)', borderRadius: 10,
                 }}>
                   <div>
-                    <div style={{ fontFamily: 'var(--display)', fontSize: 16, lineHeight: 1, color: libre ? '#16A34A' : '#DC2626' }}>
+                    <div style={{ fontFamily: 'var(--display)', fontSize: 16, lineHeight: 1, color: libre ? '#2E8B57' : '#C0392B' }}>
                       {t.number}
                     </div>
                     <div style={{ fontSize: 9, color: 'var(--fog)', marginTop: 2 }}>{t.zone}{libre ? '' : ' · ocupada'}</div>
@@ -262,7 +262,7 @@ export default function TablesSettings() {
                     title={libre ? 'Quitar mesa' : 'La mesa está ocupada'}
                     style={{
                       width: 26, height: 26, borderRadius: 6, border: '1px solid var(--line2)',
-                      background: 'var(--ink2)', color: '#DC2626',
+                      background: 'var(--ink2)', color: '#C0392B',
                       cursor: busy || !libre ? 'not-allowed' : 'pointer', opacity: libre ? 1 : .4,
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
                     }}
@@ -278,6 +278,6 @@ export default function TablesSettings() {
 }
 
 const chip = color => ({
-  fontSize: 10, fontWeight: 700, color, background: 'rgba(148,163,184,.12)',
+  fontSize: 10, fontWeight: 700, color, background: 'rgba(168,162,158,.12)',
   padding: '3px 10px', borderRadius: 10, whiteSpace: 'nowrap',
 })

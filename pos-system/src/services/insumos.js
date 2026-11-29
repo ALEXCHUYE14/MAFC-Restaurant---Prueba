@@ -29,11 +29,11 @@ export const INSUMO_CATEGORIES = ['Verduras', 'Frutas', 'Carnes', 'Pescados y ma
 
 export const MOV_TYPES = {
   inicial:   { label: 'Stock inicial', color: 'var(--fog)' },
-  compra:    { label: 'Compra',        color: '#16A34A' },
-  conteo:    { label: 'Conteo',        color: '#2563EB' },
-  consumo:   { label: 'Uso',           color: '#D97706' },
-  merma:     { label: 'Merma',         color: '#DC2626' },
-  anulacion: { label: 'Compra anulada', color: '#DC2626' },
+  compra:    { label: 'Compra',        color: '#2E8B57' },
+  conteo:    { label: 'Conteo',        color: '#8C6D2C' },
+  consumo:   { label: 'Uso',           color: '#B5832A' },
+  merma:     { label: 'Merma',         color: '#C0392B' },
+  anulacion: { label: 'Compra anulada', color: '#C0392B' },
 }
 
 // Cantidades con hasta 3 decimales, sin ceros de sobra: 1.5 · 0.25 · 12

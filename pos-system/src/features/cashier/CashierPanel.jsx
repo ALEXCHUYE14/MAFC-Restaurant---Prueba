@@ -476,7 +476,7 @@ export default function CashierPanel() {
         <div style={{
           background: 'var(--ink2)', border: '1px solid var(--line2)',
           borderRadius: 20, padding: '36px 32px', maxWidth: 380, width: '100%',
-          textAlign: 'center', boxShadow: '0 20px 60px rgba(15,23,42,.15)',
+          textAlign: 'center', boxShadow: '0 20px 60px rgba(31,29,27,.15)',
           margin: '0 16px',
         }}>
           <h2 style={{
@@ -519,14 +519,14 @@ export default function CashierPanel() {
             onClick={handleAbrirCaja}
             style={{
               width: '100%', padding: 14, borderRadius: 12, border: 'none',
-              background: 'linear-gradient(135deg, #16A34A, #15803D)',
+              background: 'linear-gradient(135deg, #2E8B57, #247349)',
               color: '#fff', fontSize: 15, fontWeight: 800, cursor: 'pointer',
-              boxShadow: '0 4px 16px rgba(22,163,74,.30)',
+              boxShadow: '0 4px 16px rgba(46,139,87,.30)',
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
               transition: 'all .2s',
             }}
-            onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = '0 6px 20px rgba(22,163,74,.40)' }}
-            onMouseLeave={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = '0 4px 16px rgba(22,163,74,.30)' }}
+            onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = '0 6px 20px rgba(46,139,87,.40)' }}
+            onMouseLeave={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = '0 4px 16px rgba(46,139,87,.30)' }}
           >
             Abrir Turno de Caja
           </button>
@@ -561,14 +561,14 @@ export default function CashierPanel() {
       {showCierre && (
         <div style={{
           position: 'fixed', inset: 0, zIndex: 1000,
-          background: 'rgba(15,23,42,.45)', display: 'flex',
+          background: 'rgba(31,29,27,.45)', display: 'flex',
           alignItems: 'center', justifyContent: 'center', padding: 20,
         }}>
           <div style={{
             background: 'var(--ink2)', border: '1px solid var(--line2)',
             borderRadius: 16, padding: '28px 24px', maxWidth: 360, width: '100%',
             maxHeight: 'calc(100vh - 40px)', overflowY: 'auto', boxSizing: 'border-box',
-            boxShadow: '0 20px 60px rgba(15,23,42,.12)',
+            boxShadow: '0 20px 60px rgba(31,29,27,.12)',
           }}>
             <div style={{ textAlign: 'center', marginBottom: 20 }}>
               <h2 style={{ fontFamily: 'var(--display)', fontSize: 20, color: 'var(--amber)', letterSpacing: 1 }}>
@@ -589,7 +589,7 @@ export default function CashierPanel() {
               <div style={{ fontSize: 10, color: 'var(--fog)', letterSpacing: 1, textTransform: 'uppercase' }}>
                 Total {cierreMsg === 'success' ? 'cerrado' : 'a cerrar'}
               </div>
-              <div style={{ fontFamily: 'var(--display)', fontSize: 30, color: '#16A34A', lineHeight: 1, marginTop: 4 }}>
+              <div style={{ fontFamily: 'var(--display)', fontSize: 30, color: '#2E8B57', lineHeight: 1, marginTop: 4 }}>
                 {formatPEN(modalTotal)}
               </div>
               <div style={{ fontSize: 10, color: 'var(--fog)', marginTop: 4 }}>
@@ -617,7 +617,7 @@ export default function CashierPanel() {
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--mist)', marginBottom: 8 }}>
                 <span>Egresos del día</span>
-                <span style={{ fontFamily: 'var(--mono)', color: '#DC2626' }}>− {formatPEN(modalTotalEgresos)}</span>
+                <span style={{ fontFamily: 'var(--mono)', color: '#C0392B' }}>− {formatPEN(modalTotalEgresos)}</span>
               </div>
               <div style={{
                 borderTop: '1px dashed var(--line2)', paddingTop: 8,
@@ -631,7 +631,7 @@ export default function CashierPanel() {
             </div>
 
             {previewDifiere && (
-              <div style={{ fontSize: 10.5, color: '#D97706', lineHeight: 1.45, marginTop: -8, marginBottom: 12 }}>
+              <div style={{ fontSize: 10.5, color: '#B5832A', lineHeight: 1.45, marginTop: -8, marginBottom: 12 }}>
                 El servidor cuenta {serverPreview.count} pedido(s) cobrado(s) y este panel {paid.length}: incluye cobros
                 de un turno anterior que no se cerró. El cierre usa los montos del servidor.
               </div>
@@ -645,7 +645,7 @@ export default function CashierPanel() {
                     <Loader2 size={12} style={{ animation: 'spin .8s linear infinite' }}/> Verificando pedidos sin cobrar…
                   </div>
                 ) : cierreInfo.source === 'error' ? (
-                  <div style={{ fontSize: 11, color: '#DC2626', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                  <div style={{ fontSize: 11, color: '#C0392B', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <AlertTriangle size={12}/> No se pudo verificar los pedidos sin cobrar.
                     <button onClick={loadCierreInfo} style={{
                       padding: '3px 10px', borderRadius: 14, border: '1px solid var(--line2)', background: 'var(--ink3)',
@@ -654,10 +654,10 @@ export default function CashierPanel() {
                   </div>
                 ) : openOrders && openOrders.length > 0 ? (
                   <div style={{
-                    background: 'rgba(220,38,38,.08)', border: '1px solid rgba(220,38,38,.3)',
+                    background: 'rgba(192,57,43,.08)', border: '1px solid rgba(192,57,43,.3)',
                     borderRadius: 10, padding: '10px 12px',
                   }}>
-                    <div style={{ fontSize: 11.5, fontWeight: 800, color: '#DC2626', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <div style={{ fontSize: 11.5, fontWeight: 800, color: '#C0392B', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
                       <AlertTriangle size={13}/> {openOrders.length} pedido{openOrders.length !== 1 ? 's' : ''} sin cobrar — cóbralos o anúlalos para cerrar
                     </div>
                     <div style={{ maxHeight: 150, overflowY: 'auto' }}>
@@ -678,8 +678,8 @@ export default function CashierPanel() {
                               disabled={!!anulandoId}
                               title="Anular pedido (devuelve el stock)"
                               style={{
-                                padding: '4px 8px', borderRadius: 8, border: '1px solid rgba(220,38,38,.4)',
-                                background: 'transparent', color: '#DC2626', fontSize: 10, fontWeight: 800,
+                                padding: '4px 8px', borderRadius: 8, border: '1px solid rgba(192,57,43,.4)',
+                                background: 'transparent', color: '#C0392B', fontSize: 10, fontWeight: 800,
                                 cursor: anulandoId ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0,
                               }}
                             >{anulandoId === o.id ? <Loader2 size={10} style={{ animation: 'spin .8s linear infinite' }}/> : <Ban size={10}/>} Anular</button>
@@ -699,7 +699,7 @@ export default function CashierPanel() {
                     </div>
                   </div>
                 ) : (
-                  <div style={{ fontSize: 11, color: '#16A34A', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <div style={{ fontSize: 11, color: '#2E8B57', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5 }}>
                     <Check size={12}/> Sin pedidos pendientes de cobro
                   </div>
                 )}
@@ -709,7 +709,7 @@ export default function CashierPanel() {
                   </div>
                 )}
                 {cierreInfo?.source === 'local' && !DEMO_MODE && (
-                  <div style={{ fontSize: 9.5, color: '#D97706', marginTop: 6, lineHeight: 1.4 }}>
+                  <div style={{ fontSize: 9.5, color: '#B5832A', marginTop: 6, lineHeight: 1.4 }}>
                     Ejecuta migracion-cierres-turno.sql para guardar el historial de cierres.
                   </div>
                 )}
@@ -749,7 +749,7 @@ export default function CashierPanel() {
                     </span>
                     <span style={{
                       fontFamily: 'var(--mono)', fontWeight: 800, fontSize: 13,
-                      color: diferenciaCaja === 0 ? 'var(--mist)' : diferenciaCaja > 0 ? '#16A34A' : '#DC2626',
+                      color: diferenciaCaja === 0 ? 'var(--mist)' : diferenciaCaja > 0 ? '#2E8B57' : '#C0392B',
                     }}>
                       {diferenciaCaja > 0 ? '+' : ''}{formatPEN(diferenciaCaja)}
                     </span>
@@ -770,7 +770,7 @@ export default function CashierPanel() {
                 <span style={{ color: 'var(--fog)' }}>Efectivo contado: {formatPEN(cierreResumen.efectivoReal)}</span>
                 <span style={{
                   fontFamily: 'var(--mono)', fontWeight: 800, fontSize: 13,
-                  color: cierreResumen.diferencia === 0 ? 'var(--mist)' : cierreResumen.diferencia > 0 ? '#16A34A' : '#DC2626',
+                  color: cierreResumen.diferencia === 0 ? 'var(--mist)' : cierreResumen.diferencia > 0 ? '#2E8B57' : '#C0392B',
                 }}>
                   {cierreResumen.diferencia > 0 ? '+' : ''}{formatPEN(cierreResumen.diferencia)}
                 </span>
@@ -779,13 +779,13 @@ export default function CashierPanel() {
 
             {cierreMsg === 'success' && (
               <div style={{
-                background: 'rgba(22,163,74,.12)', border: '1px solid rgba(22,163,74,.3)',
+                background: 'rgba(46,139,87,.12)', border: '1px solid rgba(46,139,87,.3)',
                 borderRadius: 8, padding: '10px 14px', fontSize: 12,
-                color: '#16A34A', textAlign: 'center', marginBottom: 14,
+                color: '#2E8B57', textAlign: 'center', marginBottom: 14,
               }}>
                 ✓ Caja cerrada exitosamente. El reporte PDF ha sido generado.
                 {cierreResumen && !cierreResumen.historialGuardado && !DEMO_MODE && (
-                  <div style={{ fontSize: 10.5, color: '#D97706', marginTop: 4 }}>
+                  <div style={{ fontSize: 10.5, color: '#B5832A', marginTop: 4 }}>
                     El cierre no quedó en el historial: ejecuta migracion-cierres-turno.sql.
                   </div>
                 )}
@@ -793,18 +793,18 @@ export default function CashierPanel() {
             )}
             {cierreErr && cierreMsg !== 'success' && (
               <div style={{
-                background: 'rgba(220,38,38,.12)', border: '1px solid rgba(220,38,38,.3)',
+                background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
                 borderRadius: 8, padding: '10px 14px', fontSize: 12,
-                color: '#DC2626', textAlign: 'center', marginBottom: 14,
+                color: '#C0392B', textAlign: 'center', marginBottom: 14,
               }}>
                 ⚠ {cierreErr}
               </div>
             )}
             {cierreMsg === 'error' && !cierreErr && (
               <div style={{
-                background: 'rgba(220,38,38,.12)', border: '1px solid rgba(220,38,38,.3)',
+                background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
                 borderRadius: 8, padding: '10px 14px', fontSize: 12,
-                color: '#DC2626', textAlign: 'center', marginBottom: 14,
+                color: '#C0392B', textAlign: 'center', marginBottom: 14,
               }}>
                 ⚠ Error al cerrar caja. Verifica la conexión e intenta nuevamente.
               </div>
@@ -826,8 +826,8 @@ export default function CashierPanel() {
                     setCajaSession(null)
                   }}
                   style={{
-                    flex: 1, padding: '11px', borderRadius: 10, border: '1px solid rgba(22,163,74,.4)',
-                    background: 'rgba(22,163,74,.12)', color: '#16A34A',
+                    flex: 1, padding: '11px', borderRadius: 10, border: '1px solid rgba(46,139,87,.4)',
+                    background: 'rgba(46,139,87,.12)', color: '#2E8B57',
                     fontSize: 13, fontWeight: 700, cursor: 'pointer',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                   }}
@@ -859,7 +859,7 @@ export default function CashierPanel() {
                     title={cierreBloqueado ? 'Hay pedidos sin cobrar (o aún se están verificando)' : !efectivoRealValido ? 'Ingresa el efectivo real contado para poder cerrar caja' : undefined}
                     style={{
                       flex: 2, padding: '11px', borderRadius: 10, border: 'none',
-                      background: (cierreLoading || !efectivoRealValido || cierreBloqueado) ? 'var(--ink3)' : 'linear-gradient(135deg, #DC2626, #B91C1C)',
+                      background: (cierreLoading || !efectivoRealValido || cierreBloqueado) ? 'var(--ink3)' : 'linear-gradient(135deg, #C0392B, #A4301F)',
                       color: (cierreLoading || !efectivoRealValido || cierreBloqueado) ? 'var(--fog)' : '#fff',
                       fontSize: 13, fontWeight: 800,
                       cursor: (cierreLoading || !efectivoRealValido || cierreBloqueado) ? 'not-allowed' : 'pointer',
@@ -888,15 +888,15 @@ export default function CashierPanel() {
             <p style={{ fontFamily: 'var(--display)', fontSize: 36, color: 'var(--amber)', lineHeight: 1, marginTop: 4 }}>
               {formatPEN(totalRevenue)}
             </p>
-            <p style={{ fontSize: 9, color: '#16A34A', marginTop: 3, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Circle size={7} fill="#16A34A" color="#16A34A"/> Turno desde las {openTime}
+            <p style={{ fontSize: 9, color: '#2E8B57', marginTop: 3, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <Circle size={7} fill="#2E8B57" color="#2E8B57"/> Turno desde las {openTime}
               {cajaSession?.fondoInicial > 0 && ` · Fondo: ${formatPEN(cajaSession.fondoInicial)}`}
             </p>
             {/* Saldo en efectivo disponible en caja ahora mismo — ya descuenta
                 automáticamente cualquier egreso registrado durante el turno. */}
             <p style={{ fontSize: 10, color: 'var(--mist)', marginTop: 4, fontWeight: 700 }}>
               Efectivo disponible en caja:{' '}
-              <span style={{ color: efectivoEsperado >= 0 ? 'var(--snow)' : '#DC2626' }}>
+              <span style={{ color: efectivoEsperado >= 0 ? 'var(--snow)' : '#C0392B' }}>
                 {formatPEN(efectivoEsperado)}
               </span>
               {totalEgresos > 0 && ` (después de ${formatPEN(totalEgresos)} en egresos)`}
@@ -918,9 +918,9 @@ export default function CashierPanel() {
               onClick={() => { setCierreInfo(null); setCierreErr(''); setShowCierre(true) }}
               style={{
                 padding: '8px 14px',
-                background: 'linear-gradient(135deg, rgba(220,38,38,.12), rgba(185,28,28,.08))',
-                border: '1px solid rgba(220,38,38,.35)', borderRadius: 'var(--r2)',
-                color: '#DC2626', fontSize: 11, fontWeight: 800, cursor: 'pointer',
+                background: 'linear-gradient(135deg, rgba(192,57,43,.12), rgba(164,48,31,.08))',
+                border: '1px solid rgba(192,57,43,.35)', borderRadius: 'var(--r2)',
+                color: '#C0392B', fontSize: 11, fontWeight: 800, cursor: 'pointer',
                 display: 'flex', alignItems: 'center', gap: 6, letterSpacing: .5,
               }}
             >
@@ -933,19 +933,19 @@ export default function CashierPanel() {
         {printBanner && (
           <div style={{
             display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            background: 'rgba(22,163,74,.1)', border: '1px solid rgba(22,163,74,.3)',
+            background: 'rgba(46,139,87,.1)', border: '1px solid rgba(46,139,87,.3)',
             borderRadius: 'var(--r2)', padding: '8px 12px', marginBottom: 10,
             animation: 'fadeUp .25s ease forwards',
           }}>
-            <span style={{ fontSize: 12, fontWeight: 700, color: '#16A34A', display: 'flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: '#2E8B57', display: 'flex', alignItems: 'center', gap: 5 }}>
               <Printer size={13}/> {printBanner.msg} — Ticket impreso
             </span>
             <button
               onClick={() => { if (lastPrintRef.current) printReceipt(lastPrintRef.current) }}
               style={{
                 padding: '4px 12px', borderRadius: 20, cursor: 'pointer',
-                background: 'transparent', border: '1px solid rgba(22,163,74,.5)',
-                color: '#16A34A', fontSize: 11, fontWeight: 700,
+                background: 'transparent', border: '1px solid rgba(46,139,87,.5)',
+                color: '#2E8B57', fontSize: 11, fontWeight: 700,
                 display: 'flex', alignItems: 'center', gap: 5,
               }}
             >
@@ -981,8 +981,8 @@ export default function CashierPanel() {
         {/* Contadores */}
         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
           {[
-            { label: 'Por cobrar', val: served.length, color: '#2563EB' },
-            { label: 'Cobrados',   val: paid.length,   color: '#16A34A' },
+            { label: 'Por cobrar', val: served.length, color: '#8C6D2C' },
+            { label: 'Cobrados',   val: paid.length,   color: '#2E8B57' },
           ].map(s => (
             <div key={s.label} style={{
               flex: 1, background: 'var(--ink2)', border: '1px solid var(--line)',
@@ -1010,8 +1010,8 @@ export default function CashierPanel() {
             style={{
               padding: '6px 14px', borderRadius: 20, border: 'none',
               fontWeight: 700, fontSize: 11, cursor: 'pointer', transition: 'all .15s',
-              background: tab === t.key ? 'var(--amber)' : 'var(--ink3)',
-              color: tab === t.key ? '#FFFFFF' : 'var(--mist)',
+              background: tab === t.key ? 'var(--primary)' : 'var(--ink3)',
+              color: tab === t.key ? 'var(--primary-fg)' : 'var(--mist)',
             }}
           >
             {t.label}
@@ -1073,7 +1073,7 @@ function tituloPedido(o) {
 
 // Barra bajo cada venta cobrada: número del comprobante o botón para emitirlo
 function ComprobanteChip({ c, onClick }) {
-  const estado = c ? (ESTADOS[c.estado] || { label: c.estado, color: '#64748B' }) : null
+  const estado = c ? (ESTADOS[c.estado] || { label: c.estado, color: '#78716C' }) : null
   return (
     <button
       onClick={onClick}

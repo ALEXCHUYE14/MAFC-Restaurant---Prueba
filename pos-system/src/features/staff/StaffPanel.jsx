@@ -185,7 +185,7 @@ export default function StaffPanel() {
             style={{
               padding: '6px 14px', borderRadius: 20, cursor: 'pointer',
               border: `1px solid ${range === r.key ? 'var(--amber)' : 'var(--line2)'}`,
-              background: range === r.key ? 'rgba(217,119,6,.12)' : 'transparent',
+              background: range === r.key ? 'rgba(181,131,42,.12)' : 'transparent',
               color: range === r.key ? 'var(--amber)' : 'var(--fog)',
               fontSize: 12, fontWeight: 700,
             }}
@@ -199,9 +199,9 @@ export default function StaffPanel() {
         borderBottom: '1px solid var(--line)', flexShrink: 0, flexWrap: 'wrap',
       }}>
         {[
-          { label: 'Ventas del rango',  val: formatPEN(totalVentasRango), color: '#16A34A' },
+          { label: 'Ventas del rango',  val: formatPEN(totalVentasRango), color: '#2E8B57' },
           { label: 'Pedidos atendidos', val: totalPedidosRango,           color: 'var(--amber)' },
-          { label: 'Meseros con actividad', val: roster.length,          color: '#2563EB' },
+          { label: 'Meseros con actividad', val: roster.length,          color: '#8C6D2C' },
         ].map(s => (
           <div key={s.label} style={{
             flex: '1 1 120px', background: 'var(--ink3)', border: '1px solid var(--line)',
@@ -216,14 +216,14 @@ export default function StaffPanel() {
       {error && (
         <div style={{
           margin: '10px 14px 0', padding: '10px 12px', flexShrink: 0,
-          background: 'rgba(220,38,38,.1)', border: '1px solid rgba(220,38,38,.3)',
-          borderRadius: 8, fontSize: 12, color: '#DC2626', lineHeight: 1.5,
+          background: 'rgba(192,57,43,.1)', border: '1px solid rgba(192,57,43,.3)',
+          borderRadius: 8, fontSize: 12, color: '#C0392B', lineHeight: 1.5,
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
         }}>
           <span style={{display:'flex',alignItems:'center',gap:5}}><AlertTriangle size={13}/> {error}</span>
           <button onClick={load} style={{
-            border: '1px solid rgba(220,38,38,.4)', background: 'transparent',
-            color: '#DC2626', borderRadius: 6, padding: '4px 10px', fontSize: 11,
+            border: '1px solid rgba(192,57,43,.4)', background: 'transparent',
+            color: '#C0392B', borderRadius: 6, padding: '4px 10px', fontSize: 11,
             fontWeight: 700, cursor: 'pointer', flexShrink: 0,
           }}>Reintentar</button>
         </div>
@@ -232,7 +232,7 @@ export default function StaffPanel() {
       {sesiones.length === 0 && !loading && !error && (
         <div style={{
           margin: '10px 14px 0', padding: '9px 12px', flexShrink: 0,
-          background: 'rgba(148,163,184,.10)', border: '1px solid var(--line2)',
+          background: 'rgba(168,162,158,.10)', border: '1px solid var(--line2)',
           borderRadius: 8, fontSize: 11, color: 'var(--fog)', lineHeight: 1.5,
           display: 'flex', gap: 6,
         }}>
@@ -278,13 +278,13 @@ export default function StaffPanel() {
 }
 
 function StaffCard({ waiter, rank, onEvaluate }) {
-  const medalColor = rank === 1 ? '#D97706' : rank === 2 ? '#94A3B8' : rank === 3 ? '#B45309' : null
+  const medalColor = rank === 1 ? '#B5832A' : rank === 2 ? '#A8A29E' : rank === 3 ? '#94681F' : null
   const MedalIcon = rank === 1 ? Trophy : (rank === 2 || rank === 3) ? Medal : null
 
   return (
     <div style={{
       background: 'var(--ink2)', border: '1px solid var(--line)',
-      borderLeft: `3px solid ${rank === 1 ? '#D97706' : 'var(--line2)'}`,
+      borderLeft: `3px solid ${rank === 1 ? '#B5832A' : 'var(--line2)'}`,
       borderRadius: 'var(--r2)', padding: '12px 14px',
     }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
@@ -299,13 +299,13 @@ function StaffCard({ waiter, rank, onEvaluate }) {
           </span>
           {waiter.sesionActiva && (
             <span style={{
-              fontSize: 8, fontWeight: 800, letterSpacing: .5, color: '#16A34A',
-              background: 'rgba(22,163,74,.12)', border: '1px solid rgba(22,163,74,.3)',
+              fontSize: 8, fontWeight: 800, letterSpacing: .5, color: '#2E8B57',
+              background: 'rgba(46,139,87,.12)', border: '1px solid rgba(46,139,87,.3)',
               borderRadius: 10, padding: '2px 7px', flexShrink: 0,
             }}>● EN TURNO</span>
           )}
         </div>
-        <div style={{ fontFamily: 'var(--mono)', fontSize: 16, fontWeight: 800, color: '#16A34A', whiteSpace: 'nowrap' }}>
+        <div style={{ fontFamily: 'var(--mono)', fontSize: 16, fontWeight: 800, color: '#2E8B57', whiteSpace: 'nowrap' }}>
           {formatPEN(waiter.totalVentas)}
         </div>
       </div>
@@ -329,7 +329,7 @@ function StaffCard({ waiter, rank, onEvaluate }) {
         />
         <Metric
           label={`Calificación${waiter.countRating ? ` (${waiter.countRating})` : ''}`}
-          value={waiter.ratingPromedio != null ? <span style={{display:'inline-flex',alignItems:'center',gap:3}}><Star size={12} fill="#D97706" color="#D97706"/> {waiter.ratingPromedio.toFixed(1)}</span> : '—'}
+          value={waiter.ratingPromedio != null ? <span style={{display:'inline-flex',alignItems:'center',gap:3}}><Star size={12} fill="#B5832A" color="#B5832A"/> {waiter.ratingPromedio.toFixed(1)}</span> : '—'}
         />
       </div>
 
@@ -363,10 +363,10 @@ function StarPicker({ value, onChange }) {
           onClick={() => onChange(n)}
           style={{
             background: 'none', border: 'none', cursor: 'pointer',
-            color: n <= value ? '#D97706' : 'var(--line2)', padding: 0, lineHeight: 1,
+            color: n <= value ? '#B5832A' : 'var(--line2)', padding: 0, lineHeight: 1,
             display: 'flex',
           }}
-        ><Star size={24} fill={n <= value ? '#D97706' : 'none'}/></button>
+        ><Star size={24} fill={n <= value ? '#B5832A' : 'none'}/></button>
       ))}
     </div>
   )
@@ -396,7 +396,7 @@ function EvaluationModal({ waiter, evaluadoPor, onClose, onSaved }) {
   return (
     <div
       style={{
-        position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15,23,42,.5)',
+        position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(31,29,27,.5)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
       }}
       onClick={onClose}
@@ -404,7 +404,7 @@ function EvaluationModal({ waiter, evaluadoPor, onClose, onSaved }) {
       <div onClick={e => e.stopPropagation()} style={{
         background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16,
         padding: '22px 20px', maxWidth: 380, width: '100%',
-        boxShadow: '0 20px 60px rgba(15,23,42,.3)',
+        boxShadow: '0 20px 60px rgba(31,29,27,.3)',
       }}>
         <h2 style={{ fontFamily: 'var(--display)', fontSize: 18, color: 'var(--amber)', letterSpacing: 1, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 7 }}>
           <Star size={16}/> Evaluar turno
@@ -435,8 +435,8 @@ function EvaluationModal({ waiter, evaluadoPor, onClose, onSaved }) {
 
         {error && (
           <div style={{
-            background: 'rgba(220,38,38,.12)', border: '1px solid rgba(220,38,38,.3)',
-            borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#DC2626', marginBottom: 12,
+            background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
+            borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#C0392B', marginBottom: 12,
             display: 'flex', alignItems: 'center', gap: 5,
           }}><AlertTriangle size={13}/> {error}</div>
         )}
@@ -451,7 +451,7 @@ function EvaluationModal({ waiter, evaluadoPor, onClose, onSaved }) {
             disabled={saving}
             style={{
               flex: 2, padding: '10px 0', borderRadius: 'var(--r2)', border: 'none',
-              background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #D97706, #B45309)',
+              background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #B5832A, #94681F)',
               color: saving ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 13,
               cursor: saving ? 'not-allowed' : 'pointer',
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,

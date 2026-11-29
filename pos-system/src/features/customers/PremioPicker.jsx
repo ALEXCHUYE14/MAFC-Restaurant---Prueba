@@ -16,7 +16,7 @@ export function premioProducts(menu, categoria) {
 export default function PremioPicker({ products, premioTexto, categoria, onPick, onClose }) {
   return (
     <div onClick={onClose} style={{
-      position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(15,23,42,.45)',
+      position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(31,29,27,.45)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
     }}>
       <div onClick={e => e.stopPropagation()} style={{
@@ -24,7 +24,7 @@ export default function PremioPicker({ products, premioTexto, categoria, onPick,
         width: '100%', maxWidth: 380, maxHeight: 'calc(100vh - 40px)', overflowY: 'auto', boxSizing: 'border-box',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-          <Gift size={16} style={{ color: '#16A34A' }} />
+          <Gift size={16} style={{ color: '#2E8B57' }} />
           <strong style={{ flex: 1, fontSize: 14, color: 'var(--snow)' }}>Canjear: {premioTexto || 'premio'}</strong>
           <button onClick={onClose} aria-label="Cerrar" style={{ border: 'none', background: 'transparent', color: 'var(--fog)', cursor: 'pointer' }}><X size={16} /></button>
         </div>
@@ -32,7 +32,7 @@ export default function PremioPicker({ products, premioTexto, categoria, onPick,
           Elige el producto. Se agrega al pedido a S/ 0.00 (cortesía); cocina lo prepara y el stock se descuenta.
         </div>
         {products.length === 0 ? (
-          <div style={{ fontSize: 12, color: '#D97706' }}>
+          <div style={{ fontSize: 12, color: '#B5832A' }}>
             No hay productos disponibles en la categoría “{categoria}”. Revísalo en Ajustes → Clientes y Fidelidad.
           </div>
         ) : products.map(p => (

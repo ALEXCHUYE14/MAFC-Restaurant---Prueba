@@ -45,8 +45,8 @@ export default function OrderPanel({ role, onPayOrder }) {
                 padding: '6px 12px', borderRadius: 20, border: 'none',
                 fontWeight: 700, fontSize: 11, letterSpacing: .5, whiteSpace: 'nowrap',
                 cursor: 'pointer', transition: 'all .15s', position: 'relative',
-                background: active ? 'var(--amber)' : 'var(--ink3)',
-                color: active ? '#FFFFFF' : 'var(--mist)',
+                background: active ? 'var(--primary)' : 'var(--ink3)',
+                color: active ? 'var(--primary-fg)' : 'var(--mist)',
               }}
             >
               {tabLabel(t)}
@@ -72,9 +72,9 @@ export default function OrderPanel({ role, onPayOrder }) {
         borderBottom: '1px solid var(--line)', flexShrink: 0,
       }}>
         {[
-          { label: 'Pendientes', val: pending.length,     color: '#D97706' },
-          { label: 'En cocina',  val: inProgress.length,  color: '#EA580C' },
-          { label: 'Listos',     val: ready.length,       color: '#2563EB' },
+          { label: 'Pendientes', val: pending.length,     color: '#B5832A' },
+          { label: 'En cocina',  val: inProgress.length,  color: '#C8612A' },
+          { label: 'Listos',     val: ready.length,       color: '#8C6D2C' },
           { label: 'Total hoy',  val: orders.length,      color: 'var(--mist)' },
         ].map(s => (
           <div key={s.label} style={{

@@ -95,7 +95,7 @@ export default function CuponesPanel() {
           <Field label="Solo para (celular/DNI, opcional)"><input value={form.clienteDoc} maxLength={15} inputMode="numeric" onChange={e => set('clienteDoc', e.target.value)} style={input} /></Field>
           <Field label="Descripción"><input value={form.descripcion} maxLength={120} placeholder="Te extrañamos" onChange={e => set('descripcion', e.target.value)} style={input} /></Field>
         </div>
-        {err && <div style={{ fontSize: 12, color: '#DC2626', marginTop: 8 }}>{err}</div>}
+        {err && <div style={{ fontSize: 12, color: '#C0392B', marginTop: 8 }}>{err}</div>}
         <button onClick={create} disabled={saving} style={{ ...btnPrimary, marginTop: 10 }}>
           {saving ? <Loader2 size={13} style={{ animation: 'spin .8s linear infinite' }} /> : <Plus size={13} />} Crear cupón
         </button>
@@ -146,4 +146,4 @@ const card = { background: 'var(--ink2)', border: '1px solid var(--line2)', bord
 const input = { width: '100%', boxSizing: 'border-box', background: 'var(--ink3)', border: '1px solid var(--line2)', borderRadius: 8, padding: '8px 10px', color: 'var(--snow)', fontSize: 13, outline: 'none' }
 const btn = { padding: '6px 11px', borderRadius: 8, border: '1px solid var(--line2)', background: 'var(--ink3)', color: 'var(--mist)', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }
 const btnPrimary = { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg, var(--amber), var(--amber2))', color: '#fff', fontSize: 12, fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }
-const notice = { padding: '10px 12px', background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)', borderRadius: 8, fontSize: 12, color: '#D97706', lineHeight: 1.5, display: 'flex', gap: 6 }
+const notice = { padding: '10px 12px', background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)', borderRadius: 8, fontSize: 12, color: '#B5832A', lineHeight: 1.5, display: 'flex', gap: 6 }

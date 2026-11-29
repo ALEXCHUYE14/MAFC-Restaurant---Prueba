@@ -19,26 +19,26 @@ import {
    ══════════════════════════════════════════════════════════════════ */
 
 const ACTION_META = {
-  price_change:     { label: 'Cambio de precio',  icon: Tag,      color: '#D97706' },
-  caja_open:        { label: 'Apertura de caja',  icon: Unlock,   color: '#16A34A' },
-  caja_close:       { label: 'Cierre de caja',    icon: Lock,     color: '#DC2626' },
-  expense_create:   { label: 'Egreso registrado', icon: Receipt,  color: '#DC2626' },
-  expense_update:   { label: 'Egreso editado',    icon: Pencil,   color: '#D97706' },
-  expense_delete:   { label: 'Egreso eliminado',  icon: Trash2,   color: '#DC2626' },
-  menu_item_create: { label: 'Plato creado',      icon: PlusCircle, color: '#16A34A' },
-  menu_item_update: { label: 'Plato editado',     icon: Pencil,   color: '#D97706' },
-  menu_item_delete: { label: 'Plato eliminado',   icon: Trash2,   color: '#DC2626' },
-  menu_item_hide:   { label: 'Plato ocultado',    icon: EyeOff,   color: '#DC2626' },
-  stock_add:        { label: 'Stock sumado (compra)', icon: PlusCircle, color: '#16A34A' },
-  order_cancel:     { label: 'Pedido anulado',     icon: Trash2,   color: '#DC2626' },
-  kitchen_access_change: { label: 'Acceso de cocina cambiado', icon: KeyRound, color: '#D97706' },
-  cost_change:      { label: 'Cambio de costo',   icon: Tag,      color: '#D97706' },
-  business_config_update: { label: 'Datos del negocio editados', icon: Store, color: '#2563EB' },
-  table_add:         { label: 'Mesas agregadas',    icon: Armchair, color: '#16A34A' },
-  table_remove:      { label: 'Mesa quitada',       icon: Armchair, color: '#DC2626' },
-  waiter_create:     { label: 'Mesero creado',      icon: ChefHat,  color: '#16A34A' },
-  waiter_update:     { label: 'Mesero editado',     icon: ChefHat,  color: '#D97706' },
-  waiter_pin_change: { label: 'PIN de mesero cambiado', icon: KeyRound, color: '#D97706' },
+  price_change:     { label: 'Cambio de precio',  icon: Tag,      color: '#B5832A' },
+  caja_open:        { label: 'Apertura de caja',  icon: Unlock,   color: '#2E8B57' },
+  caja_close:       { label: 'Cierre de caja',    icon: Lock,     color: '#C0392B' },
+  expense_create:   { label: 'Egreso registrado', icon: Receipt,  color: '#C0392B' },
+  expense_update:   { label: 'Egreso editado',    icon: Pencil,   color: '#B5832A' },
+  expense_delete:   { label: 'Egreso eliminado',  icon: Trash2,   color: '#C0392B' },
+  menu_item_create: { label: 'Plato creado',      icon: PlusCircle, color: '#2E8B57' },
+  menu_item_update: { label: 'Plato editado',     icon: Pencil,   color: '#B5832A' },
+  menu_item_delete: { label: 'Plato eliminado',   icon: Trash2,   color: '#C0392B' },
+  menu_item_hide:   { label: 'Plato ocultado',    icon: EyeOff,   color: '#C0392B' },
+  stock_add:        { label: 'Stock sumado (compra)', icon: PlusCircle, color: '#2E8B57' },
+  order_cancel:     { label: 'Pedido anulado',     icon: Trash2,   color: '#C0392B' },
+  kitchen_access_change: { label: 'Acceso de cocina cambiado', icon: KeyRound, color: '#B5832A' },
+  cost_change:      { label: 'Cambio de costo',   icon: Tag,      color: '#B5832A' },
+  business_config_update: { label: 'Datos del negocio editados', icon: Store, color: '#8C6D2C' },
+  table_add:         { label: 'Mesas agregadas',    icon: Armchair, color: '#2E8B57' },
+  table_remove:      { label: 'Mesa quitada',       icon: Armchair, color: '#C0392B' },
+  waiter_create:     { label: 'Mesero creado',      icon: ChefHat,  color: '#2E8B57' },
+  waiter_update:     { label: 'Mesero editado',     icon: ChefHat,  color: '#B5832A' },
+  waiter_pin_change: { label: 'PIN de mesero cambiado', icon: KeyRound, color: '#B5832A' },
 }
 
 const RANGES = [
@@ -157,7 +157,7 @@ export default function AuditPanel() {
             style={{
               padding: '6px 14px', borderRadius: 20, cursor: 'pointer',
               border: `1px solid ${range === r.key ? 'var(--amber)' : 'var(--line2)'}`,
-              background: range === r.key ? 'rgba(217,119,6,.12)' : 'transparent',
+              background: range === r.key ? 'rgba(181,131,42,.12)' : 'transparent',
               color: range === r.key ? 'var(--amber)' : 'var(--fog)',
               fontSize: 12, fontWeight: 700,
             }}
@@ -194,14 +194,14 @@ export default function AuditPanel() {
       {error && (
         <div style={{
           margin: '10px 14px 0', padding: '10px 12px', flexShrink: 0,
-          background: 'rgba(220,38,38,.1)', border: '1px solid rgba(220,38,38,.3)',
-          borderRadius: 8, fontSize: 12, color: '#DC2626', lineHeight: 1.5,
+          background: 'rgba(192,57,43,.1)', border: '1px solid rgba(192,57,43,.3)',
+          borderRadius: 8, fontSize: 12, color: '#C0392B', lineHeight: 1.5,
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
         }}>
           <span style={{display:'flex',alignItems:'center',gap:5}}><AlertTriangle size={13}/> {error}</span>
           <button onClick={load} style={{
-            border: '1px solid rgba(220,38,38,.4)', background: 'transparent',
-            color: '#DC2626', borderRadius: 6, padding: '4px 10px', fontSize: 11,
+            border: '1px solid rgba(192,57,43,.4)', background: 'transparent',
+            color: '#C0392B', borderRadius: 6, padding: '4px 10px', fontSize: 11,
             fontWeight: 700, cursor: 'pointer', flexShrink: 0,
           }}>Reintentar</button>
         </div>
@@ -210,7 +210,7 @@ export default function AuditPanel() {
       {!loading && !error && entries.length === 0 && (
         <div style={{
           margin: '10px 14px 0', padding: '9px 12px', flexShrink: 0,
-          background: 'rgba(148,163,184,.10)', border: '1px solid var(--line2)',
+          background: 'rgba(168,162,158,.10)', border: '1px solid var(--line2)',
           borderRadius: 8, fontSize: 11, color: 'var(--fog)', lineHeight: 1.5,
           display: 'flex', gap: 6,
         }}>

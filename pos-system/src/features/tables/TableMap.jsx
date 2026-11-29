@@ -13,10 +13,10 @@ export default function TableMap({ onSelectTable, selectedId, actionLabel = 'Sel
   const filtered = filter === 'all' ? tables : tables.filter(t => t.status === filter)
 
   const stats = [
-    { label: 'Disponibles', val: available.length, color: '#16A34A' },
-    { label: 'Ocupadas',    val: occupied.length,  color: '#DC2626' },
-    { label: 'Reservadas',  val: reserved.length,  color: '#2563EB' },
-    { label: 'Por Limpiar', val: cleaning.length,  color: '#D97706' },
+    { label: 'Disponibles', val: available.length, color: '#2E8B57' },
+    { label: 'Ocupadas',    val: occupied.length,  color: '#C0392B' },
+    { label: 'Reservadas',  val: reserved.length,  color: '#8C6D2C' },
+    { label: 'Por Limpiar', val: cleaning.length,  color: '#B5832A' },
   ]
 
   return (
@@ -52,8 +52,8 @@ export default function TableMap({ onSelectTable, selectedId, actionLabel = 'Sel
                 padding: '5px 12px', borderRadius: 20, border: 'none',
                 fontWeight: 700, fontSize: 10, letterSpacing: .5, whiteSpace: 'nowrap',
                 cursor: 'pointer', transition: 'all .15s',
-                background: filter === f ? 'var(--amber)' : 'var(--ink3)',
-                color: filter === f ? '#FFFFFF' : 'var(--mist)',
+                background: filter === f ? 'var(--primary)' : 'var(--ink3)',
+                color: filter === f ? 'var(--primary-fg)' : 'var(--mist)',
               }}
             >
               {f === 'all' ? 'Todas' : f.charAt(0).toUpperCase() + f.slice(1)}

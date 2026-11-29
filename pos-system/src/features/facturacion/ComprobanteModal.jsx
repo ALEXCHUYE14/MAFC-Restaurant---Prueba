@@ -15,23 +15,23 @@ import {
 } from './facturacion'
 
 const S = {
-  overlay: { position: 'fixed', inset: 0, background: 'rgba(15,23,42,.55)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 },
-  box: { background: 'var(--ink2, #fff)', color: 'var(--snow, #0f172a)', borderRadius: 16, width: '100%', maxWidth: 360, padding: 18, boxShadow: '0 20px 50px rgba(0,0,0,.25)', maxHeight: '92vh', overflowY: 'auto' },
+  overlay: { position: 'fixed', inset: 0, background: 'rgba(31,29,27,.55)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 },
+  box: { background: 'var(--ink2, #fff)', color: 'var(--snow, #1f1d1b)', borderRadius: 16, width: '100%', maxWidth: 360, padding: 18, boxShadow: '0 20px 50px rgba(0,0,0,.25)', maxHeight: '92vh', overflowY: 'auto' },
   titulo: { fontFamily: 'var(--display)', fontSize: 22, letterSpacing: .5, display: 'flex', alignItems: 'center', gap: 8 },
-  sub: { fontSize: 12, color: 'var(--mist, #475569)', marginTop: 2, marginBottom: 14 },
+  sub: { fontSize: 12, color: 'var(--mist, #57534E)', marginTop: 2, marginBottom: 14 },
   opcion: (activa) => ({
     flex: 1, padding: '12px 6px', borderRadius: 12, cursor: 'pointer', fontWeight: 700, fontSize: 13,
-    border: `2px solid ${activa ? 'var(--amber, #2563eb)' : 'var(--line2, #cbd5e1)'}`,
-    background: activa ? 'var(--amber, #2563eb)' : 'var(--ink3, #f1f5f9)',
-    color: activa ? '#fff' : 'var(--snow, #0f172a)',
+    border: `2px solid ${activa ? 'var(--amber, #8c6d2c)' : 'var(--line2, #ddd9d3)'}`,
+    background: activa ? 'var(--amber, #8c6d2c)' : 'var(--ink3, #f3f2ef)',
+    color: activa ? '#fff' : 'var(--snow, #1f1d1b)',
     display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
   }),
-  label: { fontSize: 11, fontWeight: 700, color: 'var(--mist, #475569)', margin: '10px 0 4px' },
-  input: { width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: '1.5px solid var(--line2, #cbd5e1)', background: 'var(--ink3, #f1f5f9)', color: 'var(--snow, #0f172a)', fontSize: 15 },
-  primario: (off) => ({ width: '100%', marginTop: 14, padding: '13px 0', borderRadius: 12, border: 'none', fontWeight: 800, fontSize: 15, cursor: off ? 'default' : 'pointer', background: off ? 'var(--line2, #cbd5e1)' : 'var(--amber, #2563eb)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }),
-  secundario: { flex: 1, padding: '11px 0', borderRadius: 12, border: '1.5px solid var(--line2, #cbd5e1)', background: 'var(--ink3, #f1f5f9)', color: 'var(--snow, #0f172a)', fontWeight: 700, fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 },
-  texto: { width: '100%', marginTop: 10, padding: '8px 0', border: 'none', background: 'none', color: 'var(--mist, #475569)', fontSize: 13, cursor: 'pointer', textDecoration: 'underline' },
-  error: { marginTop: 12, padding: '10px 12px', borderRadius: 10, background: '#FEF2F2', color: '#B91C1C', fontSize: 13, display: 'flex', gap: 8, alignItems: 'flex-start' },
+  label: { fontSize: 11, fontWeight: 700, color: 'var(--mist, #57534E)', margin: '10px 0 4px' },
+  input: { width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 10, border: '1.5px solid var(--line2, #ddd9d3)', background: 'var(--ink3, #f3f2ef)', color: 'var(--snow, #1f1d1b)', fontSize: 15 },
+  primario: (off) => ({ width: '100%', marginTop: 14, padding: '13px 0', borderRadius: 12, border: 'none', fontWeight: 800, fontSize: 15, cursor: off ? 'default' : 'pointer', background: off ? 'var(--line2, #ddd9d3)' : 'var(--amber, #8c6d2c)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }),
+  secundario: { flex: 1, padding: '11px 0', borderRadius: 12, border: '1.5px solid var(--line2, #ddd9d3)', background: 'var(--ink3, #f3f2ef)', color: 'var(--snow, #1f1d1b)', fontWeight: 700, fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  texto: { width: '100%', marginTop: 10, padding: '8px 0', border: 'none', background: 'none', color: 'var(--mist, #57534E)', fontSize: 13, cursor: 'pointer', textDecoration: 'underline' },
+  error: { marginTop: 12, padding: '10px 12px', borderRadius: 10, background: 'rgba(192,57,43,.08)', color: '#A4301F', fontSize: 13, display: 'flex', gap: 8, alignItems: 'flex-start' },
 }
 
 export default function ComprobanteModal({ sb, orderId, total, titulo, emitidoPor, celular, onClose, onEmitido }) {

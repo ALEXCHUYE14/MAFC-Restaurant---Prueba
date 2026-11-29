@@ -11,11 +11,11 @@ export default function TableCard({ table, onClick, selected, compact }) {
     <button
       onClick={() => onClick?.(table)}
       style={{
-        background: selected ? 'rgba(37,99,235,.08)' : c.bg,
+        background: selected ? 'rgba(140,109,44,.08)' : c.bg,
         border: `2px solid ${selected ? 'var(--amber)' : c.border}`,
         borderRadius: 'var(--r)', padding: compact ? '10px 12px' : '14px 16px',
         cursor: 'pointer', textAlign: 'left', transition: 'all .18s',
-        boxShadow: selected ? '0 0 12px rgba(37,99,235,.15)' : isOccupied ? '0 0 10px rgba(220,38,38,.08)' : 'none',
+        boxShadow: selected ? '0 0 12px rgba(140,109,44,.15)' : isOccupied ? '0 0 10px rgba(192,57,43,.08)' : 'none',
         width: '100%',
       }}
       onMouseEnter={e => { if (!selected) e.currentTarget.style.transform = 'translateY(-2px)' }}

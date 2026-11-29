@@ -21,10 +21,10 @@ import {
    ══════════════════════════════════════════════════════════════════ */
 
 const ESTADO_META = {
-  pendiente:  { label: 'Pendiente',  color: '#D97706', bg: 'rgba(217,119,6,.10)' },
-  confirmada: { label: 'Confirmada', color: '#2563EB', bg: 'rgba(37,99,235,.10)' },
-  completada: { label: 'Completada', color: '#16A34A', bg: 'rgba(22,163,74,.10)' },
-  cancelada:  { label: 'Cancelada',  color: '#94A3B8', bg: 'rgba(148,163,184,.10)' },
+  pendiente:  { label: 'Pendiente',  color: '#B5832A', bg: 'rgba(181,131,42,.10)' },
+  confirmada: { label: 'Confirmada', color: '#8C6D2C', bg: 'rgba(140,109,44,.10)' },
+  completada: { label: 'Completada', color: '#2E8B57', bg: 'rgba(46,139,87,.10)' },
+  cancelada:  { label: 'Cancelada',  color: '#A8A29E', bg: 'rgba(168,162,158,.10)' },
 }
 
 const EMPTY_FORM = { clienteNombre: '', telefono: '', personas: '2', fecha: '', hora: '', mesaNumero: '', notas: '' }
@@ -178,7 +178,7 @@ export default function ReservationsPanel() {
             style={{
               padding: '6px 14px', borderRadius: 20, cursor: 'pointer',
               border: `1px solid ${view === t.key ? 'var(--amber)' : 'var(--line2)'}`,
-              background: view === t.key ? 'rgba(217,119,6,.12)' : 'transparent',
+              background: view === t.key ? 'rgba(181,131,42,.12)' : 'transparent',
               color: view === t.key ? 'var(--amber)' : 'var(--fog)',
               fontSize: 12, fontWeight: 700,
             }}
@@ -188,7 +188,7 @@ export default function ReservationsPanel() {
           onClick={() => { setCliente(null); setShowForm(true) }}
           style={{
             marginLeft: 'auto', padding: '7px 16px', borderRadius: 'var(--r2)', border: 'none',
-            background: 'linear-gradient(135deg, #D97706, #B45309)', color: '#fff',
+            background: 'linear-gradient(135deg, #B5832A, #94681F)', color: '#fff',
             fontWeight: 800, fontSize: 12, cursor: 'pointer',
             display: 'flex', alignItems: 'center', gap: 5,
           }}><PlusCircle size={14}/> Nueva reserva</button>
@@ -197,14 +197,14 @@ export default function ReservationsPanel() {
       {error && (
         <div style={{
           margin: '10px 14px 0', padding: '10px 12px', flexShrink: 0,
-          background: 'rgba(220,38,38,.1)', border: '1px solid rgba(220,38,38,.3)',
-          borderRadius: 8, fontSize: 12, color: '#DC2626', lineHeight: 1.5,
+          background: 'rgba(192,57,43,.1)', border: '1px solid rgba(192,57,43,.3)',
+          borderRadius: 8, fontSize: 12, color: '#C0392B', lineHeight: 1.5,
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
         }}>
           <span style={{display:'flex',alignItems:'center',gap:5}}><AlertTriangle size={13}/> {error}</span>
           <button onClick={load} style={{
-            border: '1px solid rgba(220,38,38,.4)', background: 'transparent',
-            color: '#DC2626', borderRadius: 6, padding: '4px 10px', fontSize: 11,
+            border: '1px solid rgba(192,57,43,.4)', background: 'transparent',
+            color: '#C0392B', borderRadius: 6, padding: '4px 10px', fontSize: 11,
             fontWeight: 700, cursor: 'pointer', flexShrink: 0,
           }}>Reintentar</button>
         </div>
@@ -213,7 +213,7 @@ export default function ReservationsPanel() {
       {!loading && !error && reservas.length === 0 && (
         <div style={{
           margin: '10px 14px 0', padding: '9px 12px', flexShrink: 0,
-          background: 'rgba(148,163,184,.10)', border: '1px solid var(--line2)',
+          background: 'rgba(168,162,158,.10)', border: '1px solid var(--line2)',
           borderRadius: 8, fontSize: 11, color: 'var(--fog)', lineHeight: 1.5,
           display: 'flex', gap: 6,
         }}>
@@ -275,10 +275,10 @@ export default function ReservationsPanel() {
                     {(r.estado === 'pendiente' || r.estado === 'confirmada') && (
                       <>
                         <button onClick={() => handleEstado(r, 'completada')} title="Marcar completada" style={iconBtnStyle}><Flag size={13}/></button>
-                        <button onClick={() => handleEstado(r, 'cancelada')} title="Cancelar" style={{ ...iconBtnStyle, color: '#DC2626' }}><X size={13}/></button>
+                        <button onClick={() => handleEstado(r, 'cancelada')} title="Cancelar" style={{ ...iconBtnStyle, color: '#C0392B' }}><X size={13}/></button>
                       </>
                     )}
-                    <button onClick={() => handleDelete(r)} title="Eliminar" style={{ ...iconBtnStyle, color: '#DC2626' }}><Trash2 size={13}/></button>
+                    <button onClick={() => handleDelete(r)} title="Eliminar" style={{ ...iconBtnStyle, color: '#C0392B' }}><Trash2 size={13}/></button>
                   </div>
                 </div>
               )
@@ -292,7 +292,7 @@ export default function ReservationsPanel() {
       {showForm && (
         <div
           style={{
-            position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15,23,42,.5)',
+            position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(31,29,27,.5)',
             display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
           }}
           onClick={() => !saving && setShowForm(false)}
@@ -300,7 +300,7 @@ export default function ReservationsPanel() {
           <div onClick={e => e.stopPropagation()} style={{
             background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16,
             padding: '22px 20px', maxWidth: 420, width: '100%', maxHeight: '90vh', overflowY: 'auto',
-            boxShadow: '0 20px 60px rgba(15,23,42,.3)',
+            boxShadow: '0 20px 60px rgba(31,29,27,.3)',
           }}>
             <h2 style={{ fontFamily: 'var(--display)', fontSize: 18, color: 'var(--amber)', letterSpacing: 1, marginBottom: 14, display: 'flex', alignItems: 'center', gap: 7 }}>
               <CalendarDays size={16}/> Nueva reserva
@@ -344,8 +344,8 @@ export default function ReservationsPanel() {
 
             {formError && (
               <div style={{
-                background: 'rgba(220,38,38,.12)', border: '1px solid rgba(220,38,38,.3)',
-                borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#DC2626', marginBottom: 12,
+                background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
+                borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#C0392B', marginBottom: 12,
                 display: 'flex', alignItems: 'center', gap: 5,
               }}><AlertTriangle size={13}/> {formError}</div>
             )}
@@ -357,7 +357,7 @@ export default function ReservationsPanel() {
               }}>Cancelar</button>
               <button onClick={handleCreate} disabled={saving} style={{
                 flex: 2, padding: '10px 0', borderRadius: 'var(--r2)', border: 'none',
-                background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #D97706, #B45309)',
+                background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #B5832A, #94681F)',
                 color: saving ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 13,
                 cursor: saving ? 'not-allowed' : 'pointer',
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,

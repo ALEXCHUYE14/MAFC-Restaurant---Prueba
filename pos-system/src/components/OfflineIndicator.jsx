@@ -19,29 +19,29 @@ export default function OfflineIndicator() {
   let bg, border, color, Icon, text
 
   if (!isOnline) {
-    bg     = 'rgba(220,38,38,0.12)'
-    border = 'rgba(220,38,38,0.45)'
-    color  = '#DC2626'
+    bg     = 'rgba(192,57,43,0.12)'
+    border = 'rgba(192,57,43,0.45)'
+    color  = '#C0392B'
     Icon   = WifiOff
     text   = pendingCount > 0
       ? `Sin conexión · ${pendingCount} pedido${pendingCount !== 1 ? 's' : ''} guardado${pendingCount !== 1 ? 's' : ''} localmente`
       : 'Sin conexión · Los pedidos se guardarán localmente'
   } else if (isSyncing || syncStatus === 'syncing') {
-    bg     = 'rgba(217,119,6,0.12)'
-    border = 'rgba(217,119,6,0.45)'
-    color  = '#D97706'
+    bg     = 'rgba(181,131,42,0.12)'
+    border = 'rgba(181,131,42,0.45)'
+    color  = '#B5832A'
     Icon   = RotateCw
     text   = `Sincronizando ${pendingCount > 0 ? pendingCount + ' pedido' + (pendingCount !== 1 ? 's' : '') : 'datos'} con el servidor…`
   } else if (syncStatus === 'done') {
-    bg     = 'rgba(22,163,74,0.12)'
-    border = 'rgba(22,163,74,0.45)'
-    color  = '#16A34A'
+    bg     = 'rgba(46,139,87,0.12)'
+    border = 'rgba(46,139,87,0.45)'
+    color  = '#2E8B57'
     Icon   = Check
     text   = 'Todo sincronizado correctamente'
   } else if (syncStatus === 'error') {
-    bg     = 'rgba(217,119,6,0.12)'
-    border = 'rgba(217,119,6,0.45)'
-    color  = '#D97706'
+    bg     = 'rgba(181,131,42,0.12)'
+    border = 'rgba(181,131,42,0.45)'
+    color  = '#B5832A'
     Icon   = AlertTriangle
     text   = 'Algunos pedidos no se sincronizaron — reintentando al reconectarse'
   } else {

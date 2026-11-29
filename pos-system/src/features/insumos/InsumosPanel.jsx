@@ -93,11 +93,11 @@ export default function InsumosPanel() {
             <button key={v.key} onClick={() => { setView(v.key); if (v.key !== 'movimientos') setHistFor(null) }} style={{
               padding: '7px 14px', borderRadius: 20, border: 'none', cursor: 'pointer', flexShrink: 0,
               fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 6,
-              background: active ? 'var(--amber)' : 'var(--ink3)', color: active ? '#fff' : 'var(--mist)',
+              background: active ? 'var(--primary)' : 'var(--ink3)', color: active ? 'var(--primary-fg)' : 'var(--mist)',
             }}>
               <Icon size={14} /> {v.label}
               {v.key === 'despensa' && bajos.length > 0 && (
-                <span style={{ background: '#DC2626', color: '#fff', borderRadius: 10, padding: '0 6px', fontSize: 10 }}>{bajos.length}</span>
+                <span style={{ background: '#C0392B', color: '#fff', borderRadius: 10, padding: '0 6px', fontSize: 10 }}>{bajos.length}</span>
               )}
             </button>
           )
@@ -182,14 +182,14 @@ function DespensaView({ insumos, activos, bajos, onChanged, onCount, onHistory }
       {/* Resumen */}
       <div style={{ display: 'flex', gap: 8, padding: '10px 14px', borderBottom: '1px solid var(--line)', flexShrink: 0, flexWrap: 'wrap' }}>
         <Stat label="Insumos" val={activos.length} color="var(--mist)" />
-        <Stat label="Bajo el mínimo" val={bajos.length} color={bajos.length ? '#DC2626' : '#16A34A'} />
+        <Stat label="Bajo el mínimo" val={bajos.length} color={bajos.length ? '#C0392B' : '#2E8B57'} />
         <Stat label="Valor en despensa" val={formatPEN(valor)} color="var(--amber)" />
-        <Stat label="Contados hoy" val={`${contadosHoy}/${activos.length}`} color={activos.length && contadosHoy === activos.length ? '#16A34A' : '#D97706'} />
+        <Stat label="Contados hoy" val={`${contadosHoy}/${activos.length}`} color={activos.length && contadosHoy === activos.length ? '#2E8B57' : '#B5832A'} />
       </div>
 
       {activos.length > 0 && contadosHoy === 0 && (
-        <div style={{ margin: '10px 14px 0', padding: '10px 12px', borderRadius: 10, background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', flexShrink: 0 }}>
-          <ClipboardCheck size={16} color="#D97706" />
+        <div style={{ margin: '10px 14px 0', padding: '10px 12px', borderRadius: 10, background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', flexShrink: 0 }}>
+          <ClipboardCheck size={16} color="#B5832A" />
           <span style={{ flex: '1 1 200px', fontSize: 12, color: 'var(--snow)' }}>
             Aún no se hizo el conteo de hoy. Al cierre, cuenta lo que queda para saber cuánto se usó.
           </span>
@@ -208,7 +208,7 @@ function DespensaView({ insumos, activos, bajos, onChanged, onCount, onHistory }
           {cats.map(c => <button key={c} onClick={() => setCat(c)} style={chip(activeCat === c)}>{c}</button>)}
         </div>
       )}
-      {msg && <div style={{ margin: '8px 14px 0', fontSize: 12, fontWeight: 700, color: '#16A34A' }}>{msg}</div>}
+      {msg && <div style={{ margin: '8px 14px 0', fontSize: 12, fontWeight: 700, color: '#2E8B57' }}>{msg}</div>}
 
       {/* Lista */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '12px 14px' }}>
@@ -231,11 +231,11 @@ function DespensaView({ insumos, activos, bajos, onChanged, onCount, onHistory }
               {items.map(i => {
                 const agotado = i.stock <= 0
                 const bajo = !agotado && i.minimo != null && i.stock <= i.minimo
-                const color = agotado ? '#DC2626' : bajo ? '#D97706' : '#16A34A'
+                const color = agotado ? '#C0392B' : bajo ? '#B5832A' : '#2E8B57'
                 return (
                   <div key={i.id} style={{
                     display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap',
-                    background: agotado ? 'rgba(220,38,38,.05)' : bajo ? 'rgba(217,119,6,.05)' : 'var(--ink2)',
+                    background: agotado ? 'rgba(192,57,43,.05)' : bajo ? 'rgba(181,131,42,.05)' : 'var(--ink2)',
                     border: '1px solid var(--line)', borderLeft: `3px solid ${color}`, borderRadius: 'var(--r2)', padding: '9px 10px',
                   }}>
                     <div style={{ flex: '1 1 160px', minWidth: 0 }}>
@@ -272,7 +272,7 @@ function DespensaView({ insumos, activos, bajos, onChanged, onCount, onHistory }
               <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', marginTop: 5, background: 'var(--ink3)', border: '1px solid var(--line)', borderRadius: 8 }}>
                 <span style={{ flex: 1, fontSize: 11, color: 'var(--fog)' }}>{i.nombre} · {fmtQty(i.stock)} {i.unidad}</span>
                 <button onClick={() => setActivo(i, true)} disabled={busyId === i.id} style={btn('ghost', true)}><ArchiveRestore size={12} /> Restaurar</button>
-                <button onClick={() => removeForever(i)} disabled={busyId === i.id} title="Eliminar definitivamente" style={{ ...iconBtn, color: '#DC2626' }}><Trash2 size={13} /></button>
+                <button onClick={() => removeForever(i)} disabled={busyId === i.id} title="Eliminar definitivamente" style={{ ...iconBtn, color: '#C0392B' }}><Trash2 size={13} /></button>
               </div>
             ))}
           </div>
@@ -422,7 +422,7 @@ function SalidaModal({ insumo, onClose, onSaved }) {
           <button key={o.k} onClick={() => setTipo(o.k)} style={{
             flex: 1, textAlign: 'left', padding: '9px 10px', borderRadius: 10, cursor: 'pointer',
             border: `1px solid ${tipo === o.k ? 'var(--amber)' : 'var(--line2)'}`,
-            background: tipo === o.k ? 'rgba(37,99,235,.08)' : 'var(--ink3)',
+            background: tipo === o.k ? 'rgba(140,109,44,.08)' : 'var(--ink3)',
           }}>
             <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--snow)' }}>{o.t}</div>
             <div style={{ fontSize: 10, color: 'var(--fog)', marginTop: 2 }}>{o.d}</div>
@@ -497,8 +497,8 @@ function ConteoView({ activos, onSaved }) {
       </div>
 
       {result && (
-        <div style={{ margin: '10px 14px 0', padding: '10px 12px', borderRadius: 10, background: 'rgba(22,163,74,.08)', border: '1px solid rgba(22,163,74,.3)', flexShrink: 0 }}>
-          <div style={{ fontSize: 12, fontWeight: 800, color: '#16A34A', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ margin: '10px 14px 0', padding: '10px 12px', borderRadius: 10, background: 'rgba(46,139,87,.08)', border: '1px solid rgba(46,139,87,.3)', flexShrink: 0 }}>
+          <div style={{ fontSize: 12, fontWeight: 800, color: '#2E8B57', display: 'flex', alignItems: 'center', gap: 6 }}>
             <Check size={14} /> Conteo guardado · {result.items.length} insumo{result.items.length !== 1 ? 's' : ''}{result.costo > 0 ? ` · costo de lo usado ${formatPEN(result.costo)}` : ''}
           </div>
           <div style={{ fontSize: 11, color: 'var(--mist)', marginTop: 4, lineHeight: 1.6 }}>
@@ -520,7 +520,7 @@ function ConteoView({ activos, onSaved }) {
               const ok = q != null && !Number.isNaN(q) && q >= 0
               const d = ok ? i.stock - q : 0
               return (
-                <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 10px', marginBottom: 6, background: 'var(--ink2)', border: `1px solid ${ok ? 'rgba(37,99,235,.35)' : 'var(--line)'}`, borderRadius: 'var(--r2)' }}>
+                <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '8px 10px', marginBottom: 6, background: 'var(--ink2)', border: `1px solid ${ok ? 'rgba(140,109,44,.35)' : 'var(--line)'}`, borderRadius: 'var(--r2)' }}>
                   <div style={{ flex: '1 1 150px', minWidth: 0 }}>
                     <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--snow)' }}>{i.nombre}</div>
                     <div style={{ fontSize: 10, color: 'var(--fog)', marginTop: 2 }}>Sistema: {fmtQty(i.stock)} {i.unidad} · {sinceLabel(i.ultimoConteo)}</div>
@@ -537,7 +537,7 @@ function ConteoView({ activos, onSaved }) {
                     <span style={{ fontSize: 11, color: 'var(--fog)', minWidth: 34 }}>{i.unidad}</span>
                     <button onClick={() => setVals(p => ({ ...p, [i.id]: String(i.stock) }))} title="Queda lo mismo que dice el sistema" style={btn('ghost', true)}>= igual</button>
                   </div>
-                  <div style={{ flexBasis: '100%', fontSize: 11, fontWeight: 700, minHeight: ok || Number.isNaN(q) ? 14 : 0, color: !ok ? '#DC2626' : d > 0 ? '#D97706' : d < 0 ? '#2563EB' : '#16A34A' }}>
+                  <div style={{ flexBasis: '100%', fontSize: 11, fontWeight: 700, minHeight: ok || Number.isNaN(q) ? 14 : 0, color: !ok ? '#C0392B' : d > 0 ? '#B5832A' : d < 0 ? '#8C6D2C' : '#2E8B57' }}>
                     {Number.isNaN(q) ? 'Escribe solo números (ej: 1.5)'
                       : !ok ? ''
                       : d > 0 ? `Se usaron ${fmtQty(d)} ${i.unidad}${i.costoUnit != null ? ` · ${formatPEN(d * i.costoUnit)}` : ''}`
@@ -554,7 +554,7 @@ function ConteoView({ activos, onSaved }) {
       <div style={{ padding: '10px 14px', borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', flexShrink: 0, background: 'var(--ink2)' }}>
         <div style={{ flex: '1 1 160px', fontSize: 12, color: 'var(--mist)' }}>
           {filled.length} de {activos.length} contados{costoUsado > 0 && <> · usado <strong style={{ color: 'var(--snow)' }}>{formatPEN(costoUsado)}</strong></>}
-          {err && <div style={{ color: '#DC2626', fontWeight: 700, marginTop: 3 }}>{err}</div>}
+          {err && <div style={{ color: '#C0392B', fontWeight: 700, marginTop: 3 }}>{err}</div>}
         </div>
         <button onClick={save} disabled={saving} style={btn('primary')}>
           {saving ? <><Loader2 size={14} style={{ animation: 'spin .8s linear infinite' }} /> Guardando…</> : <><ClipboardCheck size={14} /> Guardar conteo</>}
@@ -638,8 +638,8 @@ function ResumenView({ insumos }) {
 
       <div style={{ display: 'flex', gap: 8, padding: '10px 14px', borderBottom: '1px solid var(--line)', flexWrap: 'wrap', flexShrink: 0 }}>
         <Stat label="Gastado en compras" val={formatPEN(tot.gasto)} color="var(--mist)" />
-        <Stat label="Costo de lo usado" val={formatPEN(tot.uso)} color="#D97706" />
-        <Stat label="Pérdida por merma" val={formatPEN(tot.merma)} color="#DC2626" />
+        <Stat label="Costo de lo usado" val={formatPEN(tot.uso)} color="#B5832A" />
+        <Stat label="Pérdida por merma" val={formatPEN(tot.merma)} color="#C0392B" />
       </div>
 
       <div style={{ flex: 1, overflow: 'auto', padding: '10px 14px' }}>
@@ -661,11 +661,11 @@ function ResumenView({ insumos }) {
                 <tr key={r.id} style={{ borderTop: '1px solid var(--line)' }}>
                   <td style={{ ...td, textAlign: 'left', fontWeight: 700, color: 'var(--snow)' }}>
                     {r.nombre}
-                    {r.sobrante > 0 && <div style={{ fontSize: 10, color: '#2563EB', fontWeight: 600 }}>+{fmtQty(r.sobrante)} {r.unidad} sobrante en conteo</div>}
+                    {r.sobrante > 0 && <div style={{ fontSize: 10, color: '#8C6D2C', fontWeight: 600 }}>+{fmtQty(r.sobrante)} {r.unidad} sobrante en conteo</div>}
                   </td>
                   <td style={td}>{r.compro ? `${fmtQty(r.compro)} ${r.unidad}` : '—'}{r.gasto ? <div style={sub}>{formatPEN(r.gasto)}</div> : null}</td>
-                  <td style={{ ...td, color: r.uso ? '#D97706' : undefined }}>{r.uso ? `${fmtQty(r.uso)} ${r.unidad}` : '—'}</td>
-                  <td style={{ ...td, color: r.merma ? '#DC2626' : undefined }}>{r.merma ? `${fmtQty(r.merma)} ${r.unidad}` : '—'}{r.costoMerma ? <div style={sub}>{formatPEN(r.costoMerma)}</div> : null}</td>
+                  <td style={{ ...td, color: r.uso ? '#B5832A' : undefined }}>{r.uso ? `${fmtQty(r.uso)} ${r.unidad}` : '—'}</td>
+                  <td style={{ ...td, color: r.merma ? '#C0392B' : undefined }}>{r.merma ? `${fmtQty(r.merma)} ${r.unidad}` : '—'}{r.costoMerma ? <div style={sub}>{formatPEN(r.costoMerma)}</div> : null}</td>
                   <td style={td}>{r.queda != null ? `${fmtQty(r.queda)} ${r.unidad}` : '—'}</td>
                   <td style={{ ...td, fontWeight: 800, color: 'var(--snow)' }}>{r.costoUso ? formatPEN(r.costoUso) : '—'}</td>
                 </tr>
@@ -749,7 +749,7 @@ function MovimientosView({ insumos, initialInsumo }) {
                 {fmtQty(m.antes)} → <strong style={{ color: 'var(--snow)' }}>{fmtQty(m.despues)}</strong> {m.unidad}
               </div>
               <div style={{ textAlign: 'right', minWidth: 80 }}>
-                <div style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 800, color: m.cambio > 0 ? '#16A34A' : m.cambio < 0 ? '#DC2626' : 'var(--fog)' }}>
+                <div style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 800, color: m.cambio > 0 ? '#2E8B57' : m.cambio < 0 ? '#C0392B' : 'var(--fog)' }}>
                   {m.cambio > 0 ? '+' : m.cambio < 0 ? '−' : ''}{fmtQty(Math.abs(m.cambio))}
                 </div>
                 {m.monto != null && <div style={{ fontSize: 10, color: 'var(--fog)' }}>{formatPEN(Math.abs(m.monto))}</div>}
@@ -773,7 +773,7 @@ function Stat({ label, val, color }) {
 }
 function Notice({ children }) {
   return (
-    <div style={{ padding: '10px 12px', background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)', borderRadius: 8, fontSize: 12, color: '#D97706', lineHeight: 1.5, display: 'flex', gap: 6 }}>
+    <div style={{ padding: '10px 12px', background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)', borderRadius: 8, fontSize: 12, color: '#B5832A', lineHeight: 1.5, display: 'flex', gap: 6 }}>
       <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} /><span>{children}</span>
     </div>
   )
@@ -785,8 +785,8 @@ function Modal({ title, onClose, children }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
   return (
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15,23,42,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
-      <div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title} style={{ background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16, padding: '18px 18px 16px', width: '100%', maxWidth: 440, maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(15,23,42,.3)' }}>
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(31,29,27,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+      <div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title} style={{ background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16, padding: '18px 18px 16px', width: '100%', maxWidth: 440, maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(31,29,27,.3)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
           <h2 style={{ flex: 1, margin: 0, fontFamily: 'var(--display)', fontSize: 17, color: 'var(--amber)' }}>{title}</h2>
           <button onClick={onClose} title="Cerrar" style={iconBtn}><X size={14} /></button>
@@ -806,7 +806,7 @@ function Field({ label, children, style }) {
 }
 function ErrorLine({ text, warn }) {
   return (
-    <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', fontSize: 12, color: warn ? '#D97706' : '#DC2626', marginBottom: 10 }}>
+    <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', fontSize: 12, color: warn ? '#B5832A' : '#C0392B', marginBottom: 10 }}>
       <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} /><span>{text}</span>
     </div>
   )
@@ -844,6 +844,6 @@ function btn(kind, small) {
 function chip(active) {
   return {
     padding: '5px 12px', borderRadius: 16, border: 'none', cursor: 'pointer', fontSize: 11, fontWeight: 700, flexShrink: 0,
-    background: active ? 'var(--amber)' : 'var(--ink3)', color: active ? '#fff' : 'var(--mist)',
+    background: active ? 'var(--primary)' : 'var(--ink3)', color: active ? 'var(--primary-fg)' : 'var(--mist)',
   }
 }

@@ -16,12 +16,12 @@ const PM_OPTIONS = [
 ]
 
 const CAT_COLORS = {
-  Insumos:       '#2563EB',
-  Servicios:     '#7C3AED',
-  Personal:      '#D97706',
-  Alquiler:      '#DB2777',
+  Insumos:       '#8C6D2C',
+  Servicios:     '#742EFF',
+  Personal:      '#B5832A',
+  Alquiler:      '#B8436B',
   Mantenimiento: '#0891B2',
-  Otros:         '#64748B',
+  Otros:         '#78716C',
 }
 
 const EMPTY_FORM = { concepto: '', monto: '', categoria: 'Insumos', metodoPago: '', notas: '' }
@@ -123,8 +123,8 @@ export default function ExpensesPanel() {
       {tableMissing && (
         <div style={{
           margin: '10px 14px 0', padding: '10px 12px', flexShrink: 0,
-          background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)',
-          borderRadius: 8, fontSize: 11, color: '#D97706', lineHeight: 1.5,
+          background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)',
+          borderRadius: 8, fontSize: 11, color: '#B5832A', lineHeight: 1.5,
           display: 'flex', gap: 6,
         }}>
           <AlertTriangle size={13} style={{flexShrink:0, marginTop: 1}}/>
@@ -140,9 +140,9 @@ export default function ExpensesPanel() {
         borderBottom: '1px solid var(--line)', flexShrink: 0, flexWrap: 'wrap',
       }}>
         {[
-          { label: 'Ingresos hoy', val: formatPEN(ingresosHoy), color: '#16A34A' },
-          { label: 'Egresos hoy',  val: formatPEN(totalToday),  color: '#DC2626' },
-          { label: 'Neto del día', val: formatPEN(netoHoy),     color: netoHoy >= 0 ? '#16A34A' : '#DC2626' },
+          { label: 'Ingresos hoy', val: formatPEN(ingresosHoy), color: '#2E8B57' },
+          { label: 'Egresos hoy',  val: formatPEN(totalToday),  color: '#C0392B' },
+          { label: 'Neto del día', val: formatPEN(netoHoy),     color: netoHoy >= 0 ? '#2E8B57' : '#C0392B' },
         ].map(s => (
           <div key={s.label} style={{
             flex: '1 1 120px', background: 'var(--ink3)', border: '1px solid var(--line)',
@@ -205,8 +205,8 @@ export default function ExpensesPanel() {
 
         {error && (
           <div style={{
-            background: 'rgba(220,38,38,.12)', border: '1px solid rgba(220,38,38,.3)',
-            borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#DC2626', marginBottom: 8,
+            background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
+            borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#C0392B', marginBottom: 8,
             display: 'flex', alignItems: 'center', gap: 5,
           }}><AlertTriangle size={13}/> {error}</div>
         )}
@@ -217,7 +217,7 @@ export default function ExpensesPanel() {
             disabled={saving}
             style={{
               padding: '9px 18px', borderRadius: 'var(--r2)', border: 'none',
-              background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #DC2626, #B91C1C)',
+              background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #C0392B, #A4301F)',
               color: saving ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 12,
               cursor: saving ? 'not-allowed' : 'pointer', letterSpacing: .3,
               display: 'flex', alignItems: 'center', gap: 6,
@@ -232,7 +232,7 @@ export default function ExpensesPanel() {
             }}>Cancelar</button>
           )}
           {savedMsg && (
-            <span style={{ fontSize: 11, fontWeight: 700, color: '#16A34A' }}>{savedMsg}</span>
+            <span style={{ fontSize: 11, fontWeight: 700, color: '#2E8B57' }}>{savedMsg}</span>
           )}
         </div>
       </div>
@@ -268,7 +268,7 @@ export default function ExpensesPanel() {
               <div key={e.id} style={{
                 display: 'flex', alignItems: 'center', gap: 8,
                 background: 'var(--ink2)', border: '1px solid var(--line)',
-                borderLeft: `3px solid ${CAT_COLORS[e.categoria] || '#64748B'}`,
+                borderLeft: `3px solid ${CAT_COLORS[e.categoria] || '#78716C'}`,
                 borderRadius: 'var(--r2)', padding: '8px 10px',
               }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -276,8 +276,8 @@ export default function ExpensesPanel() {
                     <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--snow)' }}>{e.concepto}</span>
                     <span style={{
                       fontSize: 8, fontWeight: 800, padding: '1px 7px', borderRadius: 10,
-                      background: (CAT_COLORS[e.categoria] || '#64748B') + '22',
-                      color: CAT_COLORS[e.categoria] || '#64748B', letterSpacing: .3,
+                      background: (CAT_COLORS[e.categoria] || '#78716C') + '22',
+                      color: CAT_COLORS[e.categoria] || '#78716C', letterSpacing: .3,
                     }}>{e.categoria.toUpperCase()}</span>
                   </div>
                   <div style={{ fontSize: 10, color: 'var(--fog)', marginTop: 2 }}>
@@ -286,12 +286,12 @@ export default function ExpensesPanel() {
                     {e.notas && ` · ${e.notas}`}
                   </div>
                 </div>
-                <div style={{ fontFamily: 'var(--mono)', fontSize: 13, fontWeight: 700, color: '#DC2626', whiteSpace: 'nowrap' }}>
+                <div style={{ fontFamily: 'var(--mono)', fontSize: 13, fontWeight: 700, color: '#C0392B', whiteSpace: 'nowrap' }}>
                   −{formatPEN(e.monto)}
                 </div>
                 <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
                   <button onClick={() => startEdit(e)} title="Editar" style={iconBtnStyle}><Pencil size={13}/></button>
-                  <button onClick={() => handleDelete(e.id)} title="Eliminar" style={{ ...iconBtnStyle, color: '#DC2626' }}><Trash2 size={13}/></button>
+                  <button onClick={() => handleDelete(e.id)} title="Eliminar" style={{ ...iconBtnStyle, color: '#C0392B' }}><Trash2 size={13}/></button>
                 </div>
               </div>
             ))}

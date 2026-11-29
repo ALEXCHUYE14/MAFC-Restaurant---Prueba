@@ -18,9 +18,9 @@ const CARDS = [
     title:     'Cocina',
     tag:       'Acceso directo',
     desc:      'Visualiza y gestiona comandas en tiempo real. Cambia estados y coordina tiempos de preparación.',
-    accentBg:  'rgba(234,88,12,0.08)',
-    accentBdr: 'rgba(234,88,12,0.28)',
-    accentClr: '#EA580C',
+    accentBg:  'rgba(200,97,42,0.08)',
+    accentBdr: 'rgba(200,97,42,0.28)',
+    accentClr: '#C8612A',
     href:      '/cocina.html',
     external:  true,
   },
@@ -29,9 +29,9 @@ const CARDS = [
     title:     'Mesero',
     tag:       'Acceso directo',
     desc:      'Toma de pedidos por mesa, cobros en Efectivo o Yape y control de turno personalizado.',
-    accentBg:  'rgba(37,99,235,0.08)',
-    accentBdr: 'rgba(37,99,235,0.28)',
-    accentClr: '#2563EB',
+    accentBg:  'rgba(140,109,44,0.08)',
+    accentBdr: 'rgba(140,109,44,0.28)',
+    accentClr: '#8C6D2C',
     href:      '/mesero.html',
     external:  true,
   },
@@ -40,9 +40,9 @@ const CARDS = [
     title:     'Administración',
     tag:       'Requiere login',
     desc:      'Dashboard completo: pedidos activos, mapa de mesas, inventario y cierre de caja.',
-    accentBg:  'rgba(124,58,237,0.08)',
-    accentBdr: 'rgba(124,58,237,0.28)',
-    accentClr: '#7C3AED',
+    accentBg:  'rgba(116,46,255,0.08)',
+    accentBdr: 'rgba(116,46,255,0.28)',
+    accentClr: '#742EFF',
     href:      '/login',
     external:  false,
   },
@@ -238,14 +238,14 @@ const CSS = `
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--ink, #F8FAFC);
+    background: var(--ink, #F6F5F2);
   }
   .rs-spinner {
     width: 38px;
     height: 38px;
     border-radius: 50%;
-    border: 3px solid var(--line, #E2E8F0);
-    border-top-color: #2563EB;
+    border: 3px solid var(--line, #E8E5E0);
+    border-top-color: #8C6D2C;
     animation: rs-spin 0.75s linear infinite;
   }
 
@@ -254,8 +254,8 @@ const CSS = `
     min-height: 100vh;
     display: flex;
     flex-direction: column;
-    background: var(--ink, #F8FAFC);
-    font-family: 'Outfit', 'Inter', system-ui, sans-serif;
+    background: var(--ink, #F6F5F2);
+    font-family: 'Inter', system-ui, sans-serif;
     overflow-y: auto;
   }
 
@@ -265,7 +265,7 @@ const CSS = `
     flex-direction: column;
     align-items: center;
     padding: 1.75rem 1.25rem 1.25rem;
-    border-bottom: 1px solid var(--line, #E2E8F0);
+    border-bottom: 1px solid var(--line, #E8E5E0);
     text-align: center;
   }
   .rs-logo {
@@ -282,7 +282,7 @@ const CSS = `
     font-size: 1.375rem;
     font-weight: 800;
     letter-spacing: -0.02em;
-    color: var(--snow, #0F172A);
+    color: var(--snow, #1F1D1B);
     max-width: 100%;
     overflow-wrap: anywhere;
     text-align: center;
@@ -290,7 +290,7 @@ const CSS = `
   .rs-brand-sub {
     margin: 0.2rem 0 0;
     font-size: 0.8rem;
-    color: var(--fog, #94A3B8);
+    color: var(--fog, #A8A29E);
     letter-spacing: 0.01em;
   }
 
@@ -320,12 +320,12 @@ const CSS = `
     margin: 0;
     font-size: 1.0625rem;
     font-weight: 700;
-    color: var(--snow, #0F172A);
+    color: var(--snow, #1F1D1B);
   }
   .rs-intro-sub {
     margin: 0.2rem 0 0;
     font-size: 0.8125rem;
-    color: var(--fog, #94A3B8);
+    color: var(--fog, #A8A29E);
   }
 
   /* ── Grid: móvil 3 col, tablet/desktop completo ─────── */
@@ -342,7 +342,7 @@ const CSS = `
   /* ── Card: compacto en móvil ─────────────────────────── */
   .rs-card {
     background: var(--ink2, #FFFFFF);
-    border: 1.5px solid var(--card-bdr, #E2E8F0);
+    border: 1.5px solid var(--card-bdr, #E8E5E0);
     border-radius: 12px;
     padding: 0.875rem 0.625rem;
     cursor: pointer;
@@ -358,8 +358,8 @@ const CSS = `
   }
   .rs-card:hover, .rs-card:focus-visible {
     transform: translateY(-4px) scale(1.02);
-    box-shadow: 0 12px 32px rgba(0,0,0,0.10), 0 0 0 1.5px var(--card-bdr, #E2E8F0);
-    border-color: var(--card-clr, #2563EB);
+    box-shadow: 0 12px 32px rgba(0,0,0,0.10), 0 0 0 1.5px var(--card-bdr, #E8E5E0);
+    border-color: var(--card-clr, #8C6D2C);
     outline: none;
   }
   .rs-card:active { transform: translateY(-2px) scale(1.01); }
@@ -381,7 +381,7 @@ const CSS = `
   .rs-card-title {
     font-size: 0.8125rem;
     font-weight: 700;
-    color: var(--snow, #0F172A);
+    color: var(--snow, #1F1D1B);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -407,7 +407,7 @@ const CSS = `
     .rs-icon-emoji svg { width: 1.5rem; height: 1.5rem; }
     .rs-card-title { font-size: 1rem; white-space: normal; overflow: visible; }
     .rs-tag        { display: inline-block; font-size: 0.6rem; font-weight: 700; padding: 2px 8px; border-radius: 100px; letter-spacing: 0.05em; text-transform: uppercase; white-space: nowrap; }
-    .rs-card-desc  { display: block; margin: 0; font-size: 0.875rem; color: var(--mist, #475569); line-height: 1.55; }
+    .rs-card-desc  { display: block; margin: 0; font-size: 0.875rem; color: var(--mist, #57534E); line-height: 1.55; }
     .rs-cta        { font-size: 0.875rem; gap: 0.375rem; }
   }
   @media (min-width: 900px) {
@@ -432,12 +432,12 @@ const CSS = `
     align-items: center;
     gap: 0.375rem;
     background: var(--ink2, #FFFFFF);
-    border: 1px solid var(--line, #E2E8F0);
+    border: 1px solid var(--line, #E8E5E0);
     border-radius: 100px;
     padding: 0.375rem 0.875rem;
     font-size: 0.75rem;
     font-weight: 600;
-    color: var(--mist, #475569);
+    color: var(--mist, #57534E);
     box-shadow: 0 1px 3px rgba(0,0,0,0.04);
   }
   .rs-feat-icon { display: inline-flex; }
@@ -492,12 +492,12 @@ const CSS = `
     margin: 0;
     font-size: 0.875rem;
     font-weight: 700;
-    color: var(--snow, #0F172A);
+    color: var(--snow, #1F1D1B);
   }
   .rs-help-desc {
     margin: 0.125rem 0 0;
     font-size: 0.75rem;
-    color: var(--mist, #475569);
+    color: var(--mist, #57534E);
     line-height: 1.45;
   }
   .rs-help-cta {
@@ -506,7 +506,7 @@ const CSS = `
     gap: 0.25rem;
     font-size: 0.8125rem;
     font-weight: 700;
-    color: #16A34A;
+    color: #2E8B57;
     flex-shrink: 0;
     white-space: nowrap;
   }
@@ -521,7 +521,7 @@ const CSS = `
     width: 100%;
     max-width: 960px;
     padding: 0.75rem 0.5rem;
-    border-top: 1px solid var(--line, #E2E8F0);
+    border-top: 1px solid var(--line, #E8E5E0);
     margin-top: auto;
   }
   .rs-footer-address {
@@ -529,16 +529,16 @@ const CSS = `
     align-items: center;
     gap: 0.3rem;
     font-size: 0.75rem;
-    color: var(--mist, #475569);
+    color: var(--mist, #57534E);
     font-weight: 500;
   }
   .rs-footer-sep {
     font-size: 0.75rem;
-    color: var(--ghost, #CBD5E1);
+    color: var(--ghost, #DDD9D3);
   }
   .rs-footer-version {
     font-size: 0.6875rem;
-    color: var(--fog, #94A3B8);
+    color: var(--fog, #A8A29E);
     font-weight: 600;
     letter-spacing: 0.04em;
   }
@@ -567,11 +567,11 @@ const CSS = `
   [data-theme="dark"] .rs-card,
   [data-theme="dark"] .rs-feat,
   [data-theme="dark"] .rs-help {
-    background: var(--ink2, #1E293B);
+    background: var(--ink2, #2B2826);
   }
   [data-theme="dark"] .rs-card:hover,
   [data-theme="dark"] .rs-card:focus-visible {
-    box-shadow: 0 14px 36px rgba(0,0,0,0.35), 0 0 0 1.5px var(--card-bdr, #334155);
+    box-shadow: 0 14px 36px rgba(0,0,0,0.35), 0 0 0 1.5px var(--card-bdr, #3A3532);
   }
   [data-theme="dark"] .rs-help:hover,
   [data-theme="dark"] .rs-help:focus-visible {

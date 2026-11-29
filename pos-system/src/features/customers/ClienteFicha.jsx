@@ -50,7 +50,7 @@ export function WhatsAppModal({ cliente, config, initialKey = 'inactivo', onClos
     <div onClick={onClose} style={overlay}>
       <div onClick={e => e.stopPropagation()} style={{ ...sheet, maxWidth: 420 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-          <MessageCircle size={16} style={{ color: '#16A34A' }} />
+          <MessageCircle size={16} style={{ color: '#2E8B57' }} />
           <strong style={{ flex: 1, fontSize: 14, color: 'var(--snow)' }}>WhatsApp a {cliente?.nombre}</strong>
           <button onClick={onClose} aria-label="Cerrar" style={iconBtn}><X size={16} /></button>
         </div>
@@ -67,7 +67,7 @@ export function WhatsAppModal({ cliente, config, initialKey = 'inactivo', onClos
             </div>
             <textarea value={text} onChange={e => setText(e.target.value.slice(0, 1000))} rows={5} style={{ ...input, width: '100%', resize: 'vertical' }} />
             <div style={{ fontSize: 10.5, color: 'var(--fog)', margin: '6px 0 10px' }}>Puedes editar el mensaje antes de abrir WhatsApp.</div>
-            <button onClick={open} style={{ ...btnPrimary, background: '#16A34A', width: '100%', justifyContent: 'center' }}>
+            <button onClick={open} style={{ ...btnPrimary, background: '#2E8B57', width: '100%', justifyContent: 'center' }}>
               <MessageCircle size={14} /> Abrir WhatsApp
             </button>
           </>
@@ -269,7 +269,7 @@ export default function ClienteFicha({ cliente, config, onClose, onSaved, onDele
             </button>
           )}
           {!isNew && cliente.celular && (
-            <button onClick={() => { setEncuestaExtra(null); setShowWa(true) }} style={{ ...btn, color: '#16A34A' }}><MessageCircle size={13} /> WhatsApp</button>
+            <button onClick={() => { setEncuestaExtra(null); setShowWa(true) }} style={{ ...btn, color: '#2E8B57' }}><MessageCircle size={13} /> WhatsApp</button>
           )}
           <button onClick={onClose} aria-label="Cerrar" style={iconBtn}><X size={16} /></button>
         </div>
@@ -316,7 +316,7 @@ export default function ClienteFicha({ cliente, config, onClose, onSaved, onDele
           <input type="checkbox" checked={form.acepta} onChange={e => set('acepta', e.target.checked)} style={{ marginTop: 2 }} />
           Acepta recibir promociones y saludos por WhatsApp (Ley 29733). Puede retirarlo cuando quiera.
         </label>
-        {err && <div style={{ fontSize: 12, color: '#DC2626', marginBottom: 8 }}>{err}</div>}
+        {err && <div style={{ fontSize: 12, color: '#C0392B', marginBottom: 8 }}>{err}</div>}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button onClick={save} disabled={saving} style={btnPrimary}>
             {saving ? <Loader2 size={13} style={{ animation: 'spin .8s linear infinite' }} /> : <Save size={13} />} Guardar
@@ -325,7 +325,7 @@ export default function ClienteFicha({ cliente, config, onClose, onSaved, onDele
             <button onClick={() => { setShowMerge(v => !v); setMergeMsg('') }} disabled={saving} style={btn}><Merge size={13} /> Unir con ficha duplicada</button>
           )}
           {!isNew && (
-            <button onClick={remove} disabled={saving} style={{ ...btn, color: '#DC2626' }}><Trash2 size={13} /> Eliminar ficha</button>
+            <button onClick={remove} disabled={saving} style={{ ...btn, color: '#C0392B' }}><Trash2 size={13} /> Eliminar ficha</button>
           )}
         </div>
         {showMerge && !isNew && (
@@ -337,14 +337,14 @@ export default function ClienteFicha({ cliente, config, onClose, onSaved, onDele
                 {mergeBusy ? <Loader2 size={13} style={{ animation: 'spin .8s linear infinite' }} /> : <Merge size={13} />} Unir
               </button>
             </div>
-            {mergeMsg && <div style={{ fontSize: 11.5, color: '#DC2626' }}>{mergeMsg}</div>}
+            {mergeMsg && <div style={{ fontSize: 11.5, color: '#C0392B' }}>{mergeMsg}</div>}
           </div>
         )}
 
         {/* Historial */}
         {!isNew && (
           <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {histErr && <div style={{ fontSize: 12, color: '#DC2626' }}>{histErr}</div>}
+            {histErr && <div style={{ fontSize: 12, color: '#C0392B' }}>{histErr}</div>}
             <Section title={`Pedidos (${hist?.orders?.length ?? '…'})`}>
               {(hist?.orders || []).slice(0, 30).map(o => (
                 <Line key={o.id} left={`${fmtDate(o.paid_at || o.created_at)} · ${orderWhere(o)}`} right={formatPEN(o.total || 0)} sub={orderEstado(o.status)} />
@@ -369,7 +369,7 @@ export default function ClienteFicha({ cliente, config, onClose, onSaved, onDele
             <Section title={`Premios canjeados (${hist?.canjes?.length ?? '…'})`}>
               {(hist?.canjes || []).map(c => (
                 <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 0', borderTop: '1px solid var(--line)', fontSize: 12 }}>
-                  <Gift size={12} style={{ color: c.anulado ? 'var(--fog)' : '#16A34A', flexShrink: 0 }} />
+                  <Gift size={12} style={{ color: c.anulado ? 'var(--fog)' : '#2E8B57', flexShrink: 0 }} />
                   <span style={{ flex: 1, minWidth: 0, color: c.anulado ? 'var(--fog)' : 'var(--snow)', textDecoration: c.anulado ? 'line-through' : 'none' }}>
                     {fmtDate(c.created_at)} · {c.producto || c.premio}
                   </span>
@@ -400,7 +400,7 @@ function Stat({ label, value, hint, small }) {
     <div style={{ background: 'var(--ink3)', border: '1px solid var(--line2)', borderRadius: 10, padding: '8px 10px', minWidth: 0 }}>
       <div style={{ fontSize: 9.5, fontWeight: 800, color: 'var(--fog)', letterSpacing: .8, textTransform: 'uppercase' }}>{label}</div>
       <div style={{ fontSize: small ? 12.5 : 15, fontWeight: 800, color: 'var(--snow)', marginTop: 3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</div>
-      {hint && <div style={{ fontSize: 10, color: '#16A34A', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hint}</div>}
+      {hint && <div style={{ fontSize: 10, color: '#2E8B57', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hint}</div>}
     </div>
   )
 }
@@ -421,12 +421,12 @@ const Line = ({ left, right, sub }) => (
 )
 const Empty = ({ children }) => <div style={{ fontSize: 11.5, color: 'var(--fog)', padding: '4px 0' }}>{children}</div>
 
-const overlay = { position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(15,23,42,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }
+const overlay = { position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(31,29,27,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }
 const sheet = { background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 14, padding: 16, width: '100%', maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', boxSizing: 'border-box' }
 const input = { width: '100%', boxSizing: 'border-box', background: 'var(--ink3)', border: '1px solid var(--line2)', borderRadius: 8, padding: '8px 10px', color: 'var(--snow)', fontSize: 13, outline: 'none' }
 const btn = { padding: '7px 11px', borderRadius: 8, border: '1px solid var(--line2)', background: 'var(--ink3)', color: 'var(--mist)', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }
 const btnPrimary = { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg, var(--amber), var(--amber2))', color: '#fff', fontSize: 12, fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }
 const iconBtn = { border: 'none', background: 'transparent', color: 'var(--fog)', cursor: 'pointer', display: 'inline-flex' }
 const chip = { padding: '5px 10px', borderRadius: 20, border: '1px solid var(--line2)', background: 'var(--ink3)', color: 'var(--mist)', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }
-const chipOn = { borderColor: '#16A34A', color: '#16A34A', background: 'rgba(22,163,74,.1)' }
-const notice = { padding: '10px 12px', background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)', borderRadius: 8, fontSize: 12, color: '#D97706', lineHeight: 1.5 }
+const chipOn = { borderColor: '#2E8B57', color: '#2E8B57', background: 'rgba(46,139,87,.1)' }
+const notice = { padding: '10px 12px', background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)', borderRadius: 8, fontSize: 12, color: '#B5832A', lineHeight: 1.5 }

@@ -3,46 +3,51 @@
 @tailwind utilities;
 
 :root {
-  --display: 'Bebas Neue', 'Arial Narrow', Arial, sans-serif;
-  --mono:    'JetBrains Mono', 'Courier New', Courier, monospace;
+  /* Tipografía — Inter en todo el panel (igual que la App del Mesero) */
+  --display: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono:    'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --body:    'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
-  /* ── Superficies — Enterprise Light (Stripe / Vercel style) ─────────────
-     Fondos claros con profundidad vía sombras suaves, no bordes oscuros.  */
-  --ink:   #F8FAFC;   /* página — slate-50                  */
-  --ink1:  #FFFFFF;   /* headers / sidebar — blanco puro    */
-  --ink2:  #FFFFFF;   /* tarjetas — blanco puro             */
-  --ink3:  #F1F5F9;   /* paneles internos / inputs — slate-100 */
-  --ink4:  #E2E8F0;   /* hover — slate-200                  */
-  --ink5:  #CBD5E1;   /* elevado fuerte — slate-300         */
+  /* ── Superficies — claro cálido (crema / papel) ───────────────────────── */
+  --ink:   #F3F2EF;   /* página                              */
+  --ink1:  #FFFFFF;   /* header / sidebar                    */
+  --ink2:  #FFFFFF;   /* tarjetas                            */
+  --ink3:  #F1EFEB;   /* paneles internos / inputs           */
+  --ink4:  #E9E6E1;   /* hover                               */
+  --ink5:  #DDD9D3;   /* elevado fuerte                      */
 
-  /* ── Bordes — slate muy claro ──────────────────────────────────────────── */
-  --line:  #E2E8F0;   /* separador sutil — slate-200        */
-  --line2: #CBD5E1;   /* borde estándar — slate-300         */
-  --line3: #94A3B8;   /* borde visible — slate-400          */
+  /* ── Bordes ────────────────────────────────────────────────────────────── */
+  --line:  #E8E5E0;
+  --line2: #DDD9D3;
+  --line3: #B8B2A9;
 
-  /* ── Acento principal — Azul Corporativo ───────────────────────────────── */
-  --amber:  #2563EB;  /* acento principal — blue-600        */
-  --amber2: #1D4ED8;  /* hover — blue-700                   */
-  --amber3: #1E40AF;  /* pressed — blue-800                 */
-  --flame:  #EA580C;  /* naranja/pendiente — orange-600     */
-  --crimson:  #DC2626;/* peligro — red-600                  */
-  --crimson2: #B91C1C;/* pressed danger — red-700           */
-  --emerald:  #16A34A;/* éxito — green-600                  */
-  --emerald2: #15803D;/* pressed success — green-700        */
-  --sapphire: #0EA5E9;/* info — sky-500                     */
-  --violet:   #7C3AED;/* Yape — violet-600                  */
+  /* ── Acento principal — dorado "La Previa" ─────────────────────────────── */
+  --amber:  #8C6A1F;  /* botones principales / activo        */
+  --amber2: #775A1A;  /* hover                               */
+  --amber3: #634A15;  /* pressed                             */
+  --flame:  #C8612A;  /* naranja / pendiente                 */
+  --crimson:  #C0392B;/* peligro                             */
+  --crimson2: #A4301F;
+  --emerald:  #2E8B57;/* éxito                               */
+  --emerald2: #247349;
+  --sapphire: #8C6D2C;/* info (bronce)                       */
+  --violet:   #742EFF;/* Yape                                */
+  --primary:    #1F1D1B;
+  --primary-fg: #FFFFFF;
+  --gold-soft:  #F4EBDA;
+  --gold-text:  #8A6418;
 
-  /* ── Texto — oscuro sobre fondo claro ─────────────────────────────────── */
-  --snow:   #0F172A;  /* primario — slate-900               */
-  --mist:   #475569;  /* secundario — slate-600             */
-  --fog:    #94A3B8;  /* terciario — slate-400              */
-  --ghost:  #CBD5E1;  /* disabled — slate-300               */
+  /* ── Texto ─────────────────────────────────────────────────────────────── */
+  --snow:   #1F1D1B;
+  --mist:   #57534E;
+  --fog:    #8A847C;
+  --ghost:  #B8B2A9;
 
-  /* ── Sombras suaves (soft shadows) — dan profundidad sin bordes oscuros── */
-  --shadow-sm:   0 1px 2px rgba(0,0,0,.05);
-  --shadow-card: 0 1px 3px rgba(0,0,0,.07), 0 2px 8px rgba(0,0,0,.04);
-  --shadow-md:   0 4px 16px rgba(0,0,0,.09);
-  --shadow-lg:   0 8px 32px rgba(0,0,0,.11);
+  /* ── Sombras suaves ────────────────────────────────────────────────────── */
+  --shadow-sm:   0 1px 2px rgba(31,29,27,.04);
+  --shadow-card: 0 1px 2px rgba(31,29,27,.05), 0 2px 8px rgba(31,29,27,.03);
+  --shadow-md:   0 4px 16px rgba(31,29,27,.08);
+  --shadow-lg:   0 8px 32px rgba(31,29,27,.10);
 
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --r:  14px;
@@ -54,7 +59,7 @@
 html { height: 100%; }
 body {
   height: 100%;
-  font-family: 'Outfit', sans-serif;
+  font-family: var(--body);
   background: var(--ink);
   color: var(--snow);
   -webkit-font-smoothing: antialiased;
@@ -62,7 +67,7 @@ body {
   overflow: hidden;
 }
 #root { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
-input, button, select, textarea { font-family: 'Outfit', sans-serif; }
+input, button, select, textarea { font-family: var(--body); }
 button { cursor: pointer; }
 img { user-select: none; }
 
@@ -79,7 +84,7 @@ img { user-select: none; }
 @keyframes slideDown { from { opacity: 0; transform: translateY(-16px) } to { opacity: 1; transform: translateY(0) } }
 @keyframes scaleIn   { from { opacity: 0; transform: scale(0.88) } to { opacity: 1; transform: scale(1) } }
 @keyframes popIn     { 0% { transform: scale(0) } 60% { transform: scale(1.25) } 100% { transform: scale(1) } }
-@keyframes pulseGlow { 0%,100% { box-shadow: 0 0 0 0 rgba(37,99,235,.22) } 50% { box-shadow: 0 0 0 10px rgba(37,99,235,0) } }
+@keyframes pulseGlow { 0%,100% { box-shadow: 0 0 0 0 rgba(140,106,31,.22) } 50% { box-shadow: 0 0 0 10px rgba(140,106,31,0) } }
 @keyframes shimmer   { 0% { background-position: -200% center } 100% { background-position: 200% center } }
 @keyframes orbFloat  { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
 @keyframes ringPulse { 0% { transform: scale(1); opacity: 1 } 100% { transform: scale(1.8); opacity: 0 } }
@@ -221,29 +226,81 @@ img { user-select: none; }
    Activado con data-theme="dark" en <html>
    ══════════════════════════════════════════════════════════════════════ */
 [data-theme="dark"] {
-  --ink:   #0F172A;  /* slate-900  — fondo principal     */
-  --ink1:  #1E293B;  /* slate-800  — sidebar / header    */
-  --ink2:  #1C2333;  /* slate-800- — tarjetas            */
-  --ink3:  #334155;  /* slate-700  — paneles / inputs    */
-  --ink4:  #475569;  /* slate-600  — hover               */
-  --ink5:  #64748B;  /* slate-500  — elevado fuerte      */
-  --line:  #2D3B55;  /* separador sutil                  */
-  --line2: #3D5070;  /* borde estándar                   */
-  --line3: #64748B;  /* borde visible                    */
-  --snow:  #F1F5F9;  /* slate-100  — texto primario      */
-  --mist:  #CBD5E1;  /* slate-300  — texto secundario    */
-  --fog:   #94A3B8;  /* slate-400  — texto terciario     */
-  --ghost: #64748B;  /* slate-500  — desactivado         */
-  --shadow-sm:   0 1px 2px rgba(0,0,0,.4);
-  --shadow-card: 0 1px 4px rgba(0,0,0,.4), 0 2px 10px rgba(0,0,0,.25);
-  --shadow-md:   0 4px 18px rgba(0,0,0,.5);
-  --shadow-lg:   0 8px 36px rgba(0,0,0,.6);
+  --ink:   #1A1716;  /* fondo principal (carbón cálido)  */
+  --ink1:  #211E1C;  /* sidebar / header                 */
+  --ink2:  #242120;  /* tarjetas                         */
+  --ink3:  #2B2826;  /* paneles / inputs                 */
+  --ink4:  #35312E;  /* hover                            */
+  --ink5:  #423D39;  /* elevado fuerte                   */
+  --line:  #36322F;
+  --line2: #423E3A;
+  --line3: #6E675F;
+  --amber:  #D4A847;
+  --amber2: #C0953A;
+  --amber3: #A67E2E;
+  --flame:  #E0844E;
+  --crimson:  #E5604E;
+  --crimson2: #D04A39;
+  --emerald:  #4CC38A;
+  --emerald2: #3BA874;
+  --sapphire: #C9A86A;
+  --primary:    #EFEBE3;
+  --primary-fg: #1F1D1B;
+  --gold-soft:  #3A3020;
+  --gold-text:  #E2BD6A;
+  --snow:  #F3F0EB;
+  --mist:  #C4BDB3;
+  --fog:   #9C958C;
+  --ghost: #6F6860;
+  --shadow-sm:   0 1px 2px rgba(0,0,0,.35);
+  --shadow-card: 0 1px 3px rgba(0,0,0,.35);
+  --shadow-md:   0 4px 18px rgba(0,0,0,.45);
+  --shadow-lg:   0 8px 36px rgba(0,0,0,.55);
 }
 [data-theme="dark"] body    { background: var(--ink); color: var(--snow); }
 [data-theme="dark"] .skeleton {
   background: linear-gradient(90deg, var(--ink4) 25%, var(--ink3) 50%, var(--ink4) 75%);
   background-size: 200% 100%;
 }
+
+
+/* ── Modo oscuro: legibilidad de textos con color fijo (solo presentación) ── */
+[data-theme="dark"] [style^="color: rgb(192, 57, 43)"],
+[data-theme="dark"] [style*="; color: rgb(192, 57, 43)"] { color: #E5604E !important; }
+[data-theme="dark"] [style^="color: rgb(164, 48, 31)"],
+[data-theme="dark"] [style*="; color: rgb(164, 48, 31)"] { color: #E5604E !important; }
+[data-theme="dark"] [style^="color: rgb(46, 139, 87)"],
+[data-theme="dark"] [style*="; color: rgb(46, 139, 87)"] { color: #4CC38A !important; }
+[data-theme="dark"] [style^="color: rgb(36, 115, 73)"],
+[data-theme="dark"] [style*="; color: rgb(36, 115, 73)"] { color: #4CC38A !important; }
+[data-theme="dark"] [style^="color: rgb(30, 92, 58)"],
+[data-theme="dark"] [style*="; color: rgb(30, 92, 58)"] { color: #4CC38A !important; }
+[data-theme="dark"] [style^="color: rgb(181, 131, 42)"],
+[data-theme="dark"] [style*="; color: rgb(181, 131, 42)"] { color: #D4A847 !important; }
+[data-theme="dark"] [style^="color: rgb(148, 104, 31)"],
+[data-theme="dark"] [style*="; color: rgb(148, 104, 31)"] { color: #D4A847 !important; }
+[data-theme="dark"] [style^="color: rgb(122, 86, 26)"],
+[data-theme="dark"] [style*="; color: rgb(122, 86, 26)"] { color: #D4A847 !important; }
+[data-theme="dark"] [style^="color: rgb(140, 109, 44)"],
+[data-theme="dark"] [style*="; color: rgb(140, 109, 44)"] { color: #C9A86A !important; }
+[data-theme="dark"] [style^="color: rgb(122, 94, 34)"],
+[data-theme="dark"] [style*="; color: rgb(122, 94, 34)"] { color: #C9A86A !important; }
+[data-theme="dark"] [style^="color: rgb(94, 74, 28)"],
+[data-theme="dark"] [style*="; color: rgb(94, 74, 28)"] { color: #C9A86A !important; }
+[data-theme="dark"] [style^="color: rgb(111, 80, 23)"],
+[data-theme="dark"] [style*="; color: rgb(111, 80, 23)"] { color: #C9A86A !important; }
+[data-theme="dark"] [style^="color: rgb(31, 29, 27)"],
+[data-theme="dark"] [style*="; color: rgb(31, 29, 27)"] { color: #F3F0EB !important; }
+[data-theme="dark"] [style^="color: rgb(43, 40, 38)"],
+[data-theme="dark"] [style*="; color: rgb(43, 40, 38)"] { color: #F3F0EB !important; }
+[data-theme="dark"] [style^="color: rgb(87, 83, 78)"],
+[data-theme="dark"] [style*="; color: rgb(87, 83, 78)"] { color: #C4BDB3 !important; }
+[data-theme="dark"] [style^="color: rgb(58, 53, 50)"],
+[data-theme="dark"] [style*="; color: rgb(58, 53, 50)"] { color: #C4BDB3 !important; }
+[data-theme="dark"] [style^="color: rgb(116, 46, 255)"],
+[data-theme="dark"] [style*="; color: rgb(116, 46, 255)"] { color: #A57BFF !important; }
+[data-theme="dark"] [style^="color: rgb(200, 97, 42)"],
+[data-theme="dark"] [style*="; color: rgb(200, 97, 42)"] { color: #E0844E !important; }
 
 /* ── Transición suave al cambiar de tema (clase aplicada brevemente) ── */
 .color-theme-in-transition,

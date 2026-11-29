@@ -183,7 +183,7 @@ export default function NetworkPrintersSettings() {
 
       {/* Estado del agente */}
       <div style={{ ...box, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <span style={{ width: 9, height: 9, borderRadius: '50%', background: online ? '#16A34A' : '#DC2626', flexShrink: 0 }} />
+        <span style={{ width: 9, height: 9, borderRadius: '50%', background: online ? '#2E8B57' : '#C0392B', flexShrink: 0 }} />
         <div style={{ flex: 1, minWidth: 180, fontSize: 12, color: 'var(--snow)', lineHeight: 1.45 }}>
           <strong>Agente {online ? 'en línea' : 'sin conexión'}</strong>
           <span style={{ color: 'var(--fog)' }}>
@@ -201,8 +201,8 @@ export default function NetworkPrintersSettings() {
       </div>
 
       {token && (
-        <div style={{ ...box, borderColor: 'rgba(217,119,6,.45)' }}>
-          <div style={{ fontSize: 11.5, color: '#D97706', fontWeight: 700, marginBottom: 6 }}>
+        <div style={{ ...box, borderColor: 'rgba(181,131,42,.45)' }}>
+          <div style={{ fontSize: 11.5, color: '#B5832A', fontWeight: 700, marginBottom: 6 }}>
             Copia este token en el config.json del agente. Por seguridad NO se volverá a mostrar.
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -226,7 +226,7 @@ export default function NetworkPrintersSettings() {
           </div>
           <button onClick={() => test(p)} disabled={!!busy || !p.activa} style={ghostBtn}>Probar</button>
           <button onClick={() => toggle(p)} disabled={!!busy} style={ghostBtn}>{p.activa ? 'Desactivar' : 'Activar'}</button>
-          <button onClick={() => remove(p)} disabled={!!busy} style={{ ...ghostBtn, color: '#DC2626' }} title="Quitar"><Trash2 size={13} /></button>
+          <button onClick={() => remove(p)} disabled={!!busy} style={{ ...ghostBtn, color: '#C0392B' }} title="Quitar"><Trash2 size={13} /></button>
         </div>
       ))}
 
@@ -249,12 +249,12 @@ export default function NetworkPrintersSettings() {
         </button>
       </div>
 
-      {err && <div style={{ fontSize: 12, color: '#DC2626', display: 'flex', gap: 6, alignItems: 'flex-start' }}><AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />{err}</div>}
-      {okMsg && <div style={{ fontSize: 12, color: '#16A34A', fontWeight: 700, display: 'flex', gap: 6, alignItems: 'center' }}><Check size={13} />{okMsg}</div>}
+      {err && <div style={{ fontSize: 12, color: '#C0392B', display: 'flex', gap: 6, alignItems: 'flex-start' }}><AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />{err}</div>}
+      {okMsg && <div style={{ fontSize: 12, color: '#2E8B57', fontWeight: 700, display: 'flex', gap: 6, alignItems: 'center' }}><Check size={13} />{okMsg}</div>}
 
       {errores.length > 0 && (
         <div style={box}>
-          <div style={{ fontSize: 11.5, fontWeight: 800, color: '#DC2626', marginBottom: 6 }}>Últimos tickets que no se pudieron imprimir</div>
+          <div style={{ fontSize: 11.5, fontWeight: 800, color: '#C0392B', marginBottom: 6 }}>Últimos tickets que no se pudieron imprimir</div>
           {errores.map(j => (
             <div key={j.id} style={{ fontSize: 11, color: 'var(--mist)', lineHeight: 1.5 }}>
               {new Date(j.created_at).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })} · {nameOf(j.impresora_id)} · {j.tipo} — {j.ultimo_error || 'error'}
@@ -283,6 +283,6 @@ const primaryBtn = {
   fontWeight: 800, fontSize: 12, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
 }
 const notice = {
-  padding: '10px 12px', background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)',
-  borderRadius: 8, fontSize: 12, color: '#D97706', lineHeight: 1.5, display: 'flex', gap: 6,
+  padding: '10px 12px', background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)',
+  borderRadius: 8, fontSize: 12, color: '#B5832A', lineHeight: 1.5, display: 'flex', gap: 6,
 }

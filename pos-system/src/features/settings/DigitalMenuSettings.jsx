@@ -99,7 +99,7 @@ export default function DigitalMenuSettings() {
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: 'Outfit', system-ui, sans-serif; color: #1C1917; display: flex; justify-content: center; }
   .card { width: 100%; max-width: 420px; text-align: center; padding: 28px 24px; border: 2px solid #1C1917; border-radius: 22px; }
-  .eyebrow { font-size: 11px; letter-spacing: .22em; text-transform: uppercase; color: #B45309; font-weight: 600; }
+  .eyebrow { font-size: 11px; letter-spacing: .22em; text-transform: uppercase; color: #94681F; font-weight: 600; }
   h1 { font-family: 'Fraunces', Georgia, serif; font-size: 30px; line-height: 1.1; margin: 8px 0 4px; overflow-wrap: anywhere; }
   .addr { font-size: 12px; color: #57534E; }
   .qr { width: 78%; margin: 22px auto 16px; display: block; }
@@ -144,7 +144,7 @@ export default function DigitalMenuSettings() {
       {local && (
         <div style={{
           display: 'flex', gap: 8, alignItems: 'flex-start', padding: '10px 12px', borderRadius: 10, marginBottom: 14,
-          background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)', color: '#B45309', fontSize: 12, lineHeight: 1.5,
+          background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)', color: '#94681F', fontSize: 12, lineHeight: 1.5,
         }}>
           <AlertTriangle size={15} style={{ flexShrink: 0, marginTop: 1 }} />
           <span>Estás usando el panel en un entorno local (<strong>{window.location.host}</strong>). Este QR solo funciona en tu red.

@@ -80,15 +80,15 @@ export default function ClienteQuickPicker({ value, onChange, disabled = false, 
           <div style={{ fontSize: 10.5, color: 'var(--mist)' }}>
             {value.nuevo ? 'Cliente nuevo' : `${s.visitas || 0} visita${s.visitas === 1 ? '' : 's'}`}
             {s.meta ? ` · visita ${s.visita_actual} de ${s.meta}` : ''}
-            {value.cumple_hoy && <span style={{ color: '#DB2777', fontWeight: 800 }}> · <Cake size={10} style={{ verticalAlign: -1 }} /> ¡cumple hoy!</span>}
+            {value.cumple_hoy && <span style={{ color: '#B8436B', fontWeight: 800 }}> · <Cake size={10} style={{ verticalAlign: -1 }} /> ¡cumple hoy!</span>}
           </div>
         </div>
         {s.premio_disponible && onCanjear && !canjeHecho && (
-          <button type="button" onClick={onCanjear} disabled={disabled} style={{ ...btn, background: '#16A34A', color: '#fff', border: 'none' }}>
+          <button type="button" onClick={onCanjear} disabled={disabled} style={{ ...btn, background: '#2E8B57', color: '#fff', border: 'none' }}>
             <Gift size={12} /> Canjear {s.premio_texto || 'premio'}
           </button>
         )}
-        {canjeHecho && <span style={{ fontSize: 10.5, fontWeight: 800, color: '#16A34A' }}><Gift size={11} style={{ verticalAlign: -1 }} /> Premio en el pedido</span>}
+        {canjeHecho && <span style={{ fontSize: 10.5, fontWeight: 800, color: '#2E8B57' }}><Gift size={11} style={{ verticalAlign: -1 }} /> Premio en el pedido</span>}
         {!disabled && (
           <button type="button" onClick={() => onChange(null)} title="Quitar cliente" style={{ ...btn, padding: 5 }}><X size={12} /></button>
         )}
@@ -140,7 +140,7 @@ export default function ClienteQuickPicker({ value, onChange, disabled = false, 
           </div>
         </div>
       )}
-      {err && <div style={{ fontSize: 11, color: '#DC2626' }}>{err}</div>}
+      {err && <div style={{ fontSize: 11, color: '#C0392B' }}>{err}</div>}
     </div>
   )
 }

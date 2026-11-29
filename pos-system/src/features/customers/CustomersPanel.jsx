@@ -137,7 +137,7 @@ export default function CustomersPanel() {
             style={{
               padding: '6px 14px', borderRadius: 20, cursor: 'pointer',
               border: `1px solid ${range === r.key ? 'var(--amber)' : 'var(--line2)'}`,
-              background: range === r.key ? 'rgba(217,119,6,.12)' : 'transparent',
+              background: range === r.key ? 'rgba(181,131,42,.12)' : 'transparent',
               color: range === r.key ? 'var(--amber)' : 'var(--fog)',
               fontSize: 12, fontWeight: 700,
             }}
@@ -161,8 +161,8 @@ export default function CustomersPanel() {
         borderBottom: '1px solid var(--line)', flexShrink: 0, flexWrap: 'wrap',
       }}>
         {[
-          { label: 'Clientes identificados', val: roster.length, color: '#2563EB' },
-          { label: 'Recurrentes (2+ pedidos)', val: recurrentes, color: '#16A34A' },
+          { label: 'Clientes identificados', val: roster.length, color: '#8C6D2C' },
+          { label: 'Recurrentes (2+ pedidos)', val: recurrentes, color: '#2E8B57' },
           { label: 'Gasto total del rango', val: formatPEN(roster.reduce((s, c) => s + c.totalGastado, 0)), color: 'var(--amber)' },
         ].map(s => (
           <div key={s.label} style={{
@@ -191,14 +191,14 @@ export default function CustomersPanel() {
       {error && (
         <div style={{
           margin: '10px 14px 0', padding: '10px 12px', flexShrink: 0,
-          background: 'rgba(220,38,38,.1)', border: '1px solid rgba(220,38,38,.3)',
-          borderRadius: 8, fontSize: 12, color: '#DC2626', lineHeight: 1.5,
+          background: 'rgba(192,57,43,.1)', border: '1px solid rgba(192,57,43,.3)',
+          borderRadius: 8, fontSize: 12, color: '#C0392B', lineHeight: 1.5,
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
         }}>
           <span style={{display:'flex',alignItems:'center',gap:5}}><AlertTriangle size={13}/> {error}</span>
           <button onClick={load} style={{
-            border: '1px solid rgba(220,38,38,.4)', background: 'transparent',
-            color: '#DC2626', borderRadius: 6, padding: '4px 10px', fontSize: 11,
+            border: '1px solid rgba(192,57,43,.4)', background: 'transparent',
+            color: '#C0392B', borderRadius: 6, padding: '4px 10px', fontSize: 11,
             fontWeight: 700, cursor: 'pointer', flexShrink: 0,
           }}>Reintentar</button>
         </div>
@@ -221,7 +221,7 @@ export default function CustomersPanel() {
               <div key={c.phone} style={{
                 display: 'flex', alignItems: 'center', gap: 10,
                 background: 'var(--ink2)', border: '1px solid var(--line)',
-                borderLeft: `3px solid ${c.pedidosTotal >= 2 ? '#16A34A' : 'var(--line2)'}`,
+                borderLeft: `3px solid ${c.pedidosTotal >= 2 ? '#2E8B57' : 'var(--line2)'}`,
                 borderRadius: 'var(--r2)', padding: '10px 12px',
               }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -229,8 +229,8 @@ export default function CustomersPanel() {
                     <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--snow)' }}>{c.name}</span>
                     {c.pedidosTotal >= 2 && (
                       <span style={{
-                        fontSize: 8, fontWeight: 800, letterSpacing: .5, color: '#16A34A',
-                        background: 'rgba(22,163,74,.12)', border: '1px solid rgba(22,163,74,.3)',
+                        fontSize: 8, fontWeight: 800, letterSpacing: .5, color: '#2E8B57',
+                        background: 'rgba(46,139,87,.12)', border: '1px solid rgba(46,139,87,.3)',
                         borderRadius: 10, padding: '2px 7px',
                         display: 'inline-flex', alignItems: 'center', gap: 3,
                       }}><RotateCw size={9}/> RECURRENTE</span>
@@ -247,7 +247,7 @@ export default function CustomersPanel() {
                   </div>
                 </div>
                 <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                  <div style={{ fontFamily: 'var(--mono)', fontSize: 15, fontWeight: 800, color: '#16A34A' }}>
+                  <div style={{ fontFamily: 'var(--mono)', fontSize: 15, fontWeight: 800, color: '#2E8B57' }}>
                     {formatPEN(c.totalGastado)}
                   </div>
                   <div style={{ fontSize: 9, color: 'var(--fog)', marginTop: 2 }}>

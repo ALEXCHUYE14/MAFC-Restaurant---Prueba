@@ -33,7 +33,7 @@ export default function EncuestasPanel() {
       <div style={{ ...card, display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
         <div>
           <div style={{ fontSize: 10, fontWeight: 800, color: 'var(--fog)', letterSpacing: 1 }}>PROMEDIO</div>
-          <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--snow)' }}>{resumen.n ? resumen.avg.toFixed(1) : '—'} <Star size={18} style={{ color: '#D97706', verticalAlign: -2 }} /></div>
+          <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--snow)' }}>{resumen.n ? resumen.avg.toFixed(1) : '—'} <Star size={18} style={{ color: '#B5832A', verticalAlign: -2 }} /></div>
           <div style={{ fontSize: 11, color: 'var(--fog)' }}>{resumen.n} respuesta{resumen.n !== 1 ? 's' : ''}</div>
         </div>
         <div style={{ flex: 1, minWidth: 180 }}>
@@ -43,7 +43,7 @@ export default function EncuestasPanel() {
               <div key={s} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--mist)' }}>
                 <span style={{ width: 18 }}>{s}★</span>
                 <div style={{ flex: 1, height: 7, background: 'var(--ink3)', borderRadius: 4, overflow: 'hidden' }}>
-                  <div style={{ width: `${resumen.n ? (c * 100 / resumen.n) : 0}%`, height: '100%', background: '#D97706' }} />
+                  <div style={{ width: `${resumen.n ? (c * 100 / resumen.n) : 0}%`, height: '100%', background: '#B5832A' }} />
                 </div>
                 <span style={{ width: 24, textAlign: 'right' }}>{c}</span>
               </div>
@@ -51,14 +51,14 @@ export default function EncuestasPanel() {
           })}
         </div>
       </div>
-      {err && <div style={{ fontSize: 12, color: '#DC2626' }}>{err}</div>}
+      {err && <div style={{ fontSize: 12, color: '#C0392B' }}>{err}</div>}
       {loading && <div style={{ fontSize: 12, color: 'var(--fog)' }}>Cargando…</div>}
       {!loading && !rows.length && <div style={{ fontSize: 12, color: 'var(--fog)' }}>Aún no hay respuestas. Envía una encuesta desde la ficha de un cliente.</div>}
       {rows.map(r => (
         <div key={r.id} style={card}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
             <strong style={{ flex: 1, minWidth: 0, fontSize: 13, color: 'var(--snow)' }}>{r.clientes?.nombre || 'Cliente'}</strong>
-            <span style={{ color: '#D97706', fontSize: 13, letterSpacing: 1 }}>{'★'.repeat(r.puntaje || 0)}{'☆'.repeat(5 - (r.puntaje || 0))}</span>
+            <span style={{ color: '#B5832A', fontSize: 13, letterSpacing: 1 }}>{'★'.repeat(r.puntaje || 0)}{'☆'.repeat(5 - (r.puntaje || 0))}</span>
           </div>
           {r.comentario && <div style={{ fontSize: 12, color: 'var(--mist)', marginTop: 4, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{r.comentario}</div>}
           <div style={{ fontSize: 10.5, color: 'var(--fog)', marginTop: 4 }}>
@@ -71,4 +71,4 @@ export default function EncuestasPanel() {
 }
 
 const card = { background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 12, padding: '10px 12px', minWidth: 0 }
-const notice = { padding: '10px 12px', background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)', borderRadius: 8, fontSize: 12, color: '#D97706', lineHeight: 1.5, display: 'flex', gap: 6 }
+const notice = { padding: '10px 12px', background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)', borderRadius: 8, fontSize: 12, color: '#B5832A', lineHeight: 1.5, display: 'flex', gap: 6 }

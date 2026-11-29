@@ -168,9 +168,9 @@ export default function InventoryPanel() {
 
   function stockColor(item) {
     if (item.stock === null) return 'var(--fog)'
-    if (item.stock === 0)    return '#DC2626'
-    if (item.alertAt != null && item.stock <= item.alertAt) return '#D97706'
-    return '#16A34A'
+    if (item.stock === 0)    return '#C0392B'
+    if (item.alertAt != null && item.stock <= item.alertAt) return '#B5832A'
+    return '#2E8B57'
   }
   function stockLabel(item) { return item.stock === null ? '∞' : String(item.stock) }
 
@@ -186,8 +186,8 @@ export default function InventoryPanel() {
       {menuItemsTableMissing && (
         <div style={{
           margin: '10px 14px 0', padding: '10px 12px', flexShrink: 0,
-          background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)',
-          borderRadius: 8, fontSize: 11, color: '#D97706', lineHeight: 1.5,
+          background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)',
+          borderRadius: 8, fontSize: 11, color: '#B5832A', lineHeight: 1.5,
           display: 'flex', gap: 6,
         }}>
           <AlertTriangle size={13} style={{flexShrink:0, marginTop: 1}}/>
@@ -201,9 +201,9 @@ export default function InventoryPanel() {
       <div style={{ display: 'flex', gap: 8, padding: '10px 14px', borderBottom: '1px solid var(--line)', flexShrink: 0, flexWrap: 'wrap' }}>
         {[
           { label: 'Total productos', val: effectiveMenu.length, color: 'var(--mist)' },
-          { label: 'Disponibles',  val: effectiveMenu.length - unavailable.length, color: '#16A34A' },
-          { label: 'Agotados',     val: unavailable.length, color: '#DC2626' },
-          { label: 'Stock bajo',   val: lowStock.length, color: '#D97706' },
+          { label: 'Disponibles',  val: effectiveMenu.length - unavailable.length, color: '#2E8B57' },
+          { label: 'Agotados',     val: unavailable.length, color: '#C0392B' },
+          { label: 'Stock bajo',   val: lowStock.length, color: '#B5832A' },
           ...(stockValue > 0 ? [{ label: 'Valor stock (costo)', val: formatPEN(stockValue), color: 'var(--amber)' }] : []),
         ].map(s => (
           <div key={s.label} style={{ flex: '1 1 80px', background: 'var(--ink3)', border: '1px solid var(--line)', borderRadius: 'var(--r2)', padding: '8px 10px', textAlign: 'center' }}>
@@ -254,8 +254,8 @@ export default function InventoryPanel() {
               <button key={c} onClick={() => setCatFilter(c)} style={{
                 padding: '4px 12px', borderRadius: 20, border: 'none', cursor: 'pointer', flexShrink: 0,
                 fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap',
-                background: active ? 'var(--amber)' : 'var(--ink3)',
-                color: active ? '#fff' : 'var(--mist)',
+                background: active ? 'var(--primary)' : 'var(--ink3)',
+                color: active ? 'var(--primary-fg)' : 'var(--mist)',
               }}>{c} <span style={{ opacity: .7 }}>({n})</span></button>
             )
           })}
@@ -265,9 +265,9 @@ export default function InventoryPanel() {
       {/* Legend */}
       <div style={{ padding: '6px 14px', borderBottom: '1px solid var(--line)', display: 'flex', gap: 14, flexShrink: 0, flexWrap: 'wrap' }}>
         {[
-          { color: '#16A34A', label: 'Stock normal' },
-          { color: '#D97706', label: 'Stock bajo' },
-          { color: '#DC2626', label: 'Agotado' },
+          { color: '#2E8B57', label: 'Stock normal' },
+          { color: '#B5832A', label: 'Stock bajo' },
+          { color: '#C0392B', label: 'Agotado' },
           { color: 'var(--fog)', label: 'Sin límite (∞)' },
         ].map(l => (
           <div key={l.label} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -304,8 +304,8 @@ export default function InventoryPanel() {
                   return (
                     <div key={item.id} style={{
                       display: 'flex', flexDirection: 'column', gap: 8,
-                      background: isEmpty ? 'rgba(220,38,38,.05)' : isLow ? 'rgba(217,119,6,.04)' : 'var(--ink2)',
-                      border: `1px solid ${isEmpty ? 'rgba(220,38,38,.25)' : isLow ? 'rgba(217,119,6,.2)' : 'var(--line)'}`,
+                      background: isEmpty ? 'rgba(192,57,43,.05)' : isLow ? 'rgba(181,131,42,.04)' : 'var(--ink2)',
+                      border: `1px solid ${isEmpty ? 'rgba(192,57,43,.25)' : isLow ? 'rgba(181,131,42,.2)' : 'var(--line)'}`,
                       borderLeft: `3px solid ${sc}`, borderRadius: 'var(--r2)', padding: '8px 10px', transition: 'all .15s',
                     }}>
                       {/* ── Fila 1: imagen · nombre · custom badge · disponible · eliminar ── */}
@@ -319,7 +319,7 @@ export default function InventoryPanel() {
                             onError={handleImgError}
                           />
                           {isUploading && (
-                            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(15,23,42,.55)', color: '#fff' }}><Loader2 size={14} style={{animation:'spin .8s linear infinite'}}/></div>
+                            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(31,29,27,.55)', color: '#fff' }}><Loader2 size={14} style={{animation:'spin .8s linear infinite'}}/></div>
                           )}
                         </div>
 
@@ -332,21 +332,21 @@ export default function InventoryPanel() {
                               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                             }}>{item.name}</span>
                             {isCustom && (
-                              <span style={{ fontSize: 8, fontWeight: 800, padding: '1px 6px', borderRadius: 8, background: 'rgba(37,99,235,.15)', color: 'var(--amber)', flexShrink: 0 }}>NUEVO</span>
+                              <span style={{ fontSize: 8, fontWeight: 800, padding: '1px 6px', borderRadius: 8, background: 'rgba(140,109,44,.15)', color: 'var(--amber)', flexShrink: 0 }}>NUEVO</span>
                             )}
                           </div>
-                          {isLow && <div style={{ fontSize: 9, color: '#D97706', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> Stock bajo</div>}
-                          {isEmpty && <div style={{ fontSize: 9, color: '#DC2626', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><X size={9}/> Sin stock</div>}
-                          {costError[item.id] && <div style={{ fontSize: 9, color: '#DC2626', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> {costError[item.id]}</div>}
-                          {alertError[item.id] && <div style={{ fontSize: 9, color: '#DC2626', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> {alertError[item.id]}</div>}
-                          {imgError[item.id] && <div style={{ fontSize: 9, color: '#DC2626', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> {imgError[item.id]}</div>}
+                          {isLow && <div style={{ fontSize: 9, color: '#B5832A', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> Stock bajo</div>}
+                          {isEmpty && <div style={{ fontSize: 9, color: '#C0392B', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><X size={9}/> Sin stock</div>}
+                          {costError[item.id] && <div style={{ fontSize: 9, color: '#C0392B', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> {costError[item.id]}</div>}
+                          {alertError[item.id] && <div style={{ fontSize: 9, color: '#C0392B', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> {alertError[item.id]}</div>}
+                          {imgError[item.id] && <div style={{ fontSize: 9, color: '#C0392B', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> {imgError[item.id]}</div>}
                         </div>
 
                         <button onClick={() => toggleAvailable(item)} style={{
                           padding: '5px 10px', borderRadius: 20, border: 'none', fontWeight: 800, fontSize: 9, letterSpacing: .5,
                           cursor: 'pointer', transition: 'all .15s', flexShrink: 0,
-                          background: item.available ? 'rgba(22,163,74,.15)' : 'rgba(220,38,38,.15)',
-                          color: item.available ? '#16A34A' : '#DC2626',
+                          background: item.available ? 'rgba(46,139,87,.15)' : 'rgba(192,57,43,.15)',
+                          color: item.available ? '#2E8B57' : '#C0392B',
                           display: 'flex', alignItems: 'center', gap: 3,
                         }}>{item.available ? <><Check size={10}/> DISP</> : <><X size={10}/> AGOT</>}</button>
 
@@ -356,7 +356,7 @@ export default function InventoryPanel() {
                         {isCustom && (
                           <button onClick={() => openEditForm(item)} title="Editar producto" style={iconBtnStyle}><Pencil size={13}/></button>
                         )}
-                        <button onClick={() => handleRemove(item)} title="Eliminar" style={{ ...iconBtnStyle, color: '#DC2626' }}><Trash2 size={13}/></button>
+                        <button onClick={() => handleRemove(item)} title="Eliminar" style={{ ...iconBtnStyle, color: '#C0392B' }}><Trash2 size={13}/></button>
                       </div>
 
                       {/* ── Fila 2: stock · precio · imagen (url/subir) ── */}
@@ -365,7 +365,7 @@ export default function InventoryPanel() {
                           <div style={{ width: 26, height: 26, borderRadius: 6, flexShrink: 0, background: sc + '18', border: `1px solid ${sc}44`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                             <span style={{ fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 700, color: sc }}>{stockLabel(item)}</span>
                           </div>
-                          <button onClick={() => quickAdjust(item, -1)} style={smallBtnStyle('#DC2626')}>−</button>
+                          <button onClick={() => quickAdjust(item, -1)} style={smallBtnStyle('#C0392B')}>−</button>
                           <input
                             type="number" min="0" placeholder="∞"
                             value={editStock[item.id] !== undefined ? editStock[item.id] : (item.stock ?? '')}
@@ -374,11 +374,11 @@ export default function InventoryPanel() {
                             onKeyDown={handleStockKey}
                             style={numInputStyle(sc, 44)}
                           />
-                          <button onClick={() => quickAdjust(item, 1)} style={smallBtnStyle('#16A34A')}>+</button>
+                          <button onClick={() => quickAdjust(item, 1)} style={smallBtnStyle('#2E8B57')}>+</button>
                         </div>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Avisar 'Stock bajo' cuando queden esta cantidad o menos (vacío = sin aviso)">
-                          <AlertTriangle size={11} color="#D97706" />
+                          <AlertTriangle size={11} color="#B5832A" />
                           <span style={{ fontSize: 9, color: 'var(--fog)', fontWeight: 700 }}>Avisar ≤</span>
                           <input
                             type="number" min="0" step="1" placeholder="—"
@@ -386,7 +386,7 @@ export default function InventoryPanel() {
                             onChange={e => handleAlertChange(item.id, e.target.value)}
                             onBlur={() => handleAlertBlur(item)}
                             onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
-                            style={numInputStyle('#D97706', 40)}
+                            style={numInputStyle('#B5832A', 40)}
                           />
                         </div>
 
@@ -434,7 +434,7 @@ export default function InventoryPanel() {
                                 style={numInputStyle('var(--mist)', 56)}
                               />
                               {hasMargin && (
-                                <span style={{ fontSize: 9, fontWeight: 800, color: gain >= 0 ? '#16A34A' : '#DC2626', whiteSpace: 'nowrap' }}>
+                                <span style={{ fontSize: 9, fontWeight: 800, color: gain >= 0 ? '#2E8B57' : '#C0392B', whiteSpace: 'nowrap' }}>
                                   {gain >= 0 ? 'Gana' : 'Pierde'} {formatPEN(Math.abs(gain))} ({pct}%)
                                 </span>
                               )}
@@ -483,8 +483,8 @@ export default function InventoryPanel() {
                     <span style={{ flex: 1, fontSize: 11, color: 'var(--fog)', textDecoration: 'line-through' }}>{h.name}</span>
                     <span style={{ fontSize: 9, color: 'var(--fog)' }}>{h.cat}</span>
                     <button onClick={() => restoreMenuItem(h.invId)} style={{
-                      padding: '3px 10px', borderRadius: 14, border: '1px solid rgba(22,163,74,.4)',
-                      background: 'rgba(22,163,74,.1)', color: '#16A34A', fontSize: 10, fontWeight: 700, cursor: 'pointer',
+                      padding: '3px 10px', borderRadius: 14, border: '1px solid rgba(46,139,87,.4)',
+                      background: 'rgba(46,139,87,.1)', color: '#2E8B57', fontSize: 10, fontWeight: 700, cursor: 'pointer',
                     }}>↺ Restaurar</button>
                   </div>
                 ))}
@@ -607,13 +607,13 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
 
   return (
     <div style={{
-      position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15,23,42,.5)',
+      position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(31,29,27,.5)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
     }} onClick={onClose}>
       <div onClick={e => e.stopPropagation()} style={{
         background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16,
         padding: '22px 20px', maxWidth: 420, width: '100%', maxHeight: '90vh', overflowY: 'auto',
-        boxShadow: '0 20px 60px rgba(15,23,42,.3)',
+        boxShadow: '0 20px 60px rgba(31,29,27,.3)',
       }}>
         <h2 style={{ fontFamily: 'var(--display)', fontSize: 18, color: 'var(--amber)', letterSpacing: 1, marginBottom: 14, display: 'flex', alignItems: 'center', gap: 7 }}>
           {isEdit ? <><Pencil size={15}/> Editar producto</> : <><PlusCircle size={15}/> Nuevo producto (plato / bebida)</>}
@@ -686,7 +686,7 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
                 <input type="number" min="0" step="0.10" value={sz.price} onChange={e => setSize(i, 'price', e.target.value)} placeholder="—" aria-label={'Precio de ' + (sz.label || 'tamaño ' + (i + 1))} style={{ ...inputStyle, width: 84, flexShrink: 0 }} />
                 <button type="button" onClick={() => removeSize(i)} title="Quitar tamaño" disabled={sizes.length <= 2} style={{
                   width: 30, height: 30, flexShrink: 0, borderRadius: 7, border: '1px solid var(--line2)', background: 'var(--ink2)',
-                  color: sizes.length <= 2 ? 'var(--fog)' : '#DC2626', cursor: sizes.length <= 2 ? 'not-allowed' : 'pointer',
+                  color: sizes.length <= 2 ? 'var(--fog)' : '#C0392B', cursor: sizes.length <= 2 ? 'not-allowed' : 'pointer',
                   display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: sizes.length <= 2 ? .4 : 1,
                 }}><X size={13}/></button>
               </div>
@@ -709,7 +709,7 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
         </label>
 
         {error && (
-          <div style={{ background: 'rgba(220,38,38,.12)', border: '1px solid rgba(220,38,38,.3)', borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#DC2626', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
+          <div style={{ background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)', borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#C0392B', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
             <AlertTriangle size={13}/> {error}
           </div>
         )}

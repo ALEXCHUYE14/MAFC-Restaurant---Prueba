@@ -21,10 +21,10 @@ import { AlertTriangle, Bluetooth } from 'lucide-react'
 
 const STATUS_UI = {
   idle:         { color: 'var(--fog)', label: 'Sin impresora' },
-  searching:    { color: '#D97706',    label: 'Conectando…' },
-  connected:    { color: '#16A34A',    label: '● Conectada' },
-  disconnected: { color: '#D97706',    label: 'Desconectada' },
-  error:        { color: '#DC2626',    label: 'Error' },
+  searching:    { color: '#B5832A',    label: 'Conectando…' },
+  connected:    { color: '#2E8B57',    label: '● Conectada' },
+  disconnected: { color: '#B5832A',    label: 'Desconectada' },
+  error:        { color: '#C0392B',    label: 'Error' },
 }
 
 export default function PrinterSettings() {
@@ -52,7 +52,7 @@ export default function PrinterSettings() {
       {!supported && (
         <div style={{
           marginBottom: 12, padding: '9px 12px', borderRadius: 8, fontSize: 11, lineHeight: 1.5,
-          background: 'rgba(217,119,6,.10)', border: '1px solid rgba(217,119,6,.3)', color: '#D97706',
+          background: 'rgba(181,131,42,.10)', border: '1px solid rgba(181,131,42,.3)', color: '#B5832A',
           display: 'flex', gap: 6,
         }}>
           <AlertTriangle size={13} style={{flexShrink:0, marginTop: 1}}/>

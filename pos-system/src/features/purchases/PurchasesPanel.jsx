@@ -233,8 +233,8 @@ export default function PurchasesPanel() {
       {tableMissing && (
         <div style={{
           margin: '10px 14px 0', padding: '10px 12px', flexShrink: 0,
-          background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)',
-          borderRadius: 8, fontSize: 11, color: '#D97706', lineHeight: 1.5,
+          background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)',
+          borderRadius: 8, fontSize: 11, color: '#B5832A', lineHeight: 1.5,
           display: 'flex', gap: 6,
         }}>
           <AlertTriangle size={13} style={{flexShrink:0, marginTop: 1}}/>
@@ -250,7 +250,7 @@ export default function PurchasesPanel() {
         borderBottom: '1px solid var(--line)', flexShrink: 0, flexWrap: 'wrap',
       }}>
         {[
-          { label: 'Gastado en insumos hoy', val: formatPEN(totalHoy),     color: '#DC2626' },
+          { label: 'Gastado en insumos hoy', val: formatPEN(totalHoy),     color: '#C0392B' },
           { label: 'Compras registradas',    val: compras.length,          color: 'var(--amber)' },
         ].map(s => (
           <div key={s.label} style={{
@@ -324,8 +324,8 @@ export default function PurchasesPanel() {
         {despensa.length > 0 && (
           <div style={{
             marginBottom: 8, padding: '8px 10px', borderRadius: 8,
-            background: despensaItem ? 'rgba(217,119,6,.07)' : 'transparent',
-            border: `1px dashed ${despensaItem ? 'rgba(217,119,6,.45)' : 'var(--line2)'}`,
+            background: despensaItem ? 'rgba(181,131,42,.07)' : 'transparent',
+            border: `1px dashed ${despensaItem ? 'rgba(181,131,42,.45)' : 'var(--line2)'}`,
           }}>
             <label style={labelStyle}>Sumar a la despensa de insumos (opcional)</label>
             <select value={form.despensaId} onChange={e => handleDespensaChange(e.target.value)} style={inputStyle}>
@@ -340,7 +340,7 @@ export default function PurchasesPanel() {
               const m = Number(form.monto)
               return (
                 <div style={{ fontSize: 10, color: 'var(--fog)', lineHeight: 1.4, marginTop: 6 }}>
-                  {despensaItem.nombre}: {fmtQty(despensaItem.stock)} → <strong style={{ color: '#16A34A' }}>{ok ? fmtQty(despensaItem.stock + q) : '…'} {despensaItem.unidad}</strong>
+                  {despensaItem.nombre}: {fmtQty(despensaItem.stock)} → <strong style={{ color: '#2E8B57' }}>{ok ? fmtQty(despensaItem.stock + q) : '…'} {despensaItem.unidad}</strong>
                   {ok && isFinite(m) && m > 0 && <> · {formatPEN(m / q)} por {despensaItem.unidad}</>}
                   {!ok && ' · escribe la cantidad arriba'}
                 </div>
@@ -353,8 +353,8 @@ export default function PurchasesPanel() {
           display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8, marginBottom: 8,
           padding: '8px 10px', borderRadius: 8,
           opacity: despensaItem ? .5 : 1,
-          background: stockItem ? 'rgba(22,163,74,.06)' : 'transparent',
-          border: `1px dashed ${stockItem ? 'rgba(22,163,74,.4)' : 'var(--line2)'}`,
+          background: stockItem ? 'rgba(46,139,87,.06)' : 'transparent',
+          border: `1px dashed ${stockItem ? 'rgba(46,139,87,.4)' : 'var(--line2)'}`,
         }}>
           <div>
             <label style={labelStyle}>Sumar al stock de (opcional)</label>
@@ -386,7 +386,7 @@ export default function PurchasesPanel() {
                 const ok = Number.isInteger(u) && u > 0
                 const desde = cur === null ? '∞ (sin límite)' : cur
                 const hasta = ok ? (cur ?? 0) + u : '…'
-                return <>Stock de <strong style={{ color: 'var(--snow)' }}>{stockItem.name}</strong>: {desde} → <strong style={{ color: '#16A34A' }}>{hasta}</strong>
+                return <>Stock de <strong style={{ color: 'var(--snow)' }}>{stockItem.name}</strong>: {desde} → <strong style={{ color: '#2E8B57' }}>{hasta}</strong>
                   {cur === null && ' · desde ahora se controlará su stock'}
                   {cur === 0 && ' · volverá a quedar disponible'}</>
               })()}
@@ -415,8 +415,8 @@ export default function PurchasesPanel() {
 
         {error && (
           <div style={{
-            background: 'rgba(220,38,38,.12)', border: '1px solid rgba(220,38,38,.3)',
-            borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#DC2626', marginBottom: 8,
+            background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
+            borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#C0392B', marginBottom: 8,
             display: 'flex', alignItems: 'center', gap: 5,
           }}><AlertTriangle size={13}/> {error}</div>
         )}
@@ -427,7 +427,7 @@ export default function PurchasesPanel() {
             disabled={saving}
             style={{
               padding: '9px 18px', borderRadius: 'var(--r2)', border: 'none',
-              background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #D97706, #B45309)',
+              background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #B5832A, #94681F)',
               color: saving ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 12,
               cursor: saving ? 'not-allowed' : 'pointer', letterSpacing: .3,
               display: 'flex', alignItems: 'center', gap: 6,
@@ -436,7 +436,7 @@ export default function PurchasesPanel() {
             {saving ? <><Loader2 size={13} style={{animation:'spin .8s linear infinite'}}/> Guardando…</> : <><ShoppingCart size={13}/> Registrar Compra</>}
           </button>
           {savedMsg && (
-            <span style={{ fontSize: 11, fontWeight: 700, color: '#16A34A' }}>{savedMsg}</span>
+            <span style={{ fontSize: 11, fontWeight: 700, color: '#2E8B57' }}>{savedMsg}</span>
           )}
         </div>
       </div>
@@ -472,7 +472,7 @@ export default function PurchasesPanel() {
               <div key={c.id} style={{
                 display: 'flex', alignItems: 'center', gap: 8,
                 background: 'var(--ink2)', border: '1px solid var(--line)',
-                borderLeft: '3px solid #D97706',
+                borderLeft: '3px solid #B5832A',
                 borderRadius: 'var(--r2)', padding: '8px 10px',
               }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -483,7 +483,7 @@ export default function PurchasesPanel() {
                     {c.notas && ` · ${c.notas}`}
                   </div>
                 </div>
-                <div style={{ fontFamily: 'var(--mono)', fontSize: 13, fontWeight: 700, color: '#DC2626', whiteSpace: 'nowrap' }}>
+                <div style={{ fontFamily: 'var(--mono)', fontSize: 13, fontWeight: 700, color: '#C0392B', whiteSpace: 'nowrap' }}>
                   −{formatPEN(c.monto)}
                 </div>
                 <button onClick={() => handleDelete(c.id)} title="Eliminar" style={iconBtnStyle}><Trash2 size={13}/></button>
@@ -510,6 +510,6 @@ const inputStyle = {
 
 const iconBtnStyle = {
   width: 26, height: 26, borderRadius: 6, border: '1px solid var(--line2)',
-  background: 'var(--ink3)', color: '#DC2626', fontSize: 11, cursor: 'pointer',
+  background: 'var(--ink3)', color: '#C0392B', fontSize: 11, cursor: 'pointer',
   display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
 }

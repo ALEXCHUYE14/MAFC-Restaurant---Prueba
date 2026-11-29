@@ -15,7 +15,7 @@ export default function Modal({ open, onClose, title, children, width = 480, noP
     <div
       style={{
         position: 'fixed', inset: 0, zIndex: 9000,
-        background: 'rgba(15,23,42,.45)', backdropFilter: 'blur(6px)',
+        background: 'rgba(31,29,27,.45)', backdropFilter: 'blur(6px)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         padding: 16,
       }}
@@ -24,17 +24,17 @@ export default function Modal({ open, onClose, title, children, width = 480, noP
       <div
         className="anim-scale-in"
         style={{
-          background: '#FFFFFF', border: '1px solid var(--line2)',
+          background: 'var(--ink2)', border: '1px solid var(--line2)',
           borderRadius: 'var(--r)', width: '100%', maxWidth: width,
           maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden',
-          boxShadow: '0 20px 60px rgba(15,23,42,.16), 0 4px 16px rgba(15,23,42,.08)',
+          boxShadow: '0 20px 60px rgba(31,29,27,.16), 0 4px 16px rgba(31,29,27,.08)',
         }}
       >
         {title && (
           <div style={{
             display: 'flex', alignItems: 'center', justifyContent: 'space-between',
             padding: '16px 20px', borderBottom: '1px solid var(--line)',
-            flexShrink: 0, background: '#FFFFFF',
+            flexShrink: 0, background: 'var(--ink2)',
           }}>
             <h2 style={{
               fontFamily: 'var(--display)', fontSize: 20, letterSpacing: 1,

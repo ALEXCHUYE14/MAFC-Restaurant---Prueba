@@ -177,10 +177,10 @@ export default function CrmPanel() {
           <button onClick={exportar} disabled={!list.length} style={btn} title="Descarga la lista actual para Excel">
             <Download size={13} /> Exportar a Excel ({list.length})
           </button>
-          {importMsg && <span style={{ fontSize: 11.5, color: importMsg.startsWith('⚠') ? '#DC2626' : '#16A34A', fontWeight: 700 }}>{importMsg}</span>}
+          {importMsg && <span style={{ fontSize: 11.5, color: importMsg.startsWith('⚠') ? '#C0392B' : '#2E8B57', fontWeight: 700 }}>{importMsg}</span>}
         </div>
 
-        {error && <div style={{ ...notice, color: '#DC2626', borderColor: 'rgba(220,38,38,.3)', background: 'rgba(220,38,38,.08)' }}><AlertTriangle size={13} /> {error}</div>}
+        {error && <div style={{ ...notice, color: '#C0392B', borderColor: 'rgba(192,57,43,.3)', background: 'rgba(192,57,43,.08)' }}><AlertTriangle size={13} /> {error}</div>}
 
         {/* Alertas / filtros */}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -215,12 +215,12 @@ export default function CrmPanel() {
                 <span style={{ fontSize: 11, color: 'var(--fog)', whiteSpace: 'nowrap' }}>{c.celular ? maskDoc(c.celular) : `DNI ${maskDoc(c.dni)}`}</span>
               </div>
               <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', margin: '6px 0' }}>
-                {c.cumpleEn === 0 && <Badge color="#DB2777"><Cake size={10} /> ¡Cumple hoy!</Badge>}
-                {c.cumpleEn > 0 && c.cumpleEn <= 7 && <Badge color="#DB2777"><Cake size={10} /> Cumple en {c.cumpleEn} día{c.cumpleEn !== 1 ? 's' : ''}</Badge>}
-                {c.premio_disponible && <Badge color="#16A34A"><Gift size={10} /> Premio disponible</Badge>}
-                {c.inactivo && <Badge color="#DC2626">No viene hace {c.diasSinVenir} días</Badge>}
-                {c.nuevo && <Badge color="#2563EB">Nuevo</Badge>}
-                {!c.acepta_marketing && <Badge color="#94A3B8">Sin consentimiento WhatsApp</Badge>}
+                {c.cumpleEn === 0 && <Badge color="#B8436B"><Cake size={10} /> ¡Cumple hoy!</Badge>}
+                {c.cumpleEn > 0 && c.cumpleEn <= 7 && <Badge color="#B8436B"><Cake size={10} /> Cumple en {c.cumpleEn} día{c.cumpleEn !== 1 ? 's' : ''}</Badge>}
+                {c.premio_disponible && <Badge color="#2E8B57"><Gift size={10} /> Premio disponible</Badge>}
+                {c.inactivo && <Badge color="#C0392B">No viene hace {c.diasSinVenir} días</Badge>}
+                {c.nuevo && <Badge color="#8C6D2C">Nuevo</Badge>}
+                {!c.acepta_marketing && <Badge color="#A8A29E">Sin consentimiento WhatsApp</Badge>}
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4, fontSize: 11, color: 'var(--mist)' }}>
                 <span>Visitas<br /><strong style={{ color: 'var(--snow)' }}>{c.visitas}</strong></span>
@@ -236,7 +236,7 @@ export default function CrmPanel() {
                   onClick={() => setWa({ cliente: c, key: c.cumpleEn === 0 ? 'cumple' : c.premio_disponible ? 'premio' : 'inactivo' })}
                   disabled={!c.celular || !c.acepta_marketing}
                   title={!c.celular ? 'Sin celular' : !c.acepta_marketing ? 'Sin consentimiento para mensajes' : 'Enviar WhatsApp'}
-                  style={{ ...btn, color: (!c.celular || !c.acepta_marketing) ? 'var(--fog)' : '#16A34A', opacity: (!c.celular || !c.acepta_marketing) ? .55 : 1 }}
+                  style={{ ...btn, color: (!c.celular || !c.acepta_marketing) ? 'var(--fog)' : '#2E8B57', opacity: (!c.celular || !c.acepta_marketing) ? .55 : 1 }}
                 ><MessageCircle size={13} /> WhatsApp</button>
               </div>
             </div>
@@ -267,5 +267,5 @@ const input = { width: '100%', boxSizing: 'border-box', background: 'var(--ink3)
 const btn = { padding: '7px 11px', borderRadius: 8, border: '1px solid var(--line2)', background: 'var(--ink3)', color: 'var(--mist)', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }
 const btnPrimary = { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg, var(--amber), var(--amber2))', color: '#fff', fontSize: 12, fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }
 const chip = { padding: '6px 11px', borderRadius: 20, border: '1px solid var(--line2)', background: 'var(--ink3)', color: 'var(--mist)', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5 }
-const chipOn = { borderColor: 'var(--amber)', color: 'var(--amber)', background: 'rgba(217,119,6,.1)' }
-const notice = { padding: '10px 12px', background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)', borderRadius: 8, fontSize: 12, color: '#D97706', lineHeight: 1.5, display: 'flex', gap: 6 }
+const chipOn = { borderColor: 'var(--amber)', color: 'var(--amber)', background: 'rgba(181,131,42,.1)' }
+const notice = { padding: '10px 12px', background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)', borderRadius: 8, fontSize: 12, color: '#B5832A', lineHeight: 1.5, display: 'flex', gap: 6 }

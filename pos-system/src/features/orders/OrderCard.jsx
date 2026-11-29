@@ -16,7 +16,7 @@ function DeliveryNotesBlock({ notes }) {
   if (!info || typeof info !== 'object' || !('customerName' in info)) {
     return (
       <div style={{
-        background: 'rgba(217,119,6,.06)', border: '1px solid rgba(217,119,6,.15)',
+        background: 'rgba(181,131,42,.06)', border: '1px solid rgba(181,131,42,.15)',
         borderRadius: 'var(--r3)', padding: '7px 10px',
         fontSize: 11, color: 'var(--mist)', display: 'flex', alignItems: 'center', gap: 5,
       }}>
@@ -27,7 +27,7 @@ function DeliveryNotesBlock({ notes }) {
 
   return (
     <div style={{
-      background: 'rgba(37,99,235,.06)', border: '1px solid rgba(37,99,235,.2)',
+      background: 'rgba(140,109,44,.06)', border: '1px solid rgba(140,109,44,.2)',
       borderRadius: 'var(--r3)', padding: '9px 12px',
       fontSize: 11, display: 'flex', flexDirection: 'column', gap: 5,
     }}>
@@ -78,7 +78,7 @@ export default function OrderCard({ order, onUpdate, onCancel, compact, role }) 
   // Normaliza nombres de campo: soporta snake_case (Supabase) y camelCase (legado)
   const tableNumber = order.table_number  ?? order.tableNumber  ?? 0
   const waiterName  = order.waiter_name   ?? order.waiterName   ?? '–'
-  const waiterColor = order.waiter_color  ?? order.waiterColor  ?? '#2563EB'
+  const waiterColor = order.waiter_color  ?? order.waiterColor  ?? '#8C6D2C'
   const waiterAvatar = order.waiter_avatar ?? order.waiterAvatar ?? '🧑'
   const createdAt   = order.created_at    ?? order.createdAt
   const payMethod   = order.payment_method ?? order.paymentMethod ?? ''
@@ -115,11 +115,11 @@ export default function OrderCard({ order, onUpdate, onCancel, compact, role }) 
       className="anim-fade-up"
       style={{
         background: 'var(--ink2)',
-        border: `1px solid ${isUrgent ? 'rgba(220,38,38,.4)' : 'var(--line)'}`,
+        border: `1px solid ${isUrgent ? 'rgba(192,57,43,.4)' : 'var(--line)'}`,
         borderRadius: 'var(--r)', padding: compact ? '12px 14px' : '16px',
         display: 'flex', flexDirection: 'column', gap: 10,
         transition: 'border-color .2s',
-        boxShadow: isUrgent ? '0 0 16px rgba(220,38,38,.1)' : 'none',
+        boxShadow: isUrgent ? '0 0 16px rgba(192,57,43,.1)' : 'none',
       }}
     >
       {/* Header */}
@@ -298,8 +298,8 @@ export default function OrderCard({ order, onUpdate, onCancel, compact, role }) 
             disabled={cancelling}
             title="Anular pedido (no se cobra)"
             style={{
-              background: 'transparent', border: '1px solid rgba(220,38,38,.35)',
-              color: '#DC2626', borderRadius: 'var(--r2)', padding: '7px 10px',
+              background: 'transparent', border: '1px solid rgba(192,57,43,.35)',
+              color: '#C0392B', borderRadius: 'var(--r2)', padding: '7px 10px',
               fontSize: 11, fontWeight: 800, cursor: cancelling ? 'wait' : 'pointer',
               display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap',
             }}
@@ -312,9 +312,9 @@ export default function OrderCard({ order, onUpdate, onCancel, compact, role }) 
         {/* Badge de pago ya procesado */}
         {isPaid && (
           <span style={{
-            background: 'rgba(22,163,74,.12)', border: '1px solid rgba(22,163,74,.3)',
+            background: 'rgba(46,139,87,.12)', border: '1px solid rgba(46,139,87,.3)',
             borderRadius: 'var(--r2)', padding: '5px 10px',
-            fontSize: 11, fontWeight: 700, color: '#16A34A',
+            fontSize: 11, fontWeight: 700, color: '#2E8B57',
             display: 'inline-flex', alignItems: 'center', gap: 4,
           }}>
             <Check size={12}/> {PM_LABELS[payMethod] || 'Cobrado'}

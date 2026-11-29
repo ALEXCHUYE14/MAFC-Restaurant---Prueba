@@ -24,7 +24,7 @@ import { AlertTriangle, KeyRound, Palette, PlusCircle, Loader2, Save, Pencil, Pa
    migracion-seguridad-pines-sesiones.sql.
 ══════════════════════════════════════════════════════════════════ */
 
-const PALETTE = ['#f5a623', '#e63946', '#3b9eff', '#2ecc71', '#9b59b6', '#ff6b35', '#1abc9c', '#e91e63', '#795548', '#607d8b']
+const PALETTE = ['#b5832a', '#c0392b', '#8c6d2c', '#2e8b57', '#742eff', '#c8612a', '#1abc9c', '#b8436b', '#795548', '#607d8b']
 
 const labelStyle = {
   display: 'block', fontSize: 9, fontWeight: 700, letterSpacing: 1.5,
@@ -205,7 +205,7 @@ export default function WaitersSettings() {
       {missing && (
         <div style={{
           marginBottom: 12, padding: '9px 12px', borderRadius: 8, fontSize: 11, lineHeight: 1.5,
-          background: 'rgba(217,119,6,.10)', border: '1px solid rgba(217,119,6,.3)', color: '#D97706',
+          background: 'rgba(181,131,42,.10)', border: '1px solid rgba(181,131,42,.3)', color: '#B5832A',
           display: 'flex', gap: 6,
         }}>
           <AlertTriangle size={13} style={{flexShrink:0, marginTop: 1}}/>
@@ -233,9 +233,9 @@ export default function WaitersSettings() {
                   {r.name} <span style={{ fontSize: 10, color: 'var(--ghost)', fontWeight: 500 }}>({r.id})</span>
                 </div>
                 <div style={{ display: 'flex', gap: 6, marginTop: 3, flexWrap: 'wrap' }}>
-                  <span style={pill(r.active ? '#16A34A' : 'var(--fog)')}>{r.active ? '● Activo' : 'Inactivo'}</span>
-                  {pinOk[r.id] === true  && <span style={{...pill('#2563EB'), display:'inline-flex', alignItems:'center', gap:3}}><KeyRound size={10}/> PIN propio</span>}
-                  {pinOk[r.id] === false && <span style={{...pill('#D97706'), display:'inline-flex', alignItems:'center', gap:3}}><AlertTriangle size={10}/> Usa el PIN compartido</span>}
+                  <span style={pill(r.active ? '#2E8B57' : 'var(--fog)')}>{r.active ? '● Activo' : 'Inactivo'}</span>
+                  {pinOk[r.id] === true  && <span style={{...pill('#8C6D2C'), display:'inline-flex', alignItems:'center', gap:3}}><KeyRound size={10}/> PIN propio</span>}
+                  {pinOk[r.id] === false && <span style={{...pill('#B5832A'), display:'inline-flex', alignItems:'center', gap:3}}><AlertTriangle size={10}/> Usa el PIN compartido</span>}
                 </div>
               </div>
 
@@ -243,7 +243,7 @@ export default function WaitersSettings() {
                 <button disabled={busy || missing} style={{...smallBtn(), display:'inline-flex', alignItems:'center', gap:4}} onClick={() => { setEditName(r.name); setEditing(editing?.id === r.id && editing.mode === 'name' ? null : { id: r.id, mode: 'name' }) }}><Pencil size={11}/> Nombre</button>
                 <button disabled={busy || missing} style={{...smallBtn(), display:'inline-flex', alignItems:'center', gap:4}} onClick={() => setEditing(editing?.id === r.id && editing.mode === 'color' ? null : { id: r.id, mode: 'color' })}><Palette size={11}/> Color</button>
                 <button disabled={busy || missing} style={{...smallBtn(), display:'inline-flex', alignItems:'center', gap:4}} onClick={() => { setEditPin(''); setEditing(editing?.id === r.id && editing.mode === 'pin' ? null : { id: r.id, mode: 'pin' }) }}><KeyRound size={11}/> Cambiar PIN</button>
-                <button disabled={busy || missing} style={{...smallBtn(r.active ? '#DC2626' : '#16A34A'), display:'inline-flex', alignItems:'center', gap:4}} onClick={() => handleToggle(r)}>
+                <button disabled={busy || missing} style={{...smallBtn(r.active ? '#C0392B' : '#2E8B57'), display:'inline-flex', alignItems:'center', gap:4}} onClick={() => handleToggle(r)}>
                   {r.active ? <><Pause size={11}/> Desactivar</> : <><Play size={11}/> Activar</>}
                 </button>
               </div>
@@ -259,7 +259,7 @@ export default function WaitersSettings() {
                   onChange={e => { setEditName(e.target.value); setMsg(null) }}
                   style={{ ...inputStyle, width: 200 }}
                 />
-                <button type="submit" disabled={busy} style={smallBtn('#16A34A')}>Guardar nombre</button>
+                <button type="submit" disabled={busy} style={smallBtn('#2E8B57')}>Guardar nombre</button>
                 <button type="button" disabled={busy} onClick={() => setEditing(null)} style={smallBtn('var(--fog)')}>Cancelar</button>
                 <span style={{ fontSize: 10, color: 'var(--fog)' }}>
                   No se puede cambiar mientras {r.name} tenga una mesa abierta.
@@ -279,7 +279,7 @@ export default function WaitersSettings() {
                   onChange={e => setEditPin(e.target.value.replace(/\D/g, ''))}
                   style={{ ...inputStyle, width: 120, letterSpacing: 4, textAlign: 'center' }}
                 />
-                <button disabled={busy} onClick={() => handlePin(r)} style={smallBtn('#16A34A')}>Guardar PIN</button>
+                <button disabled={busy} onClick={() => handlePin(r)} style={smallBtn('#2E8B57')}>Guardar PIN</button>
               </div>
             )}
           </div>
@@ -292,7 +292,7 @@ export default function WaitersSettings() {
           {!showNew ? (
             <button onClick={() => { setShowNew(true); setMsg(null) }} style={{
               padding: '9px 20px', borderRadius: 'var(--r2)', border: 'none',
-              background: 'linear-gradient(135deg, #D97706, #B45309)', color: '#fff',
+              background: 'linear-gradient(135deg, #B5832A, #94681F)', color: '#fff',
               fontWeight: 800, fontSize: 12, cursor: 'pointer', letterSpacing: .3,
               display: 'flex', alignItems: 'center', gap: 6,
             }}><PlusCircle size={14}/> Nuevo mesero</button>
@@ -325,7 +325,7 @@ export default function WaitersSettings() {
               <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
                 <button onClick={handleCreate} disabled={busy} style={{
                   padding: '9px 20px', borderRadius: 'var(--r2)', border: 'none',
-                  background: busy ? 'var(--ink3)' : 'linear-gradient(135deg, #16A34A, #15803D)',
+                  background: busy ? 'var(--ink3)' : 'linear-gradient(135deg, #2E8B57, #247349)',
                   color: busy ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 12,
                   cursor: busy ? 'not-allowed' : 'pointer',
                   display: 'flex', alignItems: 'center', gap: 6,
@@ -341,9 +341,9 @@ export default function WaitersSettings() {
       {msg && (
         <div style={{
           marginTop: 12, padding: '8px 12px', borderRadius: 8, fontSize: 12, lineHeight: 1.5,
-          background: msg.ok ? 'rgba(22,163,74,.10)' : 'rgba(220,38,38,.10)',
-          border: `1px solid ${msg.ok ? 'rgba(22,163,74,.3)' : 'rgba(220,38,38,.3)'}`,
-          color: msg.ok ? '#16A34A' : '#DC2626',
+          background: msg.ok ? 'rgba(46,139,87,.10)' : 'rgba(192,57,43,.10)',
+          border: `1px solid ${msg.ok ? 'rgba(46,139,87,.3)' : 'rgba(192,57,43,.3)'}`,
+          color: msg.ok ? '#2E8B57' : '#C0392B',
           display: 'flex', alignItems: 'center', gap: 5,
         }}>{!msg.ok && <AlertTriangle size={13}/>}{msg.text}</div>
       )}
@@ -353,5 +353,5 @@ export default function WaitersSettings() {
 
 const pill = color => ({
   fontSize: 9, fontWeight: 800, letterSpacing: .3, color,
-  background: 'rgba(148,163,184,.14)', padding: '2px 8px', borderRadius: 10,
+  background: 'rgba(168,162,158,.14)', padding: '2px 8px', borderRadius: 10,
 })

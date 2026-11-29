@@ -108,8 +108,8 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
                 padding: '6px 12px', borderRadius: 20, border: 'none', cursor: 'pointer',
                 fontWeight: 700, fontSize: 11, letterSpacing: .5, whiteSpace: 'nowrap',
                 transition: 'all .15s',
-                background: cat === c ? 'var(--amber)' : 'var(--ink3)',
-                color: cat === c ? '#FFFFFF' : 'var(--mist)',
+                background: cat === c ? 'var(--primary)' : 'var(--ink3)',
+                color: cat === c ? 'var(--primary-fg)' : 'var(--mist)',
               }}
             >
               {(() => { const Icon = CAT_ICONS[c] || CAT_ICONS.Todos; return <Icon size={13} style={{verticalAlign:-2, marginRight:3}}/>; })()}{c}
@@ -128,8 +128,8 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
                 <div
                   key={item.id}
                   style={{
-                    background: qty > 0 ? 'rgba(37,99,235,.06)' : 'var(--ink3)',
-                    border: `1px solid ${qty > 0 ? 'rgba(37,99,235,.3)' : 'var(--line)'}`,
+                    background: qty > 0 ? 'rgba(140,109,44,.06)' : 'var(--ink3)',
+                    border: `1px solid ${qty > 0 ? 'rgba(140,109,44,.3)' : 'var(--line)'}`,
                     borderRadius: 'var(--r2)', padding: 10,
                     display: 'flex', alignItems: 'center', gap: 10,
                     transition: 'all .15s',
@@ -151,7 +151,7 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
                       {item.name}
                       {!isAvailable && (
                         <span style={{
-                          background: '#DC2626', color: '#fff', fontSize: 8, fontWeight: 800,
+                          background: '#C0392B', color: '#fff', fontSize: 8, fontWeight: 800,
                           padding: '2px 6px', borderRadius: 5, letterSpacing: .5,
                         }}>AGOTADO</span>
                       )}
@@ -183,7 +183,7 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
                     <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                       <button
                         onClick={() => setQty(item, -1)}
-                        style={btnStyle('#DC2626', qty === 0)}
+                        style={btnStyle('#C0392B', qty === 0)}
                         disabled={qty === 0}
                       >−</button>
                       <span style={{
@@ -195,7 +195,7 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
                       </span>
                       <button
                         onClick={() => setQty(item, 1)}
-                        style={btnStyle('#16A34A', !isAvailable)}
+                        style={btnStyle('#2E8B57', !isAvailable)}
                         disabled={!isAvailable}
                       >+</button>
                     </div>
@@ -239,8 +239,8 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
         }}>
           {!cajaAbierta && (
             <div style={{
-              background: 'rgba(220,38,38,.1)', border: '1px solid rgba(220,38,38,.3)',
-              borderRadius: 8, padding: '8px 10px', fontSize: 10.5, color: '#DC2626',
+              background: 'rgba(192,57,43,.1)', border: '1px solid rgba(192,57,43,.3)',
+              borderRadius: 8, padding: '8px 10px', fontSize: 10.5, color: '#C0392B',
               textAlign: 'center', lineHeight: 1.4,
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
             }}>

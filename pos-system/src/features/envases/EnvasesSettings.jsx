@@ -95,8 +95,8 @@ export default function EnvasesSettings() {
           Vigente: {cfg.enabled ? `activo · S/ ${cfg.unit.toFixed(2)} por envase` : 'desactivado'}
         </div>
       )}
-      {err && <div style={{ fontSize: 12, color: '#DC2626', display: 'flex', gap: 6 }}><AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />{err}</div>}
-      {okMsg && <div style={{ fontSize: 12, color: '#16A34A', fontWeight: 700 }}>{okMsg}</div>}
+      {err && <div style={{ fontSize: 12, color: '#C0392B', display: 'flex', gap: 6 }}><AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />{err}</div>}
+      {okMsg && <div style={{ fontSize: 12, color: '#2E8B57', fontWeight: 700 }}>{okMsg}</div>}
     </div>
   )
 }
@@ -112,6 +112,6 @@ const btn = {
   fontWeight: 800, fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6,
 }
 const notice = {
-  padding: '10px 12px', background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)',
-  borderRadius: 8, fontSize: 12, color: '#D97706', lineHeight: 1.5, display: 'flex', gap: 6,
+  padding: '10px 12px', background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)',
+  borderRadius: 8, fontSize: 12, color: '#B5832A', lineHeight: 1.5, display: 'flex', gap: 6,
 }

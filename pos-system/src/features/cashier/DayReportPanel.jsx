@@ -94,7 +94,7 @@ export default function DayReportPanel() {
         </div>
 
         {error && (
-          <div style={{ ...notice, color: '#DC2626', borderColor: 'rgba(220,38,38,.3)', background: 'rgba(220,38,38,.08)' }}>
+          <div style={{ ...notice, color: '#C0392B', borderColor: 'rgba(192,57,43,.3)', background: 'rgba(192,57,43,.08)' }}>
             <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} /> {error}
           </div>
         )}
@@ -167,9 +167,9 @@ export default function DayReportPanel() {
                         <Row label="Efectivo contado" value={formatPEN(t.contado)} />
                         <Row label={t.diferencia === 0 ? 'Diferencia (cuadra)' : t.diferencia > 0 ? 'Sobrante' : 'Faltante'}
                           value={`${t.diferencia > 0 ? '+' : ''}${formatPEN(t.diferencia)}`} bold
-                          color={t.diferencia === 0 ? 'var(--mist)' : t.diferencia > 0 ? '#16A34A' : '#DC2626'} />
+                          color={t.diferencia === 0 ? 'var(--mist)' : t.diferencia > 0 ? '#2E8B57' : '#C0392B'} />
                         {t.pedidosCierre !== t.count && (
-                          <div style={{ fontSize: 10, color: '#D97706', marginTop: 4, lineHeight: 1.35 }}>
+                          <div style={{ fontSize: 10, color: '#B5832A', marginTop: 4, lineHeight: 1.35 }}>
                             El cierre registró {t.pedidosCierre} pedido(s) por {formatPEN(t.totalCierre)} (incluye cobros de otro día).
                           </div>
                         )}
@@ -237,6 +237,6 @@ const primaryBtn = {
   fontWeight: 800, fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6,
 }
 const notice = {
-  padding: '10px 12px', background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)',
-  borderRadius: 8, fontSize: 12, color: '#D97706', lineHeight: 1.5, display: 'flex', gap: 6,
+  padding: '10px 12px', background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)',
+  borderRadius: 8, fontSize: 12, color: '#B5832A', lineHeight: 1.5, display: 'flex', gap: 6,
 }

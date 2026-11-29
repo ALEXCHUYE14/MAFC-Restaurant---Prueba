@@ -2,10 +2,10 @@ import { CheckCircle2, XCircle, AlertTriangle, Info, X } from 'lucide-react'
 
 const ICONS = { success: CheckCircle2, error: XCircle, warning: AlertTriangle, info: Info }
 const COLORS = {
-  success: { border: 'rgba(22,163,74,.35)',  bg: '#F0FDF4',  text: '#15803D' },
-  error:   { border: 'rgba(220,38,38,.35)',  bg: '#FEF2F2',  text: '#B91C1C' },
-  warning: { border: 'rgba(217,119,6,.35)',  bg: '#FFFBEB',  text: '#92400E' },
-  info:    { border: 'rgba(37,99,235,.35)',  bg: '#EFF6FF',  text: '#1D4ED8' },
+  success: { border: 'rgba(46,139,87,.35)',  bg: 'var(--ink2)',  text: '#247349' },
+  error:   { border: 'rgba(192,57,43,.35)',  bg: 'var(--ink2)',  text: '#A4301F' },
+  warning: { border: 'rgba(181,131,42,.35)',  bg: 'var(--ink2)',  text: '#7A561A' },
+  info:    { border: 'rgba(140,109,44,.35)',  bg: 'var(--ink2)',  text: '#7A5E22' },
 }
 
 function Toast({ id, message, type = 'info', onDismiss }) {
@@ -24,7 +24,7 @@ function Toast({ id, message, type = 'info', onDismiss }) {
       }}
     >
       <Icon size={16} color={c.text} style={{flexShrink:0}}/>
-      <span style={{ fontSize: 13, color: '#1E293B', flex: 1, lineHeight: 1.4 }}>{message}</span>
+      <span style={{ fontSize: 13, color: '#2B2826', flex: 1, lineHeight: 1.4 }}>{message}</span>
       <X size={13} color={c.text} style={{flexShrink:0}}/>
     </div>
   )

@@ -13,10 +13,10 @@
 // que siempre) y con el desglose solo cuando el cobro fue dividido.
 
 export const PAYMENT_METHODS = [
-  { key: 'efectivo', icon: '💵', label: 'Efectivo', color: '#16A34A' },
-  { key: 'tarjeta',  icon: '💳', label: 'Tarjeta',  color: '#2563EB' },
-  { key: 'yape',     icon: '📱', label: 'Yape',     color: '#7C3AED' },
-  { key: 'plin',     icon: '📱', label: 'Plin',     color: '#0EA5E9' },
+  { key: 'efectivo', icon: '💵', label: 'Efectivo', color: '#2E8B57' },
+  { key: 'tarjeta',  icon: '💳', label: 'Tarjeta',  color: '#8C6D2C' },
+  { key: 'yape',     icon: '📱', label: 'Yape',     color: '#742EFF' },
+  { key: 'plin',     icon: '📱', label: 'Plin',     color: '#0E9FB5' },
 ]
 
 const CENTS = v => Math.round((Number(v) || 0) * 100)

@@ -42,7 +42,7 @@ export default function CashierView() {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <div style={{
             display: 'flex', alignItems: 'center', gap: 6,
-            background: 'rgba(22,163,74,.10)', border: '1px solid rgba(22,163,74,.30)',
+            background: 'rgba(46,139,87,.10)', border: '1px solid rgba(46,139,87,.30)',
             borderRadius: 20, padding: '4px 10px',
           }}>
             <span style={{ fontSize: 12 }}>{user?.avatar}</span>

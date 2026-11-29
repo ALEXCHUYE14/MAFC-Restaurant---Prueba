@@ -56,7 +56,7 @@ export default function CrmSettings() {
         <span>Para fichas de clientes y fidelidad ejecuta <strong>migracion-clientes-crm.sql</strong> en Supabase.</span></div>
     )
   }
-  if (!cfg) return <div style={{ fontSize: 12, color: err ? '#DC2626' : 'var(--fog)' }}>{err || 'Cargando…'}</div>
+  if (!cfg) return <div style={{ fontSize: 12, color: err ? '#C0392B' : 'var(--fog)' }}>{err || 'Cargando…'}</div>
 
   const cats = (effectiveCategories || []).filter(c => c && c !== 'Todos')
   return (
@@ -80,8 +80,8 @@ export default function CrmSettings() {
       <Field label="Te extrañamos"><textarea rows={2} maxLength={500} value={cfg.plantilla_inactivo} onChange={e => set('plantilla_inactivo', e.target.value)} style={{ ...input, resize: 'vertical' }} /></Field>
       <Field label="Cumpleaños"><textarea rows={2} maxLength={500} value={cfg.plantilla_cumple} onChange={e => set('plantilla_cumple', e.target.value)} style={{ ...input, resize: 'vertical' }} /></Field>
       <Field label="Premio disponible"><textarea rows={2} maxLength={500} value={cfg.plantilla_premio} onChange={e => set('plantilla_premio', e.target.value)} style={{ ...input, resize: 'vertical' }} /></Field>
-      {err && <div style={{ fontSize: 12, color: '#DC2626' }}>{err}</div>}
-      {ok && <div style={{ fontSize: 12, color: '#16A34A', fontWeight: 700, display: 'flex', gap: 5, alignItems: 'center' }}><Check size={13} /> {ok}</div>}
+      {err && <div style={{ fontSize: 12, color: '#C0392B' }}>{err}</div>}
+      {ok && <div style={{ fontSize: 12, color: '#2E8B57', fontWeight: 700, display: 'flex', gap: 5, alignItems: 'center' }}><Check size={13} /> {ok}</div>}
       <div>
         <button onClick={save} disabled={saving} style={btnPrimary}>
           {saving ? <Loader2 size={13} style={{ animation: 'spin .8s linear infinite' }} /> : <Save size={13} />} Guardar
@@ -99,4 +99,4 @@ const Field = ({ label, children }) => (
 )
 const input = { width: '100%', boxSizing: 'border-box', background: 'var(--ink3)', border: '1px solid var(--line2)', borderRadius: 8, padding: '8px 10px', color: 'var(--snow)', fontSize: 13, outline: 'none' }
 const btnPrimary = { padding: '8px 14px', borderRadius: 8, border: 'none', background: 'linear-gradient(135deg, var(--amber), var(--amber2))', color: '#fff', fontSize: 12, fontWeight: 800, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6 }
-const notice = { padding: '10px 12px', background: 'rgba(217,119,6,.1)', border: '1px solid rgba(217,119,6,.3)', borderRadius: 8, fontSize: 12, color: '#D97706', lineHeight: 1.5, display: 'flex', gap: 6 }
+const notice = { padding: '10px 12px', background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)', borderRadius: 8, fontSize: 12, color: '#B5832A', lineHeight: 1.5, display: 'flex', gap: 6 }

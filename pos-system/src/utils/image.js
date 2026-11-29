@@ -11,8 +11,8 @@ const MAX_RAW_BYTES = 12 * 1024 * 1024 // 12MB — límite antes de intentar pro
 // diseño. Inline SVG en data-URI: no depende de red ni de archivos estáticos.
 export const IMG_PLACEHOLDER = 'data:image/svg+xml;utf8,' + encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-    <rect width="100" height="100" fill="#334155"/>
-    <g fill="none" stroke="#94A3B8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <rect width="100" height="100" fill="#3A3532"/>
+    <g fill="none" stroke="#A8A29E" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="50" cy="40" r="16"/>
       <path d="M22 82c0-15 12-27 28-27s28 12 28 27"/>
     </g>

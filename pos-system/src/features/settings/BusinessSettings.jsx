@@ -34,15 +34,15 @@ const inputStyle = {
 // o quedó solo en este dispositivo (falta correr la migración).
 export function SyncBadge({ synced }) {
   if (synced === true) {
-    return <span style={badge('#16A34A')}>● Sincronizado con los meseros</span>
+    return <span style={badge('#2E8B57')}>● Sincronizado con los meseros</span>
   }
   if (synced === false) {
-    return <span style={{...badge('#D97706'), display:'inline-flex', alignItems:'center', gap:4}}><AlertTriangle size={10}/> Solo en este dispositivo</span>
+    return <span style={{...badge('#B5832A'), display:'inline-flex', alignItems:'center', gap:4}}><AlertTriangle size={10}/> Solo en este dispositivo</span>
   }
   return <span style={badge('var(--fog)')}>… verificando</span>
 }
 const badge = color => ({
-  fontSize: 10, fontWeight: 700, color, background: 'rgba(148,163,184,.12)',
+  fontSize: 10, fontWeight: 700, color, background: 'rgba(168,162,158,.12)',
   padding: '3px 10px', borderRadius: 10, whiteSpace: 'nowrap',
 })
 
@@ -216,7 +216,7 @@ export default function BusinessSettings() {
           onClick={handleSave} disabled={saving}
           style={{
             padding: '9px 20px', borderRadius: 'var(--r2)', border: 'none',
-            background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #D97706, #B45309)',
+            background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #B5832A, #94681F)',
             color: saving ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 12,
             cursor: saving ? 'not-allowed' : 'pointer', letterSpacing: .3,
             display: 'flex', alignItems: 'center', gap: 6,
@@ -227,9 +227,9 @@ export default function BusinessSettings() {
       {msg && (
         <div style={{
           marginTop: 8, padding: '8px 12px', borderRadius: 8, fontSize: 12, lineHeight: 1.5,
-          background: msg.ok ? 'rgba(22,163,74,.10)' : 'rgba(220,38,38,.10)',
-          border: `1px solid ${msg.ok ? 'rgba(22,163,74,.3)' : 'rgba(220,38,38,.3)'}`,
-          color: msg.ok ? '#16A34A' : '#DC2626',
+          background: msg.ok ? 'rgba(46,139,87,.10)' : 'rgba(192,57,43,.10)',
+          border: `1px solid ${msg.ok ? 'rgba(46,139,87,.3)' : 'rgba(192,57,43,.3)'}`,
+          color: msg.ok ? '#2E8B57' : '#C0392B',
           display: 'flex', alignItems: 'center', gap: 5,
         }}>{!msg.ok && <AlertTriangle size={13}/>}{msg.text}</div>
       )}
@@ -254,7 +254,7 @@ export default function BusinessSettings() {
                 style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
               />
             ) : (
-              <span style={{ fontSize: 11, color: '#94A3B8', textAlign: 'center', lineHeight: 1.4 }}>
+              <span style={{ fontSize: 11, color: '#A8A29E', textAlign: 'center', lineHeight: 1.4 }}>
                 Sin QR<br />cargado
               </span>
             )}
@@ -278,8 +278,8 @@ export default function BusinessSettings() {
               <button
                 onClick={handleQrRemove} disabled={qrBusy}
                 style={{
-                  padding: '7px 18px', borderRadius: 'var(--r2)', border: '1px solid rgba(220,38,38,.35)',
-                  background: 'transparent', color: '#DC2626', fontWeight: 700, fontSize: 11,
+                  padding: '7px 18px', borderRadius: 'var(--r2)', border: '1px solid rgba(192,57,43,.35)',
+                  background: 'transparent', color: '#C0392B', fontWeight: 700, fontSize: 11,
                   cursor: qrBusy ? 'not-allowed' : 'pointer', opacity: qrBusy ? .6 : 1,
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
                 }}

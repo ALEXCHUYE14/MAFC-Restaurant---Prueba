@@ -89,12 +89,12 @@ export async function obtenerComprobantes(sb, orderIds) {
 export const NOMBRE_TIPO = { '01': 'Factura', '03': 'Boleta' }
 
 export const ESTADOS = {
-  pendiente: { label: 'Enviando a SUNAT', color: '#D97706' },
+  pendiente: { label: 'Enviando a SUNAT', color: '#B5832A' },
   aceptado:  { label: 'Aceptado por SUNAT', color: '#059669' },
   observado: { label: 'Aceptado con observaciones', color: '#059669' },
-  rechazado: { label: 'Rechazado por SUNAT', color: '#DC2626' },
-  error:     { label: 'Error al enviar', color: '#DC2626' },
-  anulado:   { label: 'Anulado', color: '#64748B' },
+  rechazado: { label: 'Rechazado por SUNAT', color: '#C0392B' },
+  error:     { label: 'Error al enviar', color: '#C0392B' },
+  anulado:   { label: 'Anulado', color: '#78716C' },
 }
 
 /** Mensaje para WhatsApp con el enlace al PDF. */

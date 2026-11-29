@@ -207,7 +207,7 @@ export default function AdminDashboard() {
           width: 38, height: 38, borderRadius: '50%', marginBottom: 8,
           background: 'radial-gradient(circle at 35% 35%, var(--amber), var(--flame) 60%, var(--crimson))',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          boxShadow: '0 0 12px rgba(37,99,235,.2)', flexShrink: 0,
+          boxShadow: '0 0 12px rgba(140,109,44,.2)', flexShrink: 0,
         }}><Flame size={16} color="#fff" fill="#fff" strokeWidth={0}/></div>
 
         {NAV.map(n => {
@@ -218,7 +218,7 @@ export default function AdminDashboard() {
               display: 'flex', flexDirection: 'column', alignItems: 'center',
               justifyContent: 'center', gap: 2, border: 'none', cursor: 'pointer',
               transition: 'all .18s', position: 'relative',
-              background: tab === n.key ? 'rgba(37,99,235,.12)' : 'transparent',
+              background: tab === n.key ? 'rgba(140,109,44,.12)' : 'transparent',
               borderLeft: `2px solid ${tab === n.key ? 'var(--amber)' : 'transparent'}`,
             }}>
               <n.icon size={17} strokeWidth={1.75}/>
@@ -249,17 +249,17 @@ export default function AdminDashboard() {
           flexShrink: 0, position: 'relative',
         }} className="topline">
           <div>
-            <h1 style={{ fontFamily: 'var(--display)', fontSize: 16, color: 'var(--amber)', letterSpacing: 1, lineHeight: 1 }}>
-              {NAV.find(n => n.key === tab)?.label?.toUpperCase()}
+            <h1 style={{ fontFamily: 'var(--body)', fontSize: 19, fontWeight: 600, color: 'var(--snow)', letterSpacing: '-0.01em', lineHeight: 1.15 }}>
+              {NAV.find(n => n.key === tab)?.label}
             </h1>
-            <p style={{ fontSize: 9, color: 'var(--mist)', letterSpacing: 2 }}>
-              {formatFullDate(new Date()).toUpperCase()}
+            <p style={{ fontSize: 13, color: 'var(--mist)', marginTop: 2 }}>
+              {formatFullDate(new Date())}
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             {alertCount > 0 && (
               <div className="anim-blink" style={{
-                background: 'rgba(220,38,38,.12)', border: '1px solid rgba(220,38,38,.3)',
+                background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
                 borderRadius: 20, padding: '3px 8px',
                 fontSize: 10, fontWeight: 700, color: 'var(--crimson)',
               }}><AlertTriangle size={11} style={{verticalAlign:-2,marginRight:3}}/>{alertCount}</div>
@@ -270,7 +270,7 @@ export default function AdminDashboard() {
               style={{
                 padding: '3px 10px', borderRadius: 20, cursor: 'pointer',
                 border: '1px solid var(--line2)',
-                background: darkMode ? 'rgba(148,163,184,.1)' : 'transparent',
+                background: darkMode ? 'rgba(168,162,158,.1)' : 'transparent',
                 color: darkMode ? 'var(--mist)' : 'var(--fog)',
                 fontSize: 14, fontWeight: 700, transition: 'all .15s',
                 display: 'inline-flex', alignItems: 'center', gap: 4,
@@ -417,7 +417,7 @@ function AdminUserMenu({ user, onLogout }) {
     }
   }
 
-  const color = user?.color || '#2563EB'
+  const color = user?.color || '#8C6D2C'
 
   return (
     <div ref={wrapRef} style={{ position: 'relative' }}>
@@ -443,7 +443,7 @@ function AdminUserMenu({ user, onLogout }) {
           display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12,
         }}>{user?.avatar}</div>
         <span className="admin-user-name" style={{ fontSize: 11, fontWeight: 700 }}>{user?.name}</span>
-        <span style={{ fontSize: 9, color: 'var(--amber)', fontWeight: 800, letterSpacing: 1, background: 'rgba(37,99,235,.1)', borderRadius: 10, padding: '1px 6px', flexShrink: 0 }}>
+        <span style={{ fontSize: 9, color: 'var(--amber)', fontWeight: 800, letterSpacing: 1, background: 'rgba(140,109,44,.1)', borderRadius: 10, padding: '1px 6px', flexShrink: 0 }}>
           ADMIN
         </span>
         <ChevronDown size={13} style={{
@@ -481,8 +481,8 @@ function AdminUserMenu({ user, onLogout }) {
             style={{
               marginTop: 8, width: '100%', minHeight: 42,
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-              borderRadius: 10, border: '1px solid rgba(220,38,38,.3)',
-              background: 'rgba(220,38,38,.08)', color: 'var(--crimson)',
+              borderRadius: 10, border: '1px solid rgba(192,57,43,.3)',
+              background: 'rgba(192,57,43,.08)', color: 'var(--crimson)',
               fontSize: 13, fontWeight: 700,
               cursor: busy ? 'wait' : 'pointer', opacity: busy ? .7 : 1,
             }}
@@ -830,8 +830,8 @@ function POSSection() {
             placeholder="👤 Nombre del cliente (obligatorio)"
             style={{
               flex: 1,
-              background: takeawayNameError ? 'rgba(220,38,38,.08)' : 'var(--ink3)',
-              border: `1px solid ${takeawayNameError ? '#DC2626' : 'var(--line2)'}`,
+              background: takeawayNameError ? 'rgba(192,57,43,.08)' : 'var(--ink3)',
+              border: `1px solid ${takeawayNameError ? '#C0392B' : 'var(--line2)'}`,
               borderRadius: 20, padding: '5px 14px',
               color: 'var(--snow)', fontSize: 12, outline: 'none',
               fontFamily: 'var(--body)',
@@ -841,9 +841,9 @@ function POSSection() {
         </div>
         {successMsg && (
           <div style={{
-            marginLeft: 'auto', background: 'rgba(22,163,74,.15)',
-            border: '1px solid rgba(22,163,74,.35)', borderRadius: 20,
-            padding: '3px 12px', fontSize: 11, fontWeight: 800, color: '#16A34A',
+            marginLeft: 'auto', background: 'rgba(46,139,87,.15)',
+            border: '1px solid rgba(46,139,87,.35)', borderRadius: 20,
+            padding: '3px 12px', fontSize: 11, fontWeight: 800, color: '#2E8B57',
           }}>{successMsg}</div>
         )}
       </div>
@@ -877,7 +877,7 @@ function POSSection() {
           <button key={t.key} onClick={() => setMobileTab(t.key)} style={{
             flex: 1, padding: '9px 4px', border: 'none', cursor: 'pointer',
             fontWeight: 700, fontSize: 11, transition: 'all .15s',
-            background: mobileTab === t.key ? 'rgba(37,99,235,.08)' : 'transparent',
+            background: mobileTab === t.key ? 'rgba(140,109,44,.08)' : 'transparent',
             color: mobileTab === t.key ? 'var(--amber)' : 'var(--fog)',
             borderBottom: `2px solid ${mobileTab === t.key ? 'var(--amber)' : 'transparent'}`,
             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
@@ -909,7 +909,7 @@ function POSSection() {
             discount={desc}
             label="Para Llevar"
             subLabel={takeawayCustomerName || null}
-            subColor="#7C3AED"
+            subColor="#742EFF"
             onChangeQty={changeQty}
             onClear={clearCart}
             takeawayMode={true}
@@ -1028,8 +1028,8 @@ function ExternalOrdersSection() {
   , [orders])
 
   const typeConfig = {
-    delivery: { icon: '🛵', label: 'Delivery', zone: 'Delivery',       color: '#2563EB' },
-    pickup:   { icon: '🏪', label: 'Recojo',   zone: 'Recojo en Local', color: '#7C3AED' },
+    delivery: { icon: '🛵', label: 'Delivery', zone: 'Delivery',       color: '#8C6D2C' },
+    pickup:   { icon: '🏪', label: 'Recojo',   zone: 'Recojo en Local', color: '#742EFF' },
   }
   const cfg = typeConfig[orderType]
 
@@ -1227,15 +1227,15 @@ function ExternalOrdersSection() {
         })}
         {pendingExternal.length > 0 && (
           <div style={{
-            background: 'rgba(220,38,38,.12)', border: '1px solid rgba(220,38,38,.3)',
+            background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
             borderRadius: 20, padding: '3px 10px', fontSize: 11, fontWeight: 700, color: 'var(--crimson)',
           }}><Package size={11} style={{verticalAlign:-2,marginRight:3}}/>{pendingExternal.length} pendiente{pendingExternal.length !== 1 ? 's' : ''}</div>
         )}
         {savedMsg && (
           <div style={{
-            marginLeft: 'auto', background: 'rgba(22,163,74,.15)',
-            border: '1px solid rgba(22,163,74,.35)', borderRadius: 20,
-            padding: '3px 12px', fontSize: 11, fontWeight: 800, color: '#16A34A',
+            marginLeft: 'auto', background: 'rgba(46,139,87,.15)',
+            border: '1px solid rgba(46,139,87,.35)', borderRadius: 20,
+            padding: '3px 12px', fontSize: 11, fontWeight: 800, color: '#2E8B57',
           }}>{savedMsg}</div>
         )}
       </div>
@@ -1251,7 +1251,7 @@ function ExternalOrdersSection() {
           <button key={t.key} onClick={() => setMobileTab(t.key)} style={{
             flex: 1, padding: '9px 2px', border: 'none', cursor: 'pointer',
             fontWeight: 700, fontSize: 10, transition: 'all .15s',
-            background: mobileTab === t.key ? 'rgba(37,99,235,.08)' : 'transparent',
+            background: mobileTab === t.key ? 'rgba(140,109,44,.08)' : 'transparent',
             color: mobileTab === t.key ? 'var(--amber)' : 'var(--fog)',
             borderBottom: `2px solid ${mobileTab === t.key ? 'var(--amber)' : 'transparent'}`,
             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
@@ -1342,8 +1342,8 @@ function ExternalOrdersSection() {
 
             {error && (
               <div style={{
-                background: 'rgba(220,38,38,.12)', border: '1px solid rgba(220,38,38,.3)',
-                borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#DC2626', marginBottom: 4,
+                background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
+                borderRadius: 8, padding: '8px 12px', fontSize: 12, color: '#C0392B', marginBottom: 4,
                 display: 'flex', alignItems: 'center', gap: 5,
               }}><AlertTriangle size={13}/>{error}</div>
             )}
@@ -1421,7 +1421,7 @@ function ExternalOrdersSection() {
                 <div key={order.id} style={{
                   margin: '8px 10px', padding: '10px 12px',
                   background: 'var(--ink2)', border: '1px solid var(--line)',
-                  borderLeft: `3px solid ${order.zone === 'Delivery' ? '#2563EB' : '#7C3AED'}`,
+                  borderLeft: `3px solid ${order.zone === 'Delivery' ? '#8C6D2C' : '#742EFF'}`,
                   borderRadius: 10,
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
@@ -1529,8 +1529,8 @@ function MenuGrid({ cart, onAdd }) {
             <button key={c} onClick={() => setCat(c)} style={{
               padding: '4px 12px', borderRadius: 20, border: 'none', cursor: 'pointer',
               fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap', transition: 'all .15s',
-              background: cat === c ? 'var(--amber)' : 'var(--ink3)',
-              color: cat === c ? '#000' : 'var(--mist)',
+              background: cat === c ? 'var(--primary)' : 'var(--ink3)',
+              color: cat === c ? 'var(--primary-fg)' : 'var(--mist)',
             }}>{(() => { const Icon = CAT_ICONS[c] || CAT_ICONS.Todos; return <Icon size={13} style={{verticalAlign:-2, marginRight:3}}/>; })()}{c}</button>
           ))}
         </div>
@@ -1547,8 +1547,8 @@ function MenuGrid({ cart, onAdd }) {
                 if (sized) setSizeFor(item)               // elegir Fuente P./M./G.
                 else onAdd(applyVariant(item, null))
               }} style={{
-                background: qty > 0 ? 'rgba(37,99,235,.07)' : 'var(--ink2)',
-                border: `1px solid ${qty > 0 ? 'rgba(37,99,235,.3)' : 'var(--line)'}`,
+                background: qty > 0 ? 'rgba(140,109,44,.07)' : 'var(--ink2)',
+                border: `1px solid ${qty > 0 ? 'rgba(140,109,44,.3)' : 'var(--line)'}`,
                 borderRadius: 12, overflow: 'hidden', cursor: isAvailable ? 'pointer' : 'not-allowed',
                 transition: 'all .15s', position: 'relative',
                 opacity: isAvailable ? 1 : 0.6,
@@ -1571,10 +1571,10 @@ function MenuGrid({ cart, onAdd }) {
                     <div style={{
                       position: 'absolute', inset: 0, display: 'flex',
                       alignItems: 'center', justifyContent: 'center',
-                      background: 'rgba(15,23,42,.45)',
+                      background: 'rgba(31,29,27,.45)',
                     }}>
                       <span style={{
-                        background: '#DC2626', color: '#fff', fontSize: 9, fontWeight: 800,
+                        background: '#C0392B', color: '#fff', fontSize: 9, fontWeight: 800,
                         padding: '3px 9px', borderRadius: 6, letterSpacing: .5,
                       }}>AGOTADO</span>
                     </div>
@@ -1588,7 +1588,7 @@ function MenuGrid({ cart, onAdd }) {
                     const left = Math.max(0, Number(item.stock) - qty)
                     const low  = item.alertAt != null ? Number(item.stock) <= item.alertAt : left <= 3
                     return (
-                      <div style={{ fontSize: 9, fontWeight: 700, marginBottom: 3, color: left === 0 ? '#DC2626' : low ? '#D97706' : 'var(--fog)' }}>
+                      <div style={{ fontSize: 9, fontWeight: 700, marginBottom: 3, color: left === 0 ? '#C0392B' : low ? '#B5832A' : 'var(--fog)' }}>
                         {left > 0 ? `Quedan ${left}` : qty > 0 ? 'Máximo en carrito' : 'Sin stock'}
                       </div>
                     )
@@ -1634,12 +1634,12 @@ function SizePickerModal({ item, onPick, onClose }) {
   }, [onClose])
   return (
     <div onClick={onClose} style={{
-      position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15,23,42,.5)',
+      position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(31,29,27,.5)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
     }}>
       <div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={`Tamaño de ${item.name}`} style={{
         background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16,
-        padding: '18px 16px', width: '100%', maxWidth: 340, boxShadow: '0 20px 60px rgba(15,23,42,.3)',
+        padding: '18px 16px', width: '100%', maxWidth: 340, boxShadow: '0 20px 60px rgba(31,29,27,.3)',
       }}>
         <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--snow)', marginBottom: 2 }}>{item.name}</div>
         <div style={{ fontSize: 11, color: 'var(--fog)', marginBottom: 12 }}>Elige el tamaño</div>
@@ -1685,19 +1685,19 @@ export function TableGrid({ tables, selected, onSelect }) {
               const isSel = selected === tid
               return (
                 <button key={tid} onClick={() => onSelect?.(tid)} style={{
-                  padding: '7px 2px', borderRadius: 7, border: 'none',
+                  padding: '9px 2px', borderRadius: 8, border: 'none',
                   cursor: onSelect ? 'pointer' : 'default',
                   transition: 'all .15s', textAlign: 'center',
-                  background: isSel ? 'rgba(37,99,235,.12)' : isOcc ? 'rgba(220,38,38,.08)' : 'rgba(22,163,74,.08)',
-                  borderWidth: 2, borderStyle: 'solid',
-                  borderColor: isSel ? 'var(--amber)' : isOcc ? 'rgba(220,38,38,.35)' : 'rgba(22,163,74,.3)',
-                  boxShadow: isSel ? '0 0 0 2px rgba(37,99,235,.2)' : 'none',
+                  background: isSel ? 'var(--gold-soft)' : isOcc ? 'rgba(192,57,43,.10)' : 'var(--ink2)',
+                  borderWidth: 1, borderStyle: 'solid',
+                  borderColor: isSel ? 'var(--amber)' : isOcc ? 'rgba(192,57,43,.35)' : 'var(--line)',
+                  boxShadow: isSel ? '0 0 0 1px var(--amber)' : 'none',
                 }}>
                   <div style={{
-                    fontFamily: 'var(--display)', fontSize: 16, lineHeight: 1,
-                    color: isSel ? 'var(--amber)' : isOcc ? '#DC2626' : '#16A34A',
+                    fontSize: 17, fontWeight: 600, lineHeight: 1,
+                    color: isSel ? 'var(--amber)' : isOcc ? '#C0392B' : 'var(--snow)',
                   }}>{tid}</div>
-                  <div style={{ fontSize: 7, color: isSel ? 'var(--amber)' : isOcc ? '#DC2626' : 'var(--fog)', marginTop: 2, fontWeight: 700 }}>
+                  <div style={{ fontSize: 9, color: isSel ? 'var(--amber)' : isOcc ? '#C0392B' : '#2E8B57', marginTop: 3, fontWeight: 600 }}>
                     {isSel ? 'SEL' : isOcc ? 'OCUP' : 'LIBRE'}
                   </div>
                 </button>
@@ -1752,11 +1752,11 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
               <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: 'var(--amber)', flexShrink: 0 }}>×{c.qty}</span>
             ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
-              <button onClick={() => onChangeQty(c.item.lineId || String(c.item.id), -1)} style={qtyBtnStyle('#DC2626')}>−</button>
+              <button onClick={() => onChangeQty(c.item.lineId || String(c.item.id), -1)} style={qtyBtnStyle('#C0392B')}>−</button>
               <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: 'var(--amber)', minWidth: 16, textAlign: 'center' }}>
                 {c.qty}
               </span>
-              <button onClick={() => onChangeQty(c.item.lineId || String(c.item.id), 1)} style={qtyBtnStyle('#16A34A')}>+</button>
+              <button onClick={() => onChangeQty(c.item.lineId || String(c.item.id), 1)} style={qtyBtnStyle('#2E8B57')}>+</button>
             </div>
             )}
           </div>
@@ -1782,12 +1782,12 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
           ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
               <button onClick={() => packaging.onChange(-1)} disabled={packaging.count <= 0} aria-label="Quitar envase"
-                style={{ ...qtyBtnStyle('#DC2626'), opacity: packaging.count <= 0 ? .4 : 1 }}>−</button>
+                style={{ ...qtyBtnStyle('#C0392B'), opacity: packaging.count <= 0 ? .4 : 1 }}>−</button>
               <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: 'var(--amber)', minWidth: 16, textAlign: 'center' }}>
                 {packaging.count}
               </span>
               <button onClick={() => packaging.onChange(1)} disabled={packaging.count >= PACKAGING_MAX} aria-label="Agregar envase"
-                style={qtyBtnStyle('#16A34A')}>+</button>
+                style={qtyBtnStyle('#2E8B57')}>+</button>
             </div>
           )}
         </div>
@@ -1795,8 +1795,8 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
       {takeawayMode && kitchenSent && (
         <div style={{
           margin: '6px 10px 0', padding: '7px 10px', borderRadius: 8, flexShrink: 0,
-          background: 'rgba(22,163,74,.08)', border: '1px solid rgba(22,163,74,.3)',
-          fontSize: 10.5, color: '#16A34A', lineHeight: 1.35, display: 'flex', alignItems: 'center', gap: 6,
+          background: 'rgba(46,139,87,.08)', border: '1px solid rgba(46,139,87,.3)',
+          fontSize: 10.5, color: '#2E8B57', lineHeight: 1.35, display: 'flex', alignItems: 'center', gap: 6,
         }}>
           <Lock size={12} style={{ flexShrink: 0 }}/> Pedido en cocina: ya no se modifica. Para algo adicional, cobra este y crea otro pedido.
         </div>
@@ -1822,9 +1822,9 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                     carrito sigue permitido; solo se bloquea este paso). */}
                 {bloqueadoPorCaja && (
                   <div style={{
-                    background: 'rgba(220,38,38,.1)', border: '1px solid rgba(220,38,38,.3)',
+                    background: 'rgba(192,57,43,.1)', border: '1px solid rgba(192,57,43,.3)',
                     borderRadius: 8, padding: '8px 10px', marginBottom: 8,
-                    fontSize: 10.5, color: '#DC2626', textAlign: 'center', lineHeight: 1.4,
+                    fontSize: 10.5, color: '#C0392B', textAlign: 'center', lineHeight: 1.4,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
                   }}>
                     <Lock size={12}/> Caja Cerrada — para enviar el pedido a cocina se requiere abrir la caja
@@ -1838,18 +1838,18 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                   style={{
                     width: '100%', padding: '12px', marginBottom: 6,
                     background: kitchenSent
-                      ? 'rgba(22,163,74,.12)'
+                      ? 'rgba(46,139,87,.12)'
                       : bloqueadoPorCaja
                         ? 'var(--ink3)'
-                        : 'linear-gradient(135deg, #7C3AED, #6D28D9)',
+                        : 'linear-gradient(135deg, #742EFF, #5E22C9)',
                     border: kitchenSent
-                      ? '1px solid rgba(22,163,74,.35)'
+                      ? '1px solid rgba(46,139,87,.35)'
                       : bloqueadoPorCaja ? '1px solid var(--line2)' : 'none',
                     borderRadius: 'var(--r2)',
-                    color: kitchenSent ? '#16A34A' : bloqueadoPorCaja ? 'var(--fog)' : '#FFFFFF',
+                    color: kitchenSent ? '#2E8B57' : bloqueadoPorCaja ? 'var(--fog)' : '#FFFFFF',
                     fontWeight: 800, fontSize: kitchenSent ? 12 : 14,
                     cursor: kitchenSent ? 'default' : bloqueadoPorCaja ? 'not-allowed' : 'pointer',
-                    boxShadow: (kitchenSent || bloqueadoPorCaja) ? 'none' : '0 4px 16px rgba(124,58,237,.35)',
+                    boxShadow: (kitchenSent || bloqueadoPorCaja) ? 'none' : '0 4px 16px rgba(116,46,255,.35)',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7,
                     letterSpacing: .3, opacity: kitchenSent ? 0.9 : 1,
                   }}
@@ -1862,10 +1862,10 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                   <div style={{ marginBottom: 8, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line2)', background: 'var(--ink3)' }}>
                     {discount.descuento ? (
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }}>
-                        <span style={{ flex: 1, minWidth: 0, color: '#16A34A', fontWeight: 800, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <span style={{ flex: 1, minWidth: 0, color: '#2E8B57', fontWeight: 800, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {discount.descuento.label}: −S/{Number(discount.descuento.monto).toFixed(2)}
                         </span>
-                        <button onClick={discount.quitar} disabled={discount.busy} style={{ fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '1px solid var(--line2)', background: 'var(--ink2)', color: '#DC2626', cursor: 'pointer' }}>Quitar</button>
+                        <button onClick={discount.quitar} disabled={discount.busy} style={{ fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '1px solid var(--line2)', background: 'var(--ink2)', color: '#C0392B', cursor: 'pointer' }}>Quitar</button>
                       </div>
                     ) : (
                       <div style={{ display: 'flex', gap: 5 }}>
@@ -1894,7 +1894,7 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                     borderRadius: 'var(--r2)',
                     color: kitchenSent ? '#FFFFFF' : 'var(--fog)',
                     fontWeight: 800, fontSize: 14, cursor: 'pointer',
-                    boxShadow: kitchenSent ? '0 4px 16px rgba(37,99,235,.2)' : 'none',
+                    boxShadow: kitchenSent ? '0 4px 16px rgba(140,109,44,.2)' : 'none',
                     opacity: kitchenSent ? 1 : 0.55,
                     letterSpacing: .3,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
@@ -1918,8 +1918,8 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                 {onSendToKitchen && (
                   <button onClick={onSendToKitchen} style={{
                     width: '100%', padding: '11px', marginBottom: 6,
-                    background: 'rgba(37,99,235,.12)',
-                    border: '1px solid rgba(37,99,235,.35)',
+                    background: 'rgba(140,109,44,.12)',
+                    border: '1px solid rgba(140,109,44,.35)',
                     borderRadius: 'var(--r2)',
                     color: 'var(--amber)', fontWeight: 800, fontSize: 13, cursor: 'pointer',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
@@ -1933,7 +1933,7 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                   background: 'linear-gradient(135deg, var(--amber), var(--amber2))',
                   border: 'none', borderRadius: 'var(--r2)',
                   color: '#FFFFFF', fontWeight: 800, fontSize: 14, cursor: 'pointer',
-                  boxShadow: '0 4px 16px rgba(37,99,235,.2)',
+                  boxShadow: '0 4px 16px rgba(140,109,44,.2)',
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                 }}>
                   <CreditCard size={15}/> Cobrar S/{cartTotal.toFixed(2)}
@@ -2077,7 +2077,7 @@ function SettingsSection({ darkMode, onToggleDark }) {
             'Imprime un ticket de prueba con los datos del negocio: por Bluetooth si la impresora está conectada, si no por la ventana de impresión.',
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               {printMsg && (
-                <span style={{ fontSize: 11, color: '#16A34A', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                <span style={{ fontSize: 11, color: '#2E8B57', fontWeight: 700, whiteSpace: 'nowrap' }}>
                   {printMsg}
                 </span>
               )}
@@ -2088,7 +2088,7 @@ function SettingsSection({ darkMode, onToggleDark }) {
                   padding: '8px 16px', borderRadius: 20, cursor: 'pointer',
                   background: 'var(--amber)', border: 'none',
                   color: '#fff', fontSize: 12, fontWeight: 800,
-                  boxShadow: '0 2px 8px rgba(37,99,235,.3)',
+                  boxShadow: '0 2px 8px rgba(140,109,44,.3)',
                   transition: 'all .2s', whiteSpace: 'nowrap',
                 }}
               ><Printer size={13}/> Imprimir Prueba</button>
@@ -2106,7 +2106,7 @@ function SettingsSection({ darkMode, onToggleDark }) {
             chip('v2.0 Pro', 'var(--amber)')
           )}
           {sRow('Base de Datos', 'Supabase · PostgreSQL · Realtime activo',
-            chip('● Conectado', '#16A34A')
+            chip('● Conectado', '#2E8B57')
           )}
           {sRow('Zona Horaria', 'América/Lima (UTC−5) · Formato 24h',
             chip('PE / PEN', 'var(--fog)')
@@ -2147,7 +2147,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
   const [split,   setSplit]   = useState(false)       // "Dividir pago" activado
   const [legAmounts, setLegAmounts] = useState({})     // { efectivo: '30', yape: '20' }
   const [splitError, setSplitError] = useState('')
-  const yapeColor = '#7C3AED'
+  const yapeColor = '#742EFF'
   const { business } = useBusiness() // número/titular/QR de Yape — se editan en Ajustes
 
   const isTakeaway = !mesa || mesa === 0
@@ -2186,7 +2186,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
 
   return (
     <div onClick={onClose} style={{
-      position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)',
+      position: 'fixed', inset: 0, background: 'rgba(31,29,27,.45)',
       display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
       zIndex: 1000, backdropFilter: 'blur(4px)',
     }}>
@@ -2207,7 +2207,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
         </div>
 
         <div style={{
-          background: 'rgba(37,99,235,.06)', border: '1px solid rgba(37,99,235,.18)',
+          background: 'rgba(140,109,44,.06)', border: '1px solid rgba(140,109,44,.18)',
           borderRadius: 12, padding: '12px 16px', marginBottom: 20,
           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
         }}>
@@ -2245,7 +2245,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
               width: '100%', padding: '9px 0', marginBottom: 16, borderRadius: 10,
               border: `1px solid ${split ? 'var(--amber)' : 'var(--line2)'}`,
-              background: split ? 'rgba(217,119,6,.10)' : 'transparent',
+              background: split ? 'rgba(181,131,42,.10)' : 'transparent',
               color: split ? 'var(--amber)' : 'var(--mist)', fontSize: 12, fontWeight: 700, cursor: 'pointer',
             }}
           >{split ? <><X size={14}/> Cancelar pago dividido</> : <><Split size={14}/> Dividir pago entre varios métodos</>}</button>
@@ -2276,21 +2276,21 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
             <div style={{
               display: 'flex', justifyContent: 'space-between', marginTop: 10, padding: '8px 12px',
               borderRadius: 8, fontSize: 12, fontWeight: 700,
-              background: splitCheck.ok ? 'rgba(22,163,74,.10)' : 'var(--ink3)',
-              color: splitCheck.ok ? '#16A34A' : 'var(--mist)',
+              background: splitCheck.ok ? 'rgba(46,139,87,.10)' : 'var(--ink3)',
+              color: splitCheck.ok ? '#2E8B57' : 'var(--mist)',
             }}>
               <span>Suma: S/ {splitSum.toFixed(2)}</span>
               <span>Total: S/ {total.toFixed(2)}</span>
             </div>
             {(splitError || (legs.length > 0 && !splitCheck.ok)) && (
-              <div style={{ marginTop: 8, fontSize: 11, color: '#DC2626', display: 'flex', alignItems: 'center', gap: 4 }}><AlertTriangle size={12}/> {splitError || splitCheck.message}</div>
+              <div style={{ marginTop: 8, fontSize: 11, color: '#C0392B', display: 'flex', alignItems: 'center', gap: 4 }}><AlertTriangle size={12}/> {splitError || splitCheck.message}</div>
             )}
           </div>
         )}
 
         {!split && method === 'yape' && (
           <div className="anim-scale-in" style={{
-            background: 'rgba(124,58,237,.08)', border: '1px solid rgba(124,58,237,.3)',
+            background: 'rgba(116,46,255,.08)', border: '1px solid rgba(116,46,255,.3)',
             borderRadius: 12, padding: 14, marginBottom: 16, textAlign: 'center',
           }}>
             {business.yapeQrUrl ? (
@@ -2298,7 +2298,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
               <div style={{
                 width: 200, height: 200, maxWidth: '100%', margin: '0 auto 10px', background: '#fff',
                 borderRadius: 10, padding: 8, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                boxShadow: '0 4px 20px rgba(124,58,237,.2)',
+                boxShadow: '0 4px 20px rgba(116,46,255,.2)',
               }}>
                 <img
                   src={business.yapeQrUrl} alt="QR de Yape" onError={handleImgError}
@@ -2309,32 +2309,32 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
             <div style={{
               width: 140, height: 140, margin: '0 auto 10px', background: '#fff',
               borderRadius: 10, padding: 8, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              boxShadow: '0 4px 20px rgba(124,58,237,.2)',
+              boxShadow: '0 4px 20px rgba(116,46,255,.2)',
             }}>
               <svg viewBox="0 0 100 100" width="124" height="124" xmlns="http://www.w3.org/2000/svg">
                 <rect width="100" height="100" fill="white"/>
-                <rect x="5"  y="5"  width="35" height="35" rx="3" fill="none" stroke="#7C3AED" strokeWidth="4"/>
-                <rect x="13" y="13" width="19" height="19" rx="1" fill="#7C3AED"/>
-                <rect x="60" y="5"  width="35" height="35" rx="3" fill="none" stroke="#7C3AED" strokeWidth="4"/>
-                <rect x="68" y="13" width="19" height="19" rx="1" fill="#7C3AED"/>
-                <rect x="5"  y="60" width="35" height="35" rx="3" fill="none" stroke="#7C3AED" strokeWidth="4"/>
-                <rect x="13" y="68" width="19" height="19" rx="1" fill="#7C3AED"/>
-                <rect x="60" y="60" width="8" height="8" fill="#7C3AED"/>
-                <rect x="72" y="60" width="8" height="8" fill="#7C3AED"/>
-                <rect x="84" y="60" width="8" height="8" fill="#7C3AED"/>
-                <rect x="60" y="72" width="8" height="8" fill="#7C3AED"/>
-                <rect x="84" y="72" width="8" height="8" fill="#7C3AED"/>
-                <rect x="60" y="84" width="8" height="8" fill="#7C3AED"/>
-                <rect x="72" y="84" width="8" height="8" fill="#7C3AED"/>
-                <rect x="84" y="84" width="8" height="8" fill="#7C3AED"/>
-                <rect x="44" y="5"  width="8" height="8" fill="#7C3AED"/>
-                <rect x="44" y="17" width="8" height="8" fill="#7C3AED"/>
-                <rect x="44" y="29" width="8" height="8" fill="#7C3AED"/>
-                <rect x="5"  y="44" width="8" height="8" fill="#7C3AED"/>
-                <rect x="17" y="44" width="8" height="8" fill="#7C3AED"/>
-                <rect x="29" y="44" width="8" height="8" fill="#7C3AED"/>
-                <rect x="44" y="44" width="8" height="8" fill="#7C3AED"/>
-                <rect x="56" y="44" width="8" height="8" fill="#7C3AED"/>
+                <rect x="5"  y="5"  width="35" height="35" rx="3" fill="none" stroke="#742EFF" strokeWidth="4"/>
+                <rect x="13" y="13" width="19" height="19" rx="1" fill="#742EFF"/>
+                <rect x="60" y="5"  width="35" height="35" rx="3" fill="none" stroke="#742EFF" strokeWidth="4"/>
+                <rect x="68" y="13" width="19" height="19" rx="1" fill="#742EFF"/>
+                <rect x="5"  y="60" width="35" height="35" rx="3" fill="none" stroke="#742EFF" strokeWidth="4"/>
+                <rect x="13" y="68" width="19" height="19" rx="1" fill="#742EFF"/>
+                <rect x="60" y="60" width="8" height="8" fill="#742EFF"/>
+                <rect x="72" y="60" width="8" height="8" fill="#742EFF"/>
+                <rect x="84" y="60" width="8" height="8" fill="#742EFF"/>
+                <rect x="60" y="72" width="8" height="8" fill="#742EFF"/>
+                <rect x="84" y="72" width="8" height="8" fill="#742EFF"/>
+                <rect x="60" y="84" width="8" height="8" fill="#742EFF"/>
+                <rect x="72" y="84" width="8" height="8" fill="#742EFF"/>
+                <rect x="84" y="84" width="8" height="8" fill="#742EFF"/>
+                <rect x="44" y="5"  width="8" height="8" fill="#742EFF"/>
+                <rect x="44" y="17" width="8" height="8" fill="#742EFF"/>
+                <rect x="44" y="29" width="8" height="8" fill="#742EFF"/>
+                <rect x="5"  y="44" width="8" height="8" fill="#742EFF"/>
+                <rect x="17" y="44" width="8" height="8" fill="#742EFF"/>
+                <rect x="29" y="44" width="8" height="8" fill="#742EFF"/>
+                <rect x="44" y="44" width="8" height="8" fill="#742EFF"/>
+                <rect x="56" y="44" width="8" height="8" fill="#742EFF"/>
               </svg>
             </div>
             )}
@@ -2364,10 +2364,10 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
               fontWeight: 800, fontSize: 14, marginBottom: 10,
               opacity: loading ? .7 : (split && !splitCheck.ok) ? .5 : 1,
               background: split
-                ? 'linear-gradient(135deg, #D97706, #B45309)'
+                ? 'linear-gradient(135deg, #B5832A, #94681F)'
                 : method === 'yape'
-                  ? `linear-gradient(135deg, ${yapeColor}, #6D28D9)`
-                  : 'linear-gradient(135deg, #16A34A, #15803D)',
+                  ? `linear-gradient(135deg, ${yapeColor}, #5E22C9)`
+                  : 'linear-gradient(135deg, #2E8B57, #247349)',
               color: '#fff',
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7,
             }}
@@ -2417,8 +2417,8 @@ function DashboardOverview({ orders, pending, inProgress, ready, todaySales, tot
         <button
           onClick={() => { printDailyReport(todaySales).catch(() => {}) }}
           style={{
-            padding: '8px 16px', borderRadius: 20, border: '1px solid rgba(37,99,235,.3)',
-            background: 'rgba(37,99,235,.08)', color: 'var(--amber)',
+            padding: '8px 16px', borderRadius: 20, border: '1px solid rgba(140,109,44,.3)',
+            background: 'rgba(140,109,44,.08)', color: 'var(--amber)',
             fontWeight: 700, fontSize: 11, cursor: 'pointer', transition: 'all .15s',
             display: 'inline-flex', alignItems: 'center', gap: 5,
           }}
@@ -2429,21 +2429,21 @@ function DashboardOverview({ orders, pending, inProgress, ready, todaySales, tot
       <div className="dash-stat-grid">
         <StatCard icon={Banknote}       label="Ventas hoy"     value={formatPEN(totalRevenue)} color="var(--amber)" />
         <StatCard icon={ClipboardList}  label="Pedidos"         value={orders.length}          color="var(--mist)"  />
-        <StatCard icon={Bell}          label="Pendientes"      value={pending.length}         color="#D97706"      pulse={pending.length > 0} />
-        <StatCard icon={ChefHat}       label="En preparación"  value={inProgress.length}      color="#EA580C"      pulse={inProgress.length > 0} />
-        <StatCard icon={CheckCircle2}  label="Listos"           value={ready.length}           color="#2563EB"      />
-        <StatCard icon={UtensilsCrossed} label="Mesas ocupadas"  value={`${occupied.length}/${tables.length}`} color="#DC2626"     />
-        <StatCard icon={Armchair}      label="Mesas libres"    value={available.length}       color="#16A34A"      />
-        <StatCard icon={AlertTriangle} label="Stock agotado"  value={unavailable.length}     color="#DC2626"      pulse={unavailable.length > 0} />
-        <StatCard icon={Receipt}       label="Egresos hoy"     value={formatPEN(egresosHoy)}  color="#DC2626"      />
-        <StatCard icon={Calculator}    label="Neto del día"    value={formatPEN(netoHoy)}     color={netoHoy >= 0 ? '#16A34A' : '#DC2626'} />
+        <StatCard icon={Bell}          label="Pendientes"      value={pending.length}         color="#B5832A"      pulse={pending.length > 0} />
+        <StatCard icon={ChefHat}       label="En preparación"  value={inProgress.length}      color="#C8612A"      pulse={inProgress.length > 0} />
+        <StatCard icon={CheckCircle2}  label="Listos"           value={ready.length}           color="#8C6D2C"      />
+        <StatCard icon={UtensilsCrossed} label="Mesas ocupadas"  value={`${occupied.length}/${tables.length}`} color="#C0392B"     />
+        <StatCard icon={Armchair}      label="Mesas libres"    value={available.length}       color="#2E8B57"      />
+        <StatCard icon={AlertTriangle} label="Stock agotado"  value={unavailable.length}     color="#C0392B"      pulse={unavailable.length > 0} />
+        <StatCard icon={Receipt}       label="Egresos hoy"     value={formatPEN(egresosHoy)}  color="#C0392B"      />
+        <StatCard icon={Calculator}    label="Neto del día"    value={formatPEN(netoHoy)}     color={netoHoy >= 0 ? '#2E8B57' : '#C0392B'} />
       </div>
 
       <div className="dash-two-col">
         {/* Actividad reciente */}
         <div>
-          <h2 style={{ fontFamily: 'var(--display)', fontSize: 13, letterSpacing: 2, color: 'var(--amber)', marginBottom: 10 }}>
-            ACTIVIDAD RECIENTE
+          <h2 style={{ fontSize: 17, fontWeight: 600, color: 'var(--snow)', marginBottom: 10 }}>
+            Actividad reciente
           </h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {recentOrders.length === 0
@@ -2456,7 +2456,7 @@ function DashboardOverview({ orders, pending, inProgress, ready, todaySales, tot
                   <div key={order.id} className="dash-order-row">
                     <div style={{
                       background: 'var(--ink3)', borderRadius: 6, padding: '2px 7px',
-                      fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--amber)', fontWeight: 700,
+                      fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--gold-text)', fontWeight: 700,
                       whiteSpace: 'nowrap', display: 'flex', alignItems: 'center',
                     }}>
                       {isExternal
@@ -2464,11 +2464,11 @@ function DashboardOverview({ orders, pending, inProgress, ready, todaySales, tot
                         : `M${order.table_number || order.tableNumber}`}
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 11, color: 'var(--snow)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div style={{ fontSize: 13, color: 'var(--snow)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {info.customerName ? `${info.customerName} · ` : ''}
                         {(order.items || []).map(i => `${i.quantity || i.qty}× ${i.name}`).join(', ')}
                       </div>
-                      <div style={{ fontSize: 10, color: 'var(--mist)', marginTop: 1 }}>
+                      <div style={{ fontSize: 11.5, color: 'var(--mist)', marginTop: 2 }}>
                         {order.waiterName || order.waiter_name || order.zone} · {formatPEN(order.total)}
                       </div>
                     </div>
@@ -2482,12 +2482,12 @@ function DashboardOverview({ orders, pending, inProgress, ready, todaySales, tot
 
         {/* Mesas en tiempo real */}
         <div>
-          <h2 style={{ fontFamily: 'var(--display)', fontSize: 13, letterSpacing: 2, color: 'var(--amber)', marginBottom: 6 }}>
-            MESAS · TIEMPO REAL
+          <h2 style={{ fontSize: 17, fontWeight: 600, color: 'var(--snow)', marginBottom: 6 }}>
+            Mesas en tiempo real
           </h2>
           <div style={{ display: 'flex', gap: 10, marginBottom: 8 }}>
-            <span style={{ fontSize: 11, color: '#16A34A', fontWeight: 700 }}>{available.length} libres</span>
-            <span style={{ fontSize: 11, color: '#DC2626', fontWeight: 700 }}>{occupied.length} ocupadas</span>
+            <span style={{ fontSize: 13, color: '#2E8B57', fontWeight: 600 }}>{available.length} libres</span>
+            <span style={{ fontSize: 13, color: '#C0392B', fontWeight: 600 }}>{occupied.length} ocupadas</span>
           </div>
           <div style={{ maxHeight: 380, overflowY: 'auto' }}>
             <TableGrid tables={tables} selected={null} onSelect={null} />
@@ -2505,21 +2505,21 @@ function StatCard({ icon: Icon, label, value, color = 'var(--amber)', pulse }) {
         <Icon size={18} color={color} strokeWidth={1.75}/>
         {pulse && <span className="anim-blink" style={{ width: 7, height: 7, borderRadius: '50%', background: color }} />}
       </div>
-      <div style={{ fontFamily: 'var(--display)', fontSize: 28, color, lineHeight: 1 }}>{value}</div>
-      <div style={{ fontSize: 10, color: 'var(--mist)', fontWeight: 600 }}>{label}</div>
+      <div style={{ fontSize: 21, fontWeight: 600, color: 'var(--snow)', lineHeight: 1.1, letterSpacing: '-0.01em' }}>{value}</div>
+      <div style={{ fontSize: 13, color: 'var(--mist)' }}>{label}</div>
     </div>
   )
 }
 
 function StatusBadge({ status }) {
   const map = {
-    pending:           { c: '#D97706', l: 'PEND'    },
-    in_progress:       { c: '#EA580C', l: 'COCINA'  },
-    ready:             { c: '#2563EB', l: 'LISTO'   },
-    served:            { c: '#7C3AED', l: 'SERV'    },
-    paid:              { c: '#16A34A', l: 'PAGADO'  },
-    'Pagado - Efectivo': { c: '#16A34A', l: 'EFECT' },
-    'Pagado - Yape':     { c: '#7C3AED', l: 'YAPE'  },
+    pending:           { c: '#B5832A', l: 'PEND'    },
+    in_progress:       { c: '#C8612A', l: 'COCINA'  },
+    ready:             { c: '#8C6D2C', l: 'LISTO'   },
+    served:            { c: '#742EFF', l: 'SERV'    },
+    paid:              { c: '#2E8B57', l: 'PAGADO'  },
+    'Pagado - Efectivo': { c: '#2E8B57', l: 'EFECT' },
+    'Pagado - Yape':     { c: '#742EFF', l: 'YAPE'  },
   }
   const m = map[status] || { c: 'var(--mist)', l: (status || '—').substring(0, 6).toUpperCase() }
   return (
