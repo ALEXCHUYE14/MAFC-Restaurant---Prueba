@@ -3249,7 +3249,7 @@ function MenuScreen({selectedTable,tables,waiter,onAddItem,invMap,customItems,on
             className="btn-outline"
             onClick={onScanOrder}
             title="Escanear el QR del pedido del cliente (carta digital)"
-          ><ScanLine size={18} strokeWidth={1.8}/> Escanear</button>
+          ><ScanLine size={16} strokeWidth={1.8}/> Escanear</button>
         )}
         <div className="menu-tablebar-total">
           {fmt((tables.find(t=>t.id===selectedTable)?.items||[]).reduce((s,i)=>s+i.price*i.qty,0))}
@@ -3436,7 +3436,7 @@ function StatusScreen({tables, waiter, ventasTurno, onGoToTable}) {
           <div className="pay-grid" style={{marginTop:10,marginBottom:0}}>
             {turnoPorMetodo.map(m => (
               <div key={m.key} className="pay-card tight">
-                <PayIcon method={m.key} size={34}/>
+                <PayIcon method={m.key} size={30}/>
                 <div style={{minWidth:0}}>
                   <div className="pay-card-val">{fmt(m.total)}</div>
                   <div className="pay-card-lbl">{m.label}</div>
@@ -4441,25 +4441,26 @@ function PrintersPanel({ categories }) {
           </div>
         ))}
 
-        <div style={{display:'flex', gap:8, marginTop:4, marginBottom:14}}>
+        <div style={{display:'flex', alignItems:'stretch', gap:8, marginTop:4, marginBottom:14, width:'100%', minWidth:0}}>
           <input
             value={newLabel}
             onChange={e => setNewLabel(e.target.value)}
             placeholder="Ej: Barra"
             maxLength={24}
             style={{
-              flex:1, background:'var(--ink3)', border:'1px solid var(--line2)', borderRadius:8,
-              padding:'9px 10px', color:'var(--snow)', fontSize:13, outline:'none',
+              flex:'1 1 0', minWidth:0, width:'100%', boxSizing:'border-box',
+              background:'var(--ink3)', border:'1px solid var(--line2)', borderRadius:10,
+              padding:'10px 12px', color:'var(--snow)', fontSize:14, outline:'none',
             }}
           />
           <button
             onClick={handleAdd}
             disabled={busyId !== null}
             style={{
-              padding:'9px 14px', borderRadius:8, fontSize:12, fontWeight:800,
-              background:'var(--ink3)', border:'1px solid var(--amber)', color:'var(--amber)',
+              flex:'0 0 auto', padding:'10px 12px', borderRadius:10, fontSize:13, fontWeight:700,
+              background:'var(--ink2)', border:'1px solid var(--amber)', color:'var(--amber)',
               cursor: busyId !== null ? 'not-allowed' : 'pointer', whiteSpace:'nowrap',
-              display:'flex', alignItems:'center', gap:6,
+              display:'flex', alignItems:'center', justifyContent:'center', gap:6,
             }}
           ><PlusCircle size={14}/> Agregar y emparejar</button>
         </div>
@@ -4641,7 +4642,7 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
         <div className="pay-grid">
           {porMetodo.map(m => (
             <div key={m.key} className="pay-card">
-              <PayIcon method={m.key} size={34}/>
+              <PayIcon method={m.key} size={32}/>
               <div style={{minWidth:0}}>
                 <div className="pay-card-val">{fmt(m.total)}</div>
                 <div className="pay-card-lbl">{m.label} · {m.count} venta{m.count!==1?'s':''}</div>
@@ -4729,8 +4730,8 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
               onClick={() => setShowReporte(false)}
               style={{
                 position:'fixed',inset:0,zIndex:910,
-                background:'rgba(6,8,9,0.90)',backdropFilter:'blur(6px)',
-                WebkitBackdropFilter:'blur(6px)',
+                background:'var(--backdrop)',backdropFilter:'blur(4px)',
+                WebkitBackdropFilter:'blur(4px)',
                 display:'flex',alignItems:'center',justifyContent:'center',padding:20,
                 animation:'fadeIn .2s ease',
               }}
@@ -4738,71 +4739,53 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
               <div
                 onClick={e=>e.stopPropagation()}
                 style={{
-                  background:'var(--ink2)',border:'1px solid rgba(245,166,35,.35)',
+                  background:'var(--ink2)',border:'1px solid var(--line)',
                   borderRadius:20,width:'100%',maxWidth:360,
                   maxHeight:'88vh',overflow:'hidden',display:'flex',flexDirection:'column',
+                  boxShadow:'0 20px 60px rgba(0,0,0,.18)',
                   animation:'scaleIn .25s var(--ease)',
                 }}
               >
                 {/* Header */}
                 <div style={{
-                  background:'linear-gradient(160deg,rgba(245,166,35,.18) 0%,rgba(245,166,35,.06) 100%)',
-                  padding:'18px 20px 14px',borderBottom:'1px solid rgba(245,166,35,.2)',flexShrink:0,
+                  background:'var(--ink2)',
+                  padding:'16px 18px 12px',borderBottom:'1px solid var(--line)',flexShrink:0,
                 }}>
-                  <div style={{fontFamily:'var(--display)',fontSize:20,color:'var(--amber)',letterSpacing:1,display:'flex',alignItems:'center',gap:7}}>
-                    <BarChart3 size={18}/> Reporte de Turno
+                  <div style={{fontSize:19,fontWeight:700,color:'var(--snow)',display:'flex',alignItems:'center',gap:8}}>
+                    <BarChart3 size={18}/> Reporte de turno
                   </div>
-                  <div style={{fontSize:11,color:'var(--mist)',marginTop:3}}>
+                  <div style={{fontSize:12.5,color:'var(--mist)',marginTop:3}}>
                     {waiter.name} · {fechaRpt}
                   </div>
                 </div>
 
                 {/* KPIs */}
-                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:6,padding:'12px 16px 8px',flexShrink:0}}>
-                  <div style={{textAlign:'center',background:'var(--ink3)',borderRadius:8,padding:'8px 4px'}}>
-                    <div style={{fontFamily:'var(--mono)',fontSize:20,fontWeight:700,color:'var(--amber)'}}>{ventas.length}</div>
-                    <div style={{fontSize:8,color:'var(--fog)',textTransform:'uppercase',letterSpacing:.8,marginTop:2}}>Ventas</div>
+                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:6,padding:'12px 14px 6px',flexShrink:0}}>
+                  <div className="kpi-box" style={{padding:'9px 4px'}}>
+                    <div className="kpi-val" style={{fontSize:18}}>{ventas.length}</div>
+                    <div className="kpi-lbl" style={{marginTop:3}}>Ventas</div>
                   </div>
-                  <div style={{textAlign:'center',background:'var(--ink3)',borderRadius:8,padding:'8px 4px'}}>
-                    <div style={{fontFamily:'var(--mono)',fontSize:20,fontWeight:700,color:'var(--amber)'}}>{mesasUnicas}</div>
-                    <div style={{fontSize:8,color:'var(--fog)',textTransform:'uppercase',letterSpacing:.8,marginTop:2}}>Mesas</div>
+                  <div className="kpi-box" style={{padding:'9px 4px'}}>
+                    <div className="kpi-val" style={{fontSize:18}}>{mesasUnicas}</div>
+                    <div className="kpi-lbl" style={{marginTop:3}}>Mesas</div>
                   </div>
-                  <div style={{textAlign:'center',background:'rgba(245,166,35,.12)',borderRadius:8,padding:'8px 4px',border:'1px solid rgba(245,166,35,.2)'}}>
-                    <div style={{fontFamily:'var(--mono)',fontSize:13,fontWeight:700,color:'var(--amber)',marginTop:3}}>
-                      S/{totalRpt.toFixed(0)}
-                    </div>
-                    <div style={{fontSize:8,color:'var(--fog)',textTransform:'uppercase',letterSpacing:.8,marginTop:2}}>Total</div>
+                  <div className="kpi-box" style={{padding:'9px 4px'}}>
+                    <div className="kpi-val" style={{fontSize:16,padding:'1px 0'}}>S/{totalRpt.toFixed(0)}</div>
+                    <div className="kpi-lbl" style={{marginTop:3}}>Total</div>
                   </div>
                 </div>
 
-                {/* Desglose métodos */}
-                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,padding:'0 16px 10px',flexShrink:0}}>
-                  <div style={{
-                    display:'flex',alignItems:'center',gap:8,
-                    background:'rgba(46,204,113,.08)',border:'1px solid rgba(46,204,113,.2)',
-                    borderRadius:8,padding:'8px 10px',
-                  }}>
-                    <PayIcon method="efectivo" size={28}/>
-                    <div>
-                      <div style={{fontFamily:'var(--mono)',fontSize:13,fontWeight:700,color:'var(--emerald)'}}>
-                        S/ {totEfectRpt.toFixed(2)}
+                {/* Desglose métodos — Efectivo y Yape siempre; Plin/Tarjeta si hubo cobros */}
+                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,padding:'0 14px 10px',flexShrink:0}}>
+                  {totalesPorMetodo.map(m => (
+                    <div key={m.key} className="pay-card tight" style={{padding:'8px 10px',gap:8}}>
+                      <PayIcon method={m.key} size={26}/>
+                      <div style={{minWidth:0}}>
+                        <div className="pay-card-val" style={{fontSize:14.5}}>S/ {m.total.toFixed(2)}</div>
+                        <div className="pay-card-lbl" style={{marginTop:1}}>{m.label}</div>
                       </div>
-                      <div style={{fontSize:8,color:'var(--fog)',letterSpacing:1}}>EFECTIVO</div>
                     </div>
-                  </div>
-                  <div style={{
-                    display:'flex',alignItems:'center',gap:8,
-                    background:'rgba(116,46,255,.08)',border:'1px solid rgba(116,46,255,.2)',
-                    borderRadius:8,padding:'8px 10px',
-                  }}>
-                    <PayIcon method="yape" size={28}/>
-                    <div>
-                      <div style={{fontFamily:'var(--mono)',fontSize:13,fontWeight:700,color:'#742eff'}}>
-                        S/ {totYapeRpt.toFixed(2)}
-                      </div>
-                      <div style={{fontSize:8,color:'var(--fog)',letterSpacing:1}}>YAPE</div>
-                    </div>
-                  </div>
+                  ))}
                 </div>
 
                 {/* Ticket de texto */}
@@ -4810,8 +4793,8 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
                   <pre style={{
                     background:'#fff',color:'#111',
                     fontFamily:"'Courier New',monospace",fontSize:9.5,
-                    lineHeight:1.65,padding:'10px 12px',borderRadius:8,
-                    whiteSpace:'pre',margin:0,
+                    lineHeight:1.65,padding:'10px 12px',borderRadius:10,
+                    border:'1px solid var(--line)',whiteSpace:'pre',margin:0,
                   }}>{textoReporte}</pre>
                 </div>
 
@@ -4821,8 +4804,8 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
                     onClick={compartirReporte}
                     style={{
                       flex:1,padding:'11px',borderRadius:'var(--r2)',border:'none',
-                      background:'linear-gradient(135deg,var(--amber),var(--amber2))',
-                      color:'#000',fontWeight:800,fontSize:12,cursor:'pointer',
+                      background:'var(--primary)',
+                      color:'var(--primary-fg)',fontWeight:700,fontSize:13,cursor:'pointer',
                       display:'flex',alignItems:'center',justifyContent:'center',gap:6,
                     }}
                   >
@@ -4833,8 +4816,8 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
                     style={{
                       flex:1,padding:'11px',borderRadius:'var(--r2)',
                       border:'1px solid var(--line2)',
-                      background:'transparent',color:'var(--fog)',
-                      fontWeight:700,fontSize:12,cursor:'pointer',
+                      background:'transparent',color:'var(--snow)',
+                      fontWeight:600,fontSize:13,cursor:'pointer',
                     }}
                   >
                     Cerrar
@@ -4979,7 +4962,7 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
                     borderRadius:14, padding:'12px 14px',
                     display:'flex', alignItems:'center', gap:12,
                   }}>
-                    <PayIcon method={v.metodo_pago} size={34}/>
+                    <PayIcon method={v.metodo_pago} size={30}/>
                     <div style={{flex:1,minWidth:0}}>
                       <div style={{fontSize:12,fontWeight:700,color:'var(--snow)'}}>
                         Mesa {v.mesa_nro} · {v.zona||'General'}
