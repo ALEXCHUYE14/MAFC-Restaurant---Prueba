@@ -229,8 +229,7 @@ begin
 end;
 $func$;
 
-revoke all on function public.cerrar_caja_reset() from public, anon;
-grant execute on function public.cerrar_caja_reset() to authenticated;  -- antes: to anon (inseguro, ver migracion-seguridad-auditoria.sql)
+grant execute on function public.cerrar_caja_reset() to anon;
 grant execute on function public.cerrar_caja_reset() to authenticated;
 
 
@@ -270,8 +269,7 @@ begin
 end;
 $func$;
 
-revoke all on function public.cerrar_caja_y_reiniciar_dia() from public, anon;
-grant execute on function public.cerrar_caja_y_reiniciar_dia() to authenticated;  -- antes: to anon (inseguro, ver migracion-seguridad-auditoria.sql)
+grant execute on function public.cerrar_caja_y_reiniciar_dia() to anon;
 grant execute on function public.cerrar_caja_y_reiniciar_dia() to authenticated;
 
 
@@ -311,8 +309,7 @@ begin
 end;
 $func$;
 
-revoke all on function public.cerrar_caja_y_reiniciar_jornada() from public, anon;
-grant execute on function public.cerrar_caja_y_reiniciar_jornada() to authenticated;  -- antes: to anon (inseguro, ver migracion-seguridad-auditoria.sql)
+grant execute on function public.cerrar_caja_y_reiniciar_jornada() to anon;
 grant execute on function public.cerrar_caja_y_reiniciar_jornada() to authenticated;
 
 
@@ -352,8 +349,7 @@ begin
 end;
 $func$;
 
-revoke all on function public.ejecutar_cierre_caja_total() from public, anon;
-grant execute on function public.ejecutar_cierre_caja_total() to authenticated;  -- antes: to anon (inseguro, ver migracion-seguridad-auditoria.sql)
+grant execute on function public.ejecutar_cierre_caja_total() to anon;
 grant execute on function public.ejecutar_cierre_caja_total() to authenticated;
 
 

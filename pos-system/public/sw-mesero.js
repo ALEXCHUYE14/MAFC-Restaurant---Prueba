@@ -1,72 +1,31 @@
-// sw-mesero.js — Service Worker v26 · App del Mesero
-// Notificaciones nativas (pantalla bloqueada / segundo plano) + caché offline básico.
-//
-// Restaurado: se había borrado por accidente junto con un cambio de imágenes
-// (commit b4e2e28) y la app lo seguía registrando → error en consola y sin
-// notificaciones con la pantalla bloqueada.
-//
-// Mejora respecto a la versión anterior: los avisos YA VISTOS se recuerdan de
-// forma PERMANENTE (Cache Storage), no solo en memoria. Antes, cada vez que el
-// navegador reiniciaba el Service Worker se olvidaba de ellos y volvía a
-// mostrar en la pantalla bloqueada pedidos que el mesero ya había aceptado.
-// Se usa la misma firma que la app (pedido#rondas): si se envía una ronda
-// NUEVA y vuelve a quedar lista, ese aviso sí llega.
+// sw-mesero.js — Service Worker v25 · Antojitos al Paso
+// Notificaciones nativas + polling REST en segundo plano / pantalla bloqueada
 
-const CACHE       = 'antojitos-mesero-v26';
-const STATE_CACHE = 'antojitos-mesero-state';
-const STATE_KEY   = '/__sw_avisos_vistos__';
-const POLL_MS     = 28000;                       // cadencia del sondeo en segundo plano
-const STATE_TTL   = 3 * 24 * 60 * 60 * 1000;     // olvida avisos de más de 3 días
+const CACHE        = 'antojitos-mesero-v26';
+const POLL_MS      = 28000; // 28 s — cadencia de polling (dentro de ventana keep-alive)
 
-// ── Estado ───────────────────────────────────────────────────────────────────
-let _waiterCfg = null;   // { waiterId, waiterName, supabaseUrl, supabaseKey }
-let _pollTimer = null;
-let _seen      = null;   // { [firma]: timestamp } — cargado desde Cache Storage
-
-async function loadSeen() {
-  if (_seen) return _seen;
-  try {
-    const c = await caches.open(STATE_CACHE);
-    const r = await c.match(STATE_KEY);
-    _seen = r ? (await r.json()) || {} : {};
-  } catch (_) { _seen = {}; }
-  return _seen;
-}
-async function markSeen(sig) {
-  if (!sig) return;
-  const seen = await loadSeen();
-  const cutoff = Date.now() - STATE_TTL;
-  Object.keys(seen).forEach(k => { if (!(seen[k] > cutoff)) delete seen[k]; });
-  seen[sig] = Date.now();
-  try {
-    const c = await caches.open(STATE_CACHE);
-    await c.put(STATE_KEY, new Response(JSON.stringify(seen), { headers: { 'Content-Type': 'application/json' } }));
-  } catch (_) { /* almacenamiento lleno/bloqueado: no es crítico */ }
-}
-async function wasSeen(sig) {
-  const seen = await loadSeen();
-  return !!seen[sig];
-}
-const sigOf = (orderId, rounds) => `${orderId}#${Array.isArray(rounds) ? rounds.length : 0}`;
+// ── Estado en memoria del SW ─────────────────────────────────────────────────
+let _waiterCfg     = null;   // { waiterId, waiterName, supabaseUrl, supabaseKey }
+let _accessToken   = null;   // token de la sesión del equipo (modo estricto: la clave pública sola no lee pedidos)
+let _pollTimer     = null;   // ID del setInterval de polling
+let _notifiedIds   = new Set(); // orderId ya notificados en esta sesión del SW
 
 // ════════════════════════════════════════════════════════════════════════════
-// CICLO DE VIDA
+// LIFECYCLE
 // ════════════════════════════════════════════════════════════════════════════
 self.addEventListener('install', () => self.skipWaiting());
 
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(
-        keys.filter(k => k !== CACHE && k !== STATE_CACHE).map(k => caches.delete(k))
-      ))
-      .then(() => self.clients.claim())
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(() => clients.claim())
   );
 });
 
-// Mismo origen → primero la RED (siempre la versión nueva si hay internet);
-// la copia guardada solo se usa sin conexión. Fuentes de Google → caché.
-const CDN_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com'];
+// CDN hostnames → CacheFirst (versioned bundles, inmutables)
+// Same-origin   → NetworkFirst con fallback a caché (offline básico)
+const CDN_HOSTS = ['unpkg.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
@@ -74,22 +33,27 @@ self.addEventListener('fetch', e => {
 
   if (CDN_HOSTS.includes(url.hostname)) {
     e.respondWith(
-      caches.match(e.request).then(cached => cached || fetch(e.request).then(res => {
-        if (res && res.status === 200) {
-          const clone = res.clone();
-          caches.open(CACHE).then(c => c.put(e.request, clone)).catch(() => {});
-        }
-        return res;
-      }))
+      caches.match(e.request).then(cached => {
+        if (cached) return cached;
+        return fetch(e.request)
+          .then(res => {
+            if (res && res.status === 200) {
+              const clone = res.clone();
+              caches.open(CACHE).then(c => c.put(e.request, clone)).catch(() => {});
+            }
+            return res;
+          })
+          .catch(() => caches.match(e.request)); // fallback a caché si la red falla
+      })
     );
     return;
   }
 
-  if (url.origin !== self.location.origin) return;  // Supabase y demás: sin tocar
+  if (url.origin !== self.location.origin) return;
   e.respondWith(
     fetch(e.request)
       .then(res => {
-        if (res && res.status === 200 && res.type === 'basic') {
+        if (res && res.status === 200) {
           const clone = res.clone();
           caches.open(CACHE).then(c => c.put(e.request, clone)).catch(() => {});
         }
@@ -100,39 +64,55 @@ self.addEventListener('fetch', e => {
 });
 
 // ════════════════════════════════════════════════════════════════════════════
-// MENSAJES DESDE LA APP
+// MENSAJES DESDE LA PÁGINA PRINCIPAL
 // ════════════════════════════════════════════════════════════════════════════
 self.addEventListener('message', e => {
   const msg = e.data;
-  if (!msg || !msg.type) return;
+  if (!msg?.type) return;
 
   switch (msg.type) {
-    case 'SET_WAITER':      // el mesero inició sesión
-      if (!msg.waiterId || !msg.supabaseUrl || !msg.supabaseKey) return;
+
+    /* ── SET_WAITER: el mesero acaba de iniciar sesión ── */
+    case 'SET_WAITER':
       _waiterCfg = {
-        waiterId:    String(msg.waiterId),
-        waiterName:  msg.waiterName || '',
-        supabaseUrl: String(msg.supabaseUrl).replace(/\/+$/, ''),
+        waiterId:    msg.waiterId,
+        waiterName:  msg.waiterName,
+        supabaseUrl: msg.supabaseUrl,
         supabaseKey: msg.supabaseKey,
       };
+      _notifiedIds.clear(); // nueva sesión → borrar historial de notificaciones
+      // …excepto los pedidos que el mesero YA aceptó en este celular: esos no
+      // se vuelven a notificar al salir y entrar al perfil.
+      if (Array.isArray(msg.ackedOrderIds)) {
+        msg.ackedOrderIds.forEach(id => { if (typeof id === 'string' && id) _notifiedIds.add(id); });
+      }
       startPolling();
       break;
 
-    case 'CLEAR_WAITER':    // cerró sesión / turno
+    /* ── SET_TOKEN: token de la sesión del equipo (se renueva cada hora) ── */
+    case 'SET_TOKEN':
+      _accessToken = (typeof msg.accessToken === 'string' && msg.accessToken.length < 8192) ? msg.accessToken : null;
+      break;
+
+    /* ── CLEAR_WAITER: el mesero cerró sesión / turno ── */
+    case 'CLEAR_WAITER':
       _waiterCfg = null;
+      _accessToken = null;
       stopPolling();
+      _notifiedIds.clear();
       break;
 
-    case 'ORDER_ACK':       // el mesero aceptó el aviso en pantalla
-      e.waitUntil(markSeen(msg.sig || (msg.orderId ? `${msg.orderId}#0` : null)));
+    /* ── ORDER_ACK: el mesero ya vio la alerta en pantalla ── */
+    case 'ORDER_ACK':
+      if (msg.orderId) _notifiedIds.add(msg.orderId);
       break;
 
-    case 'KITCHEN_READY':   // la app recibió el aviso: mostrarlo con pantalla bloqueada
-      e.waitUntil((async () => {
-        const sig = msg.sig || (msg.orderId ? `${msg.orderId}#0` : null);
-        await markSeen(sig);  // el sondeo no lo duplica
-        await showKitchenNotification(msg);
-      })());
+    /* ── KITCHEN_READY: la página principal recibió el evento de cocina y
+         delegó al SW para mostrarlo en pantalla bloqueada. También lo marca
+         como notificado para que el polling no lo duplique. ── */
+    case 'KITCHEN_READY':
+      if (msg.orderId) _notifiedIds.add(msg.orderId);
+      e.waitUntil(showKitchenNotification(msg));
       break;
 
     default:
@@ -141,65 +121,75 @@ self.addEventListener('message', e => {
 });
 
 // ════════════════════════════════════════════════════════════════════════════
-// SONDEO EN SEGUNDO PLANO (por si la conexión en vivo de la app se cortó)
+// POLLING REST — funciona aunque el WebSocket de la página esté muerto
 // ════════════════════════════════════════════════════════════════════════════
+
 function startPolling() {
-  if (_pollTimer) return;
+  if (_pollTimer) return; // ya estaba corriendo
+  // Primera verificación inmediata, luego cada POLL_MS
   pollKitchenOrders();
   _pollTimer = setInterval(pollKitchenOrders, POLL_MS);
 }
+
 function stopPolling() {
   if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
 }
 
-async function fetchReady(withRounds) {
-  const { waiterId, supabaseUrl, supabaseKey } = _waiterCfg;
-  const cutoff = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
-  const url = `${supabaseUrl}/rest/v1/orders` +
-    `?waiter_id=eq.${encodeURIComponent(waiterId)}` +
-    `&status=eq.ready` +
-    `&created_at=gte.${encodeURIComponent(cutoff)}` +
-    `&select=id,table_number,zone,items,notes${withRounds ? ',rounds' : ''}`;
-  // Las publishable keys (sb_publishable_...) no son JWT: van solo en "apikey".
-  // Las anon keys legadas (JWT) también se envían como Bearer.
-  const headers = { apikey: supabaseKey };
-  if (supabaseKey.startsWith('eyJ')) headers.Authorization = `Bearer ${supabaseKey}`;
-  return fetch(url, { headers });
-}
-
 async function pollKitchenOrders() {
   if (!_waiterCfg) { stopPolling(); return; }
+  const { waiterId, waiterName, supabaseUrl, supabaseKey } = _waiterCfg;
+
   try {
-    let res = await fetchReady(true);
-    if (!res.ok) res = await fetchReady(false);   // columna rounds aún no migrada
+    // Solo pedidos del último turno (< 12 h) para evitar falsos positivos de días anteriores
+    const cutoff = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString();
+
+    const url = `${supabaseUrl}/rest/v1/orders` +
+      `?waiter_id=eq.${encodeURIComponent(waiterId)}` +
+      `&status=eq.ready` +
+      `&created_at=gte.${encodeURIComponent(cutoff)}` +
+      `&select=id,table_number,zone,items,total,notes`;
+
+    const res = await fetch(url, {
+      headers: {
+        'apikey':        supabaseKey,
+        'Authorization': `Bearer ${_accessToken || supabaseKey}`,
+      },
+    });
     if (!res.ok) return;
+
     const orders = await res.json();
     if (!Array.isArray(orders)) return;
 
     for (const ord of orders) {
-      const sig = sigOf(ord.id, ord.rounds);
-      if (await wasSeen(sig)) continue;
-      await markSeen(sig);
+      if (_notifiedIds.has(ord.id)) continue; // ya notificado → saltar
+      _notifiedIds.add(ord.id);
 
       let customerName = null;
-      try { customerName = JSON.parse(ord.notes || '{}').customerName || null; } catch (_) {}
+      try {
+        const info = JSON.parse(ord.notes || '{}');
+        customerName = info.customerName || null;
+      } catch(_) {}
 
       await showKitchenNotification({
-        orderId: ord.id, mesa: ord.table_number, zone: ord.zone || 'General',
-        waiterName: _waiterCfg && _waiterCfg.waiterName, customerName,
-        items: Array.isArray(ord.items) ? ord.items.slice(0, 3) : [],
+        orderId:      ord.id,
+        mesa:         ord.table_number,
+        zone:         ord.zone || 'General',
+        waiterName,
+        customerName,
+        items:        Array.isArray(ord.items) ? ord.items.slice(0, 3) : [],
       }).catch(() => {});
     }
-  } catch (_) {
-    // sin conexión: el próximo ciclo reintenta
+  } catch(_) {
+    // Error de red (sin conexión) → silenciar, el próximo ciclo reintentará
   }
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// NOTIFICACIÓN NATIVA
+// HELPER: construir y mostrar la notificación nativa
 // ════════════════════════════════════════════════════════════════════════════
 async function showKitchenNotification({ mesa, zone, waiterName, orderId, items, customerName }) {
   let title, body;
+
   const itemsPreview = Array.isArray(items) && items.length
     ? items.map(i => `${i.qty || 1}x ${i.name}`).join(', ')
     : null;
@@ -207,10 +197,12 @@ async function showKitchenNotification({ mesa, zone, waiterName, orderId, items,
   if (zone === 'Para Llevar') {
     title = `🥡 ${customerName || 'Para Llevar'} — ¡Listo!`;
     body  = itemsPreview || 'El pedido para llevar está listo para entregar.';
+
   } else if (zone === 'Delivery' || zone === 'Recojo en Local') {
     const icon = zone === 'Delivery' ? '🛵' : '🏪';
     title = `${icon} ${customerName || zone} — ¡Listo!`;
     body  = itemsPreview || `Pedido de ${zone} listo para entregar.`;
+
   } else {
     const mesaStr = String(mesa || '?').padStart(2, '0');
     title = `🔔 Mesa ${mesaStr} — ¡Pedido Listo!`;
@@ -219,31 +211,38 @@ async function showKitchenNotification({ mesa, zone, waiterName, orderId, items,
 
   return self.registration.showNotification(title, {
     body,
-    icon:  '/img/logo/logo.png',
-    badge: '/img/logo/logo.png',
-    tag:   `kitchen-${orderId}`,        // un solo aviso por pedido en la bandeja
-    renotify: true,
+    icon             : '/img/logo/la-previa.png',
+    badge            : '/img/logo/la-previa.png',
+    tag              : `kitchen-${orderId}`,
+    renotify         : true,
     requireInteraction: true,
-    vibrate: [500, 200, 500, 200, 800],
-    data: { mesa, orderId, zone },
-    actions: [{ action: 'dismiss', title: 'Entendido ✓' }],
+    vibrate          : [500, 200, 500, 200, 800],
+    data             : { mesa, orderId, zone },
+    actions          : [{ action: 'dismiss', title: 'Entendido ✓' }],
   });
 }
 
-// Tocar la notificación → abre o enfoca la app del mesero
+// ════════════════════════════════════════════════════════════════════════════
+// CLIC EN NOTIFICACIÓN → enfoca la pestaña del mesero o la abre
+// ════════════════════════════════════════════════════════════════════════════
 self.addEventListener('notificationclick', e => {
   e.notification.close();
   e.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
       for (const c of list) {
         if (c.url.includes('mesero') && 'focus' in c) return c.focus();
       }
-      return self.clients.openWindow('./mesero.html');
+      return clients.openWindow('./mesero.html');
     })
   );
 });
 
-// Sincronización periódica (Chrome/Android con la app instalada)
+// ════════════════════════════════════════════════════════════════════════════
+// PERIODIC BACKGROUND SYNC (Chrome/Android — requiere PWA instalada)
+// Despierta el SW cada 15 min aunque todas las pestañas estén cerradas.
+// ════════════════════════════════════════════════════════════════════════════
 self.addEventListener('periodicsync', e => {
-  if (e.tag === 'antojitos-kitchen-poll') e.waitUntil(pollKitchenOrders());
+  if (e.tag === 'antojitos-kitchen-poll') {
+    e.waitUntil(pollKitchenOrders());
+  }
 });

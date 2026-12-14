@@ -62,12 +62,29 @@ declare
 begin
   if p_items is null or jsonb_typeof(p_items) <> 'array' then return '[]'::jsonb; end if;
 
+  -- Bloquea los platos involucrados SIEMPRE ordenados por id: dos ventas
+  -- simultáneas con varios platos en común bloquean en la misma secuencia
+  -- y nunca quedan esperándose una a la otra (deadlock).
+  perform 1
+    from public.menu_items m
+   where m.stock is not null
+     and m.id in (
+       select split_part(e->>'id', '~', 1)::uuid
+         from jsonb_array_elements(p_items) e
+        where jsonb_typeof(e) = 'object'
+          and split_part(e->>'id', '~', 1) ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+     )
+   order by m.id
+   for update;
+
   with req as (
-    select lower(e->>'id') as id,
+    -- '<uuid>~m' (plato con tamaño, migracion-tamanos-platos.sql) descuenta
+    -- del plato base: se toma lo que va antes de '~'.
+    select lower(split_part(e->>'id', '~', 1)) as id,
            sum(least(greatest(floor(coalesce((e->>'qty')::numeric, 0)), 0), 1000))::int as qty
       from jsonb_array_elements(p_items) e
      where jsonb_typeof(e) = 'object'
-       and (e->>'id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+       and split_part(e->>'id', '~', 1) ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
        and (e->>'qty') ~ '^[0-9]+(\.[0-9]+)?$'
      group by 1
   ), upd as (

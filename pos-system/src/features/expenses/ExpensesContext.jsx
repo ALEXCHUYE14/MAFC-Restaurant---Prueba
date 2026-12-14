@@ -1,8 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react'
 import { DEMO_MODE, DB } from '@/services/supabase'
-import { startOfDay } from '@/utils/dates'
+import { limaStartOfDay } from '@/utils/dates'
 import { useAuth } from '@/features/auth/AuthContext'
-import { InsumosDB } from '@/services/insumos'
 
 export const EXPENSE_CATEGORIES = ['Insumos', 'Servicios', 'Personal', 'Alquiler', 'Mantenimiento', 'Otros']
 
@@ -143,13 +142,6 @@ export function ExpensesProvider({ children }) {
     if (DEMO_MODE) return DemoExpStore.remove(id)
     try {
       await DB.deleteEgreso(id)
-      // Si esta compra había sumado a la despensa de insumos, se resta.
-      // Best-effort: nunca lanza error ni bloquea la eliminación (si no
-      // había insumo vinculado o falta la migración, no hace nada).
-      if (!removed || removed.categoria === 'Insumos') {
-        InsumosDB.revertirCompra(id)
-        DB.revertirCompraStock(id)   // stock de productos (bebidas, etc.) sumado por esta compra
-      }
       DB.logAudit({
         actorId: user?.uid, actorName: user?.name, action: 'expense_delete',
         entity: 'egresos', entityId: id,
@@ -173,7 +165,9 @@ export function ExpensesProvider({ children }) {
   }, [])
 
   const expenses       = allExpenses.filter(e => !e.archived)
-  const todayStart      = startOfDay()
+  // 00:00 hora de Lima (no la del navegador) — mismo criterio que el cierre
+  // de caja en el servidor (cerrar_turno_caja, migracion-cierres-turno.sql).
+  const todayStart      = limaStartOfDay()
   const todayExpenses  = expenses.filter(e => new Date(e.fecha) >= todayStart)
   const totalToday     = todayExpenses.reduce((s, e) => s + (e.monto || 0), 0)
   const totalAll       = expenses.reduce((s, e) => s + (e.monto || 0), 0)

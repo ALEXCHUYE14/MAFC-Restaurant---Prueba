@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
-import { SUPABASE_URL, SUPABASE_KEY } from '@/config/supabaseConfig'
+import { SUPABASE_URL, SUPABASE_KEY } from '@/config/supabaseProject'
 import { defaultZoneOf } from '@/data/zones'
 import { normalizeVariants } from '@/utils/variants'
 
@@ -7,7 +7,11 @@ import { normalizeVariants } from '@/utils/variants'
 // DEMO_MODE deshabilitado: siempre usar Supabase real.
 export const DEMO_MODE = false
 
-// Credenciales: centralizadas en src/config/supabaseConfig.js (única fuente de verdad).
+// Credenciales: ÚNICO lugar → src/config/supabaseProject.js (fijas a propósito, no import.meta.env)
+// Datos PÚBLICOS (ya visibles en la app): se muestran en Ajustes para
+// configurar el agente de impresión por red (print-agent.js).
+export const SUPABASE_PUBLIC_URL = SUPABASE_URL
+export const SUPABASE_PUBLIC_KEY = SUPABASE_KEY
 
 // ── Cliente Supabase ──────────────────────────────────────────────────────────
 export let supabase = null
@@ -167,6 +171,8 @@ function mesaToTable(m) {
     waiterId:       null,
     waiterName:     isLibre ? null : (m.mesero_nombre || null),
     waiterColor:    isLibre ? null : (m.mesero_color  || null),
+    // Mesa unida a otra (familias grandes) — migracion-mejoras-local.sql
+    unidaA:         isLibre ? null : (m.unida_a ?? null),
     openedAt:       null,
     currentOrderId: null,
   }
@@ -206,10 +212,8 @@ function mapMenuItemRow(r) {
     description: r.description || null,
     available:   r.available ?? true,
     stock:       r.stock ?? null,
-    // alert_at (migracion-stock-alertas-compras.sql) — si la columna aún no
-    // existe, la fila simplemente no la trae y queda null (sin alerta).
-    alertAt:     r.alert_at ?? null,
-    // Tamaños (migracion-tamanos-platos.sql) — [] = precio único
+    alertAt:     r.alert_at ?? null, // migracion-stock-alertas-ingresos.sql (sin ella: null)
+    // Tamaños (Fuente P./M./G.) — migracion-tamanos-platos.sql (sin ella: null)
     variants:    normalizeVariants(r.variants),
     createdAt:   r.created_at,
   }
@@ -252,15 +256,6 @@ function mapMenuItemRowPartial(r) {
   return out
 }
 
-// Si falta la columna `variants` (migración no ejecutada), mensaje claro
-function variantsColumnError(error) {
-  const msg = String(error?.message || '')
-  if (/variants/i.test(msg) && (error?.code === 'PGRST204' || error?.code === '42703' || /column|schema cache/i.test(msg))) {
-    return new Error('Para guardar tamaños (Fuente P./M./G.) falta ejecutar migracion-tamanos-platos.sql en Supabase.')
-  }
-  return error
-}
-
 // ── Helper: row de egresos → shape interna ────────────────────────────────────
 function mapEgresoRow(r) {
   if (!r) return null
@@ -282,6 +277,46 @@ function mapEgresoRow(r) {
   }
 }
 
+// ── Helpers: insumos / recetas / movimientos → shape interna ─────────────────
+function mapInsumoRow(r) {
+  if (!r) return null
+  return {
+    id:        r.id,
+    nombre:    r.nombre,
+    unidad:    r.unidad || 'kg',
+    stock:     Number(r.stock) || 0,
+    minimo:    r.minimo == null ? null : Number(r.minimo),
+    // Costo por unidad (S/) para el margen por plato — migracion-reportes.sql
+    costo:     r.costo_unitario == null ? null : Number(r.costo_unitario),
+    costoDisponible: 'costo_unitario' in r,
+    updatedAt: r.updated_at || r.created_at,
+  }
+}
+function mapRecetaRow(r) {
+  if (!r) return null
+  return {
+    id:        r.id,
+    productId: String(r.product_id || '').toLowerCase(),
+    insumoId:  r.insumo_id,
+    cantidad:  Number(r.cantidad) || 0,
+  }
+}
+function mapInsumoMovRow(r) {
+  if (!r) return null
+  return {
+    id:              r.id,
+    insumoId:        r.insumo_id,
+    tipo:            r.tipo,
+    cantidad:        Number(r.cantidad) || 0,
+    stockResultante: r.stock_resultante == null ? null : Number(r.stock_resultante),
+    referencia:      r.referencia || null,
+    createdBy:       r.created_by || null,
+    orderId:         r.order_id || null,
+    egresoId:        r.egreso_id || null,
+    createdAt:       r.created_at,
+  }
+}
+
 // ── Helper: row de caja_estado → shape interna (fila única, id=1) ────────────
 function mapCajaEstadoRow(r) {
   if (!r) return null
@@ -298,25 +333,20 @@ function mapCajaEstadoRow(r) {
 
 // Guard reutilizable: lanza un error descriptivo si Supabase no está configurado
 const _requireSB = () => {
-  if (!supabase) throw new Error('Supabase no configurado — revisa src/config/supabaseConfig.js.')
+  if (!supabase) throw new Error('Supabase no configurado — agrega VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY en Vercel.')
   return supabase
 }
 // No-op unsubscribe para cuando Supabase no está disponible
 const _noop = () => {}
 
-// true SOLO si la función RPC no existe (migración no ejecutada). Estricto a
-// propósito: un error real dentro de la función nunca debe confundirse con
-// "falta la migración" (el cierre de caja decide su respaldo con esto).
-export function isMissingRpcError(error) {
-  const code = error?.code
-  const msg  = String(error?.message || error?.details || '')
-  return code === 'PGRST202' || code === '42883' || /could not find the function/i.test(msg)
-}
-// true SOLO si la tabla no existe (migración no ejecutada)
-export function isMissingTableError(error) {
-  const code = error?.code
-  const msg  = String(error?.message || error?.details || '')
-  return code === 'PGRST205' || code === '42P01' || /could not find the table|relation .* does not exist/i.test(msg)
+// Si se intenta guardar tamaños sin haber ejecutado la migración, el error
+// técnico de Postgres se cambia por una instrucción clara.
+function _variantsColumnError(error) {
+  const msg = String(error?.message || '')
+  if ((error?.code === '42703' || error?.code === 'PGRST204') && /variants/.test(msg)) {
+    return new Error('Para usar tamaños (Fuente P./M./G.) primero ejecuta migracion-tamanos-platos.sql en Supabase.')
+  }
+  return error
 }
 
 export const DB = {
@@ -344,6 +374,31 @@ export const DB = {
     if (error) throw error
   },
 
+  // Cobro desde Caja/admin: solo se aplica si el pedido AÚN NO está pagado.
+  // Evita que un cobro de Caja pise el del mesero (o al revés) cuando ambos
+  // cobran la misma cuenta casi a la vez, o cuando la cola offline reenvía
+  // un cobro que ya había llegado. Si no se actualizó ninguna fila, lanza
+  // ORDER_ALREADY_PAID (o ORDER_NOT_FOUND si el pedido no existe).
+  async payOrder(id, data) {
+    const sb = _requireSB()
+    const { data: rows, error } = await sb
+      .from('orders')
+      .update({ ...data, updated_at: new Date().toISOString() })
+      .eq('id', id)
+      .not('status', 'like', 'Pagado%')
+      .not('status', 'in', '("paid","archivado","anulado")')
+      .select('id')
+    if (error) throw error
+    if (!rows || rows.length === 0) {
+      const { data: cur, error: e2 } = await sb.from('orders').select('status').eq('id', id).maybeSingle()
+      if (e2) throw e2
+      const err = new Error(cur ? (cur.status === 'anulado' ? 'ORDER_CANCELLED' : 'ORDER_ALREADY_PAID') : 'ORDER_NOT_FOUND')
+      err.code = 'P0001'
+      err.status = cur?.status
+      throw err
+    }
+  },
+
   async deleteOrder(id) {
     const sb = _requireSB()
     const { error } = await sb.from('orders').delete().eq('id', id)
@@ -359,28 +414,9 @@ export const DB = {
       .select('*')
       .gte('created_at', today.toISOString())
       .neq('status', 'archivado')
-      .neq('status', 'anulado')
       .order('created_at', { ascending: false })
     if (error) throw error
     return data || []
-  },
-
-  // Anula un pedido NO cobrado (migracion-anular-pedido.sql, solo admin):
-  // devuelve el stock descontado, lo marca 'anulado' y libera la mesa.
-  async anularPedido(orderId, motivo = '') {
-    const sb = _requireSB()
-    const { data, error } = await sb.rpc('anular_pedido', { p_order_id: orderId, p_motivo: (motivo || '').trim() || null })
-    if (error) {
-      const msg = String(error.message || error.details || '')
-      if (error.code === 'PGRST202' || error.code === '42883' || /could not find the function/i.test(msg)) {
-        throw new Error('Falta ejecutar migracion-anular-pedido.sql en Supabase.')
-      }
-      if (/ORDER_CLOSED/.test(msg))    throw new Error('Este pedido ya fue cobrado, archivado o anulado.')
-      if (/ORDER_NOT_FOUND/.test(msg)) throw new Error('El pedido ya no existe.')
-      if (/NOT_ALLOWED/.test(msg))     throw new Error('Solo el administrador puede anular pedidos.')
-      throw error
-    }
-    return data || {}
   },
 
   // Histórico por rango de fechas — a diferencia de getOrdersToday() NO excluye
@@ -400,6 +436,33 @@ export const DB = {
       .order('created_at', { ascending: false })
     if (error) throw error
     return data || []
+  },
+
+  // Pedidos COBRADOS en el rango (por fecha de pago, paid_at) — incluye los que
+  // un cierre de caja ya pasó a 'archivado'. Lo usa el panel Personal para que
+  // las ventas de cada mesero se cuenten por el momento del cobro (igual que su
+  // reporte de turno en la app del mesero) y no desaparezcan tras un cierre.
+  async getOrdersPaidInRange(startISO, endISO) {
+    if (!supabase) return []
+    // Paginado: PostgREST corta en 1000 filas por consulta y un mes de cobros
+    // puede superarlo (sin esto, el ranking mensual quedaría incompleto).
+    const PAGE = 1000, MAX_PAGES = 50
+    const out = []
+    for (let p = 0; p < MAX_PAGES; p++) {
+      const { data, error } = await supabase
+        .from('orders')
+        .select('id, status, total, created_at, paid_at, waiter_id, waiter_name')
+        .gte('paid_at', startISO)
+        .lt('paid_at', endISO)
+        .order('paid_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(p * PAGE, p * PAGE + PAGE - 1)
+      if (error) throw error
+      const rows = data || []
+      out.push(...rows)
+      if (rows.length < PAGE) break
+    }
+    return out
   },
 
   // Suscripción Realtime — devuelve noop si Supabase no está disponible
@@ -526,13 +589,13 @@ export const DB = {
         img_url:     data.imgUrl || null,
         description: data.description || null,
         available:   data.available ?? true,
-        // Solo se envía si el producto TIENE tamaños: así crear productos de
-        // precio único nunca depende de que exista la columna `variants`.
-        ...(normalizeVariants(data.variants).length ? { variants: normalizeVariants(data.variants) } : {}),
+        // Solo se envía si el plato tiene tamaños: así crear un plato normal
+        // funciona igual aunque la migración de tamaños no se haya ejecutado.
+        ...(data.variants ? { variants: data.variants } : {}),
       })
       .select()
       .single()
-    if (error) throw variantsColumnError(error)
+    if (error) throw _variantsColumnError(error)
     return mapMenuItemRow(row)
   },
   async updateMenuItem(id, data) {
@@ -545,18 +608,11 @@ export const DB = {
     if ('description' in data) payload.description  = data.description
     if ('available'   in data) payload.available    = data.available
     if ('stock'       in data) payload.stock        = data.stock
-    // Solo se envía cuando el llamador lo pide explícitamente (campo "Alerta"
-    // del panel Stock) — así ninguna otra edición depende de que la columna
-    // alert_at exista en la base de datos.
     if ('alertAt'     in data) payload.alert_at     = data.alertAt
-    // Tamaños: solo si el llamador los envía. Lista vacía → null (precio único).
-    if ('variants'    in data) {
-      const v = normalizeVariants(data.variants)
-      payload.variants = v.length ? v : null
-    }
+    if ('variants'    in data) payload.variants     = data.variants
     payload.updated_at = new Date().toISOString()
     const { error } = await sb.from('menu_items').update(payload).eq('id', id)
-    if (error) throw variantsColumnError(error)
+    if (error) throw _variantsColumnError(error)
   },
   // Descuento ATÓMICO de stock (migracion-descuento-stock.sql): la base de
   // datos resta en una sola operación, así dos ventas simultáneas no se
@@ -570,48 +626,18 @@ export const DB = {
     if (error.code === 'PGRST202' || error.code === '42883' || /could not find the function/i.test(msg)) return false
     throw error
   },
-  // Suma ATÓMICA de stock (migracion-stock-alertas-compras.sql) — la usa
-  // Compras al registrar mercadería que entra. Devuelve la fila actualizada
-  // { id, name, stock, available }, o null si la función aún no existe (el
-  // llamador usa entonces el método anterior de leer y guardar).
-  // egresoId (opcional): la compra que originó la suma. Si se pasa y existe
-  // migracion-devoluciones-stock.sql, se recuerda el vínculo para poder
-  // restarlo si después se elimina esa compra. Si esa migración aún no se
-  // ejecutó, se suma igual con add_menu_stock (sin vínculo).
-  async addMenuStock(id, qty, egresoId = null) {
+  // Ajuste ATÓMICO de stock de UN producto (migracion-stock-alertas-ingresos.sql):
+  // la base de datos suma/resta `delta` en una sola operación, así un ingreso
+  // o un +/- nunca pisa una venta simultánea. Devuelve { id, stock, available }
+  // si se aplicó; false si la función aún no existe (el llamador usa entonces
+  // el método anterior).
+  async adjustMenuStock(id, delta) {
     const sb = _requireSB()
-    const isMissingFn = e => {
-      const msg = String(e?.message || e?.details || '')
-      return e?.code === 'PGRST202' || e?.code === '42883' || /could not find the function/i.test(msg)
-    }
-    if (egresoId) {
-      const { data, error } = await sb.rpc('add_menu_stock_compra', { p_id: id, p_qty: qty, p_egreso_id: egresoId })
-      if (!error) return data || {}
-      if (!isMissingFn(error)) throw error
-    }
-    const { data, error } = await sb.rpc('add_menu_stock', { p_id: id, p_qty: qty })
-    if (!error) return data || {}
-    if (isMissingFn(error)) return null
+    const { data, error } = await sb.rpc('adjust_menu_stock', { p_item_id: id, p_delta: delta })
+    if (!error) return data || true
+    const msg = String(error.message || error.details || '')
+    if (error.code === 'PGRST202' || error.code === '42883' || /could not find the function/i.test(msg)) return false
     throw error
-  },
-  // Best-effort: al eliminar una compra, resta lo que sumó al stock de
-  // productos (migracion-devoluciones-stock.sql). Nunca lanza error.
-  async revertirCompraStock(egresoId) {
-    if (!supabase || !egresoId) return 0
-    try {
-      const { data, error } = await supabase.rpc('revertir_compra_stock', { p_egreso_id: egresoId })
-      if (error) {
-        const msg = String(error.message || '')
-        if (!(error.code === 'PGRST202' || error.code === '42883' || /could not find the function/i.test(msg))) {
-          console.warn('[Stock] revertir compra:', msg)
-        }
-        return 0
-      }
-      return Number(data) || 0
-    } catch (e) {
-      console.warn('[Stock] revertir compra:', e?.message)
-      return 0
-    }
   },
   async deleteMenuItem(id) {
     const sb = _requireSB()
@@ -705,6 +731,125 @@ export const DB = {
       .subscribe((status, err) => {
         if (status === 'SUBSCRIBED') console.log('[Realtime] egresos: conectado ✓')
         if (status === 'CHANNEL_ERROR') console.error('[Realtime] egresos ERROR:', err)
+      })
+    return () => supabase.removeChannel(channel)
+  },
+
+  // ── Insumos / Recetas (migracion-insumos-recetas.sql) ────────────────────────
+  // Materia prima con stock en decimales + receta por plato. Si la migración
+  // no se ejecutó, las lecturas lanzan y InsumosContext muestra un aviso;
+  // deductInsumosVenta devuelve false en silencio (la venta nunca se bloquea).
+  async getInsumos() {
+    if (!supabase) return []
+    const { data, error } = await supabase.from('insumos').select('*').order('nombre')
+    if (error) throw error
+    return (data || []).map(mapInsumoRow)
+  },
+  async addInsumo({ nombre, unidad, minimo }) {
+    const sb = _requireSB()
+    const { data, error } = await sb.from('insumos')
+      .insert({ nombre, unidad, minimo: minimo ?? null })
+      .select().single()
+    if (error) throw error
+    return mapInsumoRow(data)
+  },
+  async updateInsumo(id, { nombre, unidad, minimo, costo }) {
+    const sb = _requireSB()
+    const payload = { updated_at: new Date().toISOString() }
+    if (nombre !== undefined) payload.nombre = nombre
+    if (unidad !== undefined) payload.unidad = unidad
+    if (minimo !== undefined) payload.minimo = minimo
+    // costo_unitario existe solo con migracion-reportes.sql (la UI lo manda solo entonces)
+    if (costo !== undefined) payload.costo_unitario = costo
+    const { error } = await sb.from('insumos').update(payload).eq('id', id)
+    if (error) throw error
+  },
+  async deleteInsumo(id) {
+    const sb = _requireSB()
+    const { error } = await sb.from('insumos').delete().eq('id', id)
+    if (error) throw error
+  },
+  // egresoId (opcional, solo para 'compra'): enlaza el movimiento con la
+  // compra registrada en Compras — si esa compra se elimina, la base de
+  // datos resta sola lo que había sumado.
+  async insumoMovimiento(insumoId, tipo, cantidad, referencia, by, egresoId) {
+    const sb = _requireSB()
+    const { data, error } = await sb.rpc('insumo_movimiento', {
+      p_insumo_id: insumoId, p_tipo: tipo, p_cantidad: cantidad,
+      p_referencia: referencia || null, p_by: by || null,
+      p_egreso_id: egresoId || null,
+    })
+    if (error) throw error
+    return data
+  },
+  // Anula un pedido NO cobrado (migracion-insumos-recetas.sql → anular_pedido).
+  // La base de datos devuelve insumos y Stock de platos y libera la mesa.
+  async anularPedido(orderId, motivo) {
+    const sb = _requireSB()
+    const { data, error } = await sb.rpc('anular_pedido', { p_order_id: orderId, p_motivo: motivo || null })
+    if (error) throw error
+    return data
+  },
+  // Cambio de turno: pasa una mesa abierta a otro mozo SIN anular ni reenviar
+  // comandas (migracion-produccion-traspaso-mesas.sql → transferir_mesa).
+  // La base valida el rol (admin/cajero), bloquea el pedido y registra la
+  // auditoría en la misma transacción.
+  async transferirMesa(orderId, waiterId, motivo) {
+    const sb = _requireSB()
+    const { data, error } = await sb.rpc('transferir_mesa', {
+      p_order_id: orderId, p_waiter_id: waiterId, p_motivo: motivo || null,
+    })
+    if (error) throw error
+    return data
+  },
+  async getRecetas() {
+    if (!supabase) return []
+    const { data, error } = await supabase.from('recetas').select('*')
+    if (error) throw error
+    return (data || []).map(mapRecetaRow)
+  },
+  async upsertReceta(productId, insumoId, cantidad) {
+    const sb = _requireSB()
+    const { data, error } = await sb.from('recetas')
+      .upsert({ product_id: String(productId).toLowerCase(), insumo_id: insumoId, cantidad },
+              { onConflict: 'product_id,insumo_id' })
+      .select().single()
+    if (error) throw error
+    return mapRecetaRow(data)
+  },
+  async deleteReceta(id) {
+    const sb = _requireSB()
+    const { error } = await sb.from('recetas').delete().eq('id', id)
+    if (error) throw error
+  },
+  async getInsumoMovimientos(sinceISO, limit = 3000) {
+    if (!supabase) return []
+    const { data, error } = await supabase.from('insumo_movimientos')
+      .select('*').gte('created_at', sinceISO)
+      .order('created_at', { ascending: false }).limit(limit)
+    if (error) throw error
+    return (data || []).map(mapInsumoMovRow)
+  },
+  subscribeInsumos({ onInsumo, onInsumoDelete, onMovimiento, onReceta, onRecetaDelete }) {
+    if (!supabase) return _noop
+    const channel = supabase
+      .channel(`insumos-rt-${Date.now()}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'insumos' },
+        payload => onInsumo(mapInsumoRow(payload.new)))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'insumos' },
+        payload => onInsumo(mapInsumoRow(payload.new)))
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'insumos' },
+        payload => onInsumoDelete(payload.old))
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'insumo_movimientos' },
+        payload => onMovimiento(mapInsumoMovRow(payload.new)))
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'recetas' },
+        payload => onReceta(mapRecetaRow(payload.new)))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'recetas' },
+        payload => onReceta(mapRecetaRow(payload.new)))
+      .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'recetas' },
+        payload => onRecetaDelete(payload.old))
+      .subscribe((status, err) => {
+        if (status === 'CHANNEL_ERROR') console.error('[Realtime] insumos ERROR:', err)
       })
     return () => supabase.removeChannel(channel)
   },
@@ -804,19 +949,16 @@ export const DB = {
     if (error) throw error
   },
 
-  // ── Cierre de turno con historial (migracion-cierres-turno.sql) ──────────────
-  // Vista previa calculada en el servidor + pedidos sin cobrar + mesas ocupadas
-  // sin pedido. Lanza el error de Supabase tal cual (el llamador detecta si la
-  // migración falta con isMissingRpcError).
-  async estadoCierreCaja(fondo = 0) {
+  async ejecutarCierreCajaTotal() {
     const sb = _requireSB()
-    const { data, error } = await sb.rpc('estado_cierre_caja', { p_fondo: Number(fondo) || 0 })
+    const { error } = await sb.rpc('ejecutar_cierre_caja_total')
     if (error) throw error
-    return data || null
   },
 
-  // Cierre ATÓMICO: si hay pedidos sin cobrar lanza TURNO_CON_PEDIDOS_ABIERTOS
-  // y no cambia nada. Devuelve el resumen guardado (montos del servidor).
+  // ── Cierre de turno con historial (migracion-cierres-turno.sql) ─────────────
+  // Atómico y calculado en el servidor. Rechaza con TURNO_CON_PEDIDOS_ABIERTOS
+  // si queda algún pedido sin cobrar (en ese caso no toca nada). Si la
+  // migración no se ejecutó, lanza PGRST202 y el panel usa el cierre de siempre.
   async cerrarTurnoCaja({ fondo, efectivoContado, openedAt, openedBy }) {
     const sb = _requireSB()
     const { data, error } = await sb.rpc('cerrar_turno_caja', {
@@ -829,207 +971,53 @@ export const DB = {
     return data
   },
 
-  // ── CRM de clientes (migracion-clientes-crm.sql) ───────────────────────────
-  // Los errores se lanzan tal cual: el llamador usa crmErrorMessage/isCrmMissing.
-  async crmIdentificar({ doc, nombre = null, acepta = false, cumpleDia = null, cumpleMes = null, celularExtra = null, creadoPor = null }) {
+  // Lo que el panel necesita para anticipar el cierre: todos los pedidos aún
+  // no archivados (de cualquier fecha — un pedido abierto de ayer también
+  // bloquea el cierre) y las mesas que figuran ocupadas.
+  async getEstadoCierre() {
     const sb = _requireSB()
-    const { data, error } = await sb.rpc('crm_identificar', {
-      p_doc: doc, p_nombre: nombre, p_acepta: !!acepta,
-      p_cumple_dia: cumpleDia || null, p_cumple_mes: cumpleMes || null,
-      p_celular_extra: celularExtra || null, p_creado_por: creadoPor || null,
-    })
-    if (error) throw error
-    return data
-  },
-  async crmCanjear({ clienteId, orderId = null, producto = null, por = null }) {
-    const sb = _requireSB()
-    const { data, error } = await sb.rpc('crm_canjear_premio', { p_cliente: clienteId, p_order: orderId, p_producto: producto, p_por: por })
-    if (error) throw error
-    return data
-  },
-  async crmVincularCanje(canjeId, orderId) {
-    const sb = _requireSB()
-    const { error } = await sb.rpc('crm_vincular_canje', { p_canje: canjeId, p_order: orderId })
-    if (error) throw error
-  },
-  async crmAnularCanje(canjeId) {
-    const sb = _requireSB()
-    const { error } = await sb.rpc('crm_anular_canje', { p_canje: canjeId })
-    if (error) throw error
-  },
-  async crmResumenClientes() {
-    const sb = _requireSB()
-    const { data, error } = await sb.rpc('crm_resumen_clientes')
-    if (error) throw error
-    return data || []
-  },
-  async crmStatsCliente(clienteId) {
-    const sb = _requireSB()
-    const { data, error } = await sb.rpc('crm_stats_cliente', { p_cliente: clienteId })
-    if (error) throw error
-    return data || null
-  },
-  async getCrmConfig() {
-    const sb = _requireSB()
-    const { data, error } = await sb.from('crm_config').select('*').eq('id', 1).maybeSingle()
-    if (error) throw error
-    return data
-  },
-  async updateCrmConfig(patch) {
-    const sb = _requireSB()
-    const { data, error } = await sb.from('crm_config').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', 1).select('id')
-    if (error) throw error
-    if (!data || !data.length) throw new Error('NOT_ALLOWED')
-  },
-  async createCliente(row) {
-    const sb = _requireSB()
-    const { data, error } = await sb.from('clientes').insert(row).select('id').single()
-    if (error) throw error
-    return data.id
-  },
-  async getCliente(id) {
-    const sb = _requireSB()
-    const { data, error } = await sb.from('clientes').select('*').eq('id', id).maybeSingle()
-    if (error) throw error
-    return data
-  },
-  async updateCliente(id, patch) {
-    const sb = _requireSB()
-    const { error } = await sb.from('clientes').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', id)
-    if (error) throw error
-  },
-  async deleteCliente(id) {
-    const sb = _requireSB()
-    const { error } = await sb.from('clientes').delete().eq('id', id)
-    if (error) throw error
-  },
-  // ── CRM avanzado (migracion-crm-avanzado.sql) ──
-  async crmImportarAntiguos() {
-    const sb = _requireSB()
-    const { data, error } = await sb.rpc('crm_importar_clientes_antiguos')
-    if (error) throw error
-    return data || {}
-  },
-  async crmUnirClientes(destinoId, origenId) {
-    const sb = _requireSB()
-    const { data, error } = await sb.rpc('crm_unir_clientes', { p_destino: destinoId, p_origen: origenId })
-    if (error) throw error
-    return data || {}
-  },
-  async crmCrearEncuesta(clienteId, por = null) {
-    const sb = _requireSB()
-    const { data, error } = await sb.rpc('crm_crear_encuesta', { p_cliente: clienteId, p_por: por })
-    if (error) throw error
-    return data
-  },
-  async getEncuestas({ clienteId = null, limit = 200 } = {}) {
-    const sb = _requireSB()
-    let q = sb.from('encuestas').select('id, cliente_id, puntaje, comentario, created_at, respondida_at, clientes(nombre)')
-      .not('respondida_at', 'is', null).order('respondida_at', { ascending: false }).limit(limit)
-    if (clienteId) q = q.eq('cliente_id', clienteId)
-    const { data, error } = await q
-    if (error) throw error
-    return data || []
-  },
-
-  // ── Descuentos y cupones (migracion-descuentos-cupones.sql) ──
-  async cuponesConUsos() {
-    const sb = _requireSB()
-    const { data, error } = await sb.rpc('cupones_con_usos')
-    if (error) throw error
-    return data || []
-  },
-  async createCupon(row) {
-    const sb = _requireSB()
-    const { error } = await sb.from('cupones').insert(row)
-    if (error) throw error
-  },
-  async updateCupon(id, patch) {
-    const sb = _requireSB()
-    const { error } = await sb.from('cupones').update(patch).eq('id', id)
-    if (error) throw error
-  },
-  async aplicarCupon(orderId, codigo) {
-    const sb = _requireSB()
-    const { data, error } = await sb.rpc('aplicar_cupon', { p_order: orderId, p_codigo: codigo })
-    if (error) throw error
-    return data
-  },
-  async quitarDescuento(orderId) {
-    const sb = _requireSB()
-    const { data, error } = await sb.rpc('quitar_descuento', { p_order: orderId })
-    if (error) throw error
-    return data
-  },
-  async aplicarDescuentoManual(orderId, { pct = 0, fijo = 0, motivo }) {
-    const sb = _requireSB()
-    const { data, error } = await sb.rpc('aplicar_descuento_manual', { p_order: orderId, p_pct: pct, p_fijo: fijo, p_motivo: motivo })
-    if (error) throw error
-    return data
-  },
-
-  async getClienteHistorial(clienteId, celular = null) {
-    const sb = _requireSB()
-    const [o, c] = await Promise.all([
-      sb.from('orders').select('id, zone, table_number, status, total, items, created_at, paid_at, payment_method, waiter_name')
-        .eq('cliente_id', clienteId).order('created_at', { ascending: false }).limit(200),
-      sb.from('clientes_canjes').select('*').eq('cliente_id', clienteId).order('created_at', { ascending: false }).limit(50),
+    const [ped, mes] = await Promise.all([
+      sb.from('orders').select('*').neq('status', 'archivado')
+        .order('created_at', { ascending: true }).limit(2000),
+      sb.from('mesas').select('*').neq('estado', 'libre'),
     ])
-    if (o.error) throw o.error
-    // Reservas: por cliente_id o, para las antiguas, por el mismo teléfono
-    let reservas = []
-    try {
-      let q = sb.from('reservas').select('*').order('fecha_hora', { ascending: false }).limit(50)
-      q = celular ? q.or(`cliente_id.eq.${clienteId},telefono.eq.${celular}`) : q.eq('cliente_id', clienteId)
-      const r = await q
-      if (!r.error) reservas = r.data || []
-    } catch (_) { /* sin tabla de reservas */ }
-    return { orders: o.data || [], canjes: c.error ? [] : (c.data || []), reservas }
+    if (ped.error) throw ped.error
+    return { pedidos: ped.data || [], mesas: mes.error ? [] : (mes.data || []) }
   },
 
-  // ── Reporte del día (solo admin; la RLS de cierres_caja lo exige) ──────────
-  // Lee todo lo del rango [startISO, endISO) en páginas de 1000 filas.
-  // cierresMissing = true si migracion-cierres-turno.sql no se ejecutó.
-  async getDayReportData(startISO, endISO) {
+  // Reporte del día (solo admin) — rango UTC [desde, hasta) del día de Lima
+  async getReporteCajaDia(desdeISO, hastaISO) {
     const sb = _requireSB()
-    const PAGE = 1000
-    const all = async (build) => {
-      const out = []
-      for (let from = 0; from < 50000; from += PAGE) {
-        const { data, error } = await build().range(from, from + PAGE - 1)
-        if (error) throw error
-        out.push(...(data || []))
-        if (!data || data.length < PAGE) break
-      }
-      return out
-    }
-    const orders = await all(() => sb.from('orders').select('*')
-      .gte('paid_at', startISO).lt('paid_at', endISO).neq('status', 'anulado')
-      .order('paid_at', { ascending: true }))
-    const anuladosAbiertos = await all(() => sb.from('orders').select('id, total, updated_at')
-      .eq('status', 'anulado').gte('updated_at', startISO).lt('updated_at', endISO))
-    let cierres = [], cierresMissing = false
-    try {
-      cierres = await all(() => sb.from('cierres_caja').select('*')
-        .gte('closed_at', startISO).lt('closed_at', endISO).order('closed_at', { ascending: true }))
-    } catch (e) {
-      if (isMissingTableError(e)) cierresMissing = true
-      else throw e
-    }
-    let egresos = []
-    try {
-      egresos = (await all(() => sb.from('egresos').select('*')
-        .gte('fecha', startISO).lt('fecha', endISO).order('fecha', { ascending: true }))).map(mapEgresoRow)
-    } catch (e) {
-      if (!isMissingTableError(e)) throw e
-    }
-    return { orders, anuladosAbiertos, cierres, egresos, cierresMissing }
-  },
-
-  async ejecutarCierreCajaTotal() {
-    const sb = _requireSB()
-    const { error } = await sb.rpc('ejecutar_cierre_caja_total')
+    const { data, error } = await sb.rpc('reporte_caja_dia', { p_desde: desdeISO, p_hasta: hastaISO })
     if (error) throw error
+    return data || {}
+  },
+
+  // Misma forma que reporte_caja_dia pero sin historial de cierres (la
+  // migración no se ejecutó): todos los cobros del día quedan "sin cierre".
+  async getReporteCajaDiaSinHistorial(desdeISO, hastaISO) {
+    const sb = _requireSB()
+    const [ped, egr, anu] = await Promise.all([
+      sb.from('orders').select('*').gte('paid_at', desdeISO).lt('paid_at', hastaISO)
+        .order('paid_at', { ascending: true }),
+      sb.from('egresos').select('*').gte('fecha', desdeISO).lt('fecha', hastaISO)
+        .order('fecha', { ascending: true }),
+      sb.from('orders').select('id, total, status').gte('created_at', desdeISO).lt('created_at', hastaISO)
+        .in('status', ['anulado', 'anulada', 'cancelado', 'cancelada', 'cancelled', 'canceled']),
+    ])
+    if (ped.error) throw ped.error
+    const pedidos = (ped.data || [])
+      .filter(o => !['anulado', 'anulada', 'cancelado', 'cancelada', 'cancelled', 'canceled'].includes(String(o.status || '').toLowerCase()))
+      .filter(o => { const s = String(o.status || ''); return s.startsWith('Pagado') || s === 'paid' || s === 'archivado' })
+      .map(o => ({ ...o, cierre_id: null }))
+    if (egr.error) console.warn('[Reporte del día] egresos no disponibles:', egr.error.message)
+    const anulados = anu.error ? [] : (anu.data || [])
+    return {
+      cierres:  [],
+      pedidos,
+      egresos:  egr.error ? [] : (egr.data || []),
+      anulados: { count: anulados.length, total: anulados.reduce((s, o) => s + (Number(o.total) || 0), 0) },
+    }
   },
 
   async archiveOrders() {
@@ -1090,55 +1078,6 @@ export const DB = {
     } catch (e) {
       console.warn('[Auditoría] no se pudo registrar (¿falta migracion-auditoria.sql?):', e?.message)
     }
-  },
-
-  // ── Kardex — historial de movimientos de stock (migracion-kardex-costos.sql)
-  // Lo escribe un trigger en la base de datos; la app solo lee. Devuelve
-  // { rows, missing } — missing=true si la tabla aún no existe.
-  async getStockMovements({ itemId = null, limit = 300 } = {}) {
-    if (!supabase) return { rows: [], missing: false }
-    let q = supabase
-      .from('stock_movimientos')
-      .select('id, item_id, item_name, antes, despues, cambio, motivo, actor_name, created_at')
-      .order('created_at', { ascending: false })
-      .limit(limit)
-    if (itemId) q = q.eq('item_id', itemId)
-    const { data, error } = await q
-    if (error) {
-      const msg = String(error.message || '')
-      if (error.code === '42P01' || error.code === 'PGRST205' || /stock_movimientos/i.test(msg)) {
-        return { rows: [], missing: true }
-      }
-      throw error
-    }
-    return { rows: data || [], missing: false }
-  },
-
-  // ── Precio de costo por producto (tabla aparte, solo admin) ────────────────
-  // Devuelve { costs: { [itemId]: number }, missing }. Para un usuario que no
-  // es admin, RLS devuelve 0 filas (sin error) → costs vacío.
-  async getMenuCosts() {
-    if (!supabase) return { costs: {}, missing: false }
-    const { data, error } = await supabase.from('menu_item_costos').select('item_id, cost')
-    if (error) {
-      const msg = String(error.message || '')
-      if (error.code === '42P01' || error.code === 'PGRST205' || /menu_item_costos/i.test(msg)) {
-        return { costs: {}, missing: true }
-      }
-      console.warn('[Costos] no se pudieron leer:', msg)
-      return { costs: {}, missing: false }
-    }
-    const costs = {}
-    ;(data || []).forEach(r => { if (r.item_id) costs[r.item_id] = Number(r.cost) })
-    return { costs, missing: false }
-  },
-  // cost = null → se borra el costo de ese producto.
-  async setMenuCost(itemId, cost) {
-    const sb = _requireSB()
-    const { error } = cost === null
-      ? await sb.from('menu_item_costos').delete().eq('item_id', itemId)
-      : await sb.from('menu_item_costos').upsert({ item_id: itemId, cost, updated_at: new Date().toISOString() }, { onConflict: 'item_id' })
-    if (error) throw error
   },
 
   async getAuditLog({ limit = 300 } = {}) {
@@ -1223,8 +1162,6 @@ export const DB = {
       mesa_numero:    data.mesaNumero || null,
       notas:          data.notas || null,
       created_by:     data.createdBy || null,
-      // Ficha del cliente (migracion-clientes-crm.sql) — solo si se eligió una
-      ...(data.clienteId ? { cliente_id: data.clienteId } : {}),
     }).select().single()
     if (error) throw error
     return row.id
@@ -1389,6 +1326,157 @@ export const DB = {
     const { error } = await sb.rpc('set_mesero_pin', { p_waiter_id: id, p_pin: pin })
     if (error) throw error
   },
+  // ── Impresión por red (migracion-mejoras-local.sql) ──
+  async getImpresorasRed() {
+    const sb = _requireSB()
+    const { data, error } = await sb.from('impresoras_red').select('*').order('created_at')
+    if (error) throw error
+    return data || []
+  },
+  async saveImpresoraRed(row) {
+    const sb = _requireSB()
+    const payload = {
+      nombre: row.nombre, ip: row.ip, puerto: row.puerto, ancho: row.ancho,
+      categorias: row.categorias, principal: row.principal, activa: row.activa,
+      updated_at: new Date().toISOString(),
+    }
+    // Solo una principal: se desmarca la anterior antes de marcar esta.
+    if (row.principal) {
+      const q = sb.from('impresoras_red').update({ principal: false }).eq('principal', true)
+      const { error: e0 } = row.id ? await q.neq('id', row.id) : await q
+      if (e0) throw e0
+    }
+    const { error } = row.id
+      ? await sb.from('impresoras_red').update(payload).eq('id', row.id)
+      : await sb.from('impresoras_red').insert(payload)
+    if (error) throw error
+  },
+  async deleteImpresoraRed(id) {
+    const sb = _requireSB()
+    const { error } = await sb.from('impresoras_red').delete().eq('id', id)
+    if (error) throw error
+  },
+  async getAgenteEstado() {
+    const sb = _requireSB()
+    const { data, error } = await sb.rpc('get_agente_estado')
+    if (error) throw error
+    return data
+  },
+  async setAgenteToken(token) {
+    const sb = _requireSB()
+    const { error } = await sb.rpc('set_agente_token', { p_token: token })
+    if (error) throw error
+  },
+  async getTrabajosImpresion(limit = 25) {
+    const sb = _requireSB()
+    const { data, error } = await sb.from('trabajos_impresion')
+      .select('id, tipo, round_n, estado, intentos, error, created_at, impreso_at, impresora_id, order_id')
+      .order('created_at', { ascending: false }).limit(limit)
+    if (error) throw error
+    return data || []
+  },
+  async reintentarTrabajoImpresion(id) {
+    const sb = _requireSB()
+    const { error } = await sb.rpc('reintentar_trabajo_impresion', { p_trabajo: id })
+    if (error) throw error
+  },
+  // ¿Hay impresora de red activa + agente con señal (< 90 s)?
+  // Reportes del admin (migracion-reportes.sql). Montos en CÉNTIMOS enteros.
+  // Lanza con .code = 'NO_MIGRADO' si la función no existe todavía.
+  async reporteVentas(desdeKey, hastaKey) {
+    const sb = _requireSB()
+    const { data, error } = await sb.rpc('reporte_ventas', { p_desde: desdeKey, p_hasta: hastaKey })
+    if (error) {
+      const msg = String(error.message || '')
+      if (error.code === 'PGRST202' || /could not find the function/i.test(msg)) {
+        const e = new Error('Falta ejecutar migracion-reportes.sql en Supabase'); e.code = 'NO_MIGRADO'; throw e
+      }
+      if (/NO_AUTORIZADO/.test(msg)) throw new Error('Solo el administrador puede ver los reportes')
+      if (/RANGO_MUY_LARGO/.test(msg)) throw new Error('El rango máximo es de 92 días')
+      if (/RANGO_INVALIDO/.test(msg)) throw new Error('Rango de fechas inválido')
+      throw error
+    }
+    return data || null
+  },
+
+  // ── Facturación electrónica (migracion-facturacion-nubefact.sql + Edge
+  //    Function emitir-comprobante). El token de Nubefact NUNCA pasa por aquí.
+  async getFacturacionConfig() {
+    if (!supabase) return null
+    const { data, error } = await supabase.from('facturacion_config').select('*').eq('id', 1).maybeSingle()
+    if (error) return null // sin migración o sin permiso → la UI lo trata como "no disponible"
+    return data || null
+  },
+  async saveFacturacionConfig(patch, updatedBy) {
+    const sb = _requireSB()
+    const { data, error } = await sb.from('facturacion_config')
+      .update({ ...patch, updated_at: new Date().toISOString(), updated_by: updatedBy || null }).eq('id', 1)
+      .select('id')
+    if (error) throw error
+    // RLS sin permiso = 0 filas sin error: no se debe informar "guardado"
+    if (!data || !data.length) throw new Error('Solo el administrador puede cambiar la facturación')
+  },
+  async getComprobantesPedido(orderId) {
+    if (!supabase || !orderId) return []
+    const { data, error } = await supabase.from('comprobantes')
+      .select('id, tipo, serie, numero, estado, cliente_nombre, cliente_num_doc, total_c, enlace_pdf, sunat_descripcion, error, created_at')
+      .eq('order_id', orderId).order('created_at', { ascending: false })
+    if (error) return []
+    return data || []
+  },
+  // accion: 'emitir' | 'consultar' | 'anular'. Nunca lanza: { ok, data } | { ok:false, error }
+  async comprobanteAccion(body) {
+    const sb = _requireSB()
+    try {
+      const { data, error } = await sb.functions.invoke('emitir-comprobante', { body })
+      if (error) {
+        let msg = error.message || 'Error'
+        try { const j = await error.context?.json?.(); if (j?.error) msg = j.error; else if (j?.estado) return { ok: true, data: j } } catch (_) { /* sin cuerpo */ }
+        if (/Failed to send|FunctionsFetchError|404/i.test(msg)) msg = 'La función emitir-comprobante no está desplegada o no hay conexión'
+        return { ok: false, error: msg }
+      }
+      return { ok: true, data }
+    } catch (e) {
+      return { ok: false, error: e?.message || 'Sin conexión' }
+    }
+  },
+
+  async impresionRedActiva() {
+    const sb = _requireSB()
+    const { data, error } = await sb.rpc('impresion_red_activa')
+    if (error) throw error
+    return data === true
+  },
+  // Encola la comanda/pre-cuenta de un pedido REAL guardado. El servidor arma
+  // el ticket con los datos de la base (nunca con texto del cliente) y no
+  // duplica una comanda ya encolada (índice único por pedido/ronda/impresora).
+  async encolarImpresion(orderId, tipo, roundN = null) {
+    const sb = _requireSB()
+    const { data, error } = await sb.rpc('encolar_impresion', { p_order_id: orderId, p_tipo: tipo, p_round_n: roundN })
+    if (error) throw error
+    return Number(data) || 0
+  },
+  async estadoImpresion(orderId, tipo, roundN = null) {
+    const sb = _requireSB()
+    const { data, error } = await sb.rpc('estado_impresion', { p_order_id: orderId, p_tipo: tipo, p_round_n: roundN })
+    if (error) throw error
+    return data
+  },
+  // ── Acceso de cocina (migracion-acceso-cocina.sql) ──
+  // Devuelve { usuario, es_inicial, updated_at, bloqueado } o lanza error.
+  async getCocinaAcceso() {
+    const sb = _requireSB()
+    const { data, error } = await sb.rpc('get_cocina_acceso')
+    if (error) throw error
+    return data
+  },
+  // Cambia usuario y clave de cocina. Cierra todas las pantallas de cocina abiertas.
+  async setCocinaAcceso(usuario, clave) {
+    const sb = _requireSB()
+    const { data, error } = await sb.rpc('set_cocina_acceso', { p_usuario: usuario, p_clave: clave })
+    if (error) throw error
+    return data
+  },
   // ¿este mesero ya tiene PIN propio? true/false, o null si la función no existe.
   async getMeseroPinConfigured(id) {
     if (!supabase) return null
@@ -1426,9 +1514,22 @@ export const DB = {
   },
 }
 
-// (Se eliminaron los usuarios/contraseñas de demostración que estaban escritos
-// aquí: no los usaba ningún flujo y quedaban visibles en el sitio publicado.
-// El inicio de sesión real es SIEMPRE con Supabase Auth.)
+// ── Demo data ─────────────────────────────────────────────────────────────────
+// ADVERTENCIA DE SEGURIDAD: Las contraseñas de administrador NO deben estar en el
+// código fuente en producción. Migra estas credenciales a variables de entorno
+// (VITE_ADMIN_USER, VITE_ADMIN_PASS) o usa Supabase Auth con usuarios reales.
+export const DEMO_USERS = [
+  // Credencial principal del dueño (hardcoded — mover a .env en producción)
+  { uid: 'owner-leo', username: 'leo', email: 'leo@antojitos.com', password: 'antojitos26', role: 'admin', name: 'Leonidas', avatar: '🔥', color: '#f5a623' },
+  // Credencial admin de respaldo
+  { uid: 'demo-admin', email: 'admin@antojitos.com', password: 'Admin2024!', role: 'admin', name: 'Miguel Admin', avatar: '👑', color: '#f5a623' },
+  { uid: 'demo-waiter1', email: 'luis@antojitos.com',   password: 'Luis2024!',   role: 'waiter',  name: 'Luis',   avatar: '🧑', color: '#3b9eff' },
+  { uid: 'demo-waiter2', email: 'maria@antojitos.com',  password: 'Maria2024!',  role: 'waiter',  name: 'María',  avatar: '👩', color: '#9b59b6' },
+  { uid: 'demo-kitchen', email: 'cocina@antojitos.com', password: 'Cocina2024!', role: 'kitchen', name: 'Cocina', avatar: '👨‍🍳', color: '#ff6b35' },
+  { uid: 'demo-cashier', email: 'caja@antojitos.com',   password: 'Caja2024!',   role: 'cashier', name: 'Cajero', avatar: '💼', color: '#2ecc71' },
+]
+
+export const DEMO_WAITERS = DEMO_USERS.filter(u => u.role === 'waiter')
 
 /*
  * ── SQL para crear tablas en Supabase ─────────────────────────────────────────

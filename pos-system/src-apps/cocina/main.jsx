@@ -17,7 +17,9 @@
 import React from 'react'
 import * as ReactDOM from 'react-dom/client'
 import { createClient } from '@supabase/supabase-js'
-import { SUPABASE_URL, SUPABASE_KEY } from '@/config/supabaseConfig'
+import { SUPABASE_URL, SUPABASE_KEY } from '@/config/supabaseProject'
+import { deviceAuthOptions, openKitchenSession, currentDeviceSession, closeDeviceSession } from '@/services/deviceSession'
+import { clampAlertaMin, urgencyLevel, prepTimesByDish, overdueToAlert } from '@/utils/kitchenTiming'
 import {
   LogOut, AlertTriangle, Siren, Flame, CheckCircle2, PlusCircle, Phone,
   Moon, Sun, ClipboardList, PartyPopper, Sunrise, Check,
@@ -90,15 +92,19 @@ const _supabase = createClient(
     // Desactivar sesión/autorefresh apaga ese mecanismo por completo —
     // no hay nada que coordinar entre pestañas si no hay sesión que
     // persistir. Cero impacto funcional: no cambia ninguna consulta.
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    // ACTUALIZACIÓN (migracion-seguridad-fase-a-sesiones.sql): identidad
+    // propia del equipo + clave validada en el servidor. Sesión guardada con
+    // su propia clave y SIN navigator.locks (lock no-op): no reaparece el
+    // error del "lock robado" entre pestañas descrito arriba.
+    auth: deviceAuthOptions('mafc-cocina-auth'),
   }
 );
 
 /* ══════════════════════════════════════════════
    NEGOCIO — nombre y dirección (los edita el admin en Ajustes)
    ══════════════════════════════════════════════
-   Fila única `negocio_config` (lectura pública). Solo se piden las dos
-   columnas que usa cocina (nunca el QR, que puede ser pesado). Arranca con
+   Fila única `negocio_config` (lectura pública). Se usan nombre, dirección
+   y el umbral de alerta de demora (cocina_alerta_min, opcional). Arranca con
    la copia local que comparten admin/mesero en este mismo dominio (misma
    clave) o con el valor por defecto: si la tabla no existe o Supabase no
    responde, la pantalla se ve como siempre. Una sola carga + Realtime por
@@ -116,6 +122,14 @@ let KBIZ = (() => {
   return {
     nombre:    String(c.nombre || '').trim() || BIZ_DEFAULT_NAME,
     direccion: String(c.direccion || '').trim(),
+    // Minutos para la alerta de demora (Ajustes → negocio_config.cocina_alerta_min)
+    alertaMin: clampAlertaMin(c.cocinaAlertaMin),
+    // Modo solo tiquetera (Ajustes). NO se toma de la copia local: solo el
+    // servidor lo activa, así una copia vieja nunca esconde los pedidos.
+    soloTiquetera: false,
+    // false hasta la primera respuesta del servidor (o 4 s sin respuesta):
+    // así el tablero no se monta un instante cuando el modo ya está activo.
+    modoConocido: false,
   };
 })();
 const _kbizListeners = new Set();
@@ -124,20 +138,52 @@ function applyKitchenBizRow(r) {
   const next = { ...KBIZ };
   if ('nombre'    in r) next.nombre    = String(r.nombre || '').trim() || BIZ_DEFAULT_NAME;
   if ('direccion' in r) next.direccion = String(r.direccion || '').trim();
-  if (next.nombre === KBIZ.nombre && next.direccion === KBIZ.direccion) return;
+  if ('cocina_alerta_min' in r) next.alertaMin = clampAlertaMin(r.cocina_alerta_min);
+  if ('solo_tiquetera' in r) next.soloTiquetera = r.solo_tiquetera === true;
+  if (next.nombre === KBIZ.nombre && next.direccion === KBIZ.direccion &&
+      next.alertaMin === KBIZ.alertaMin && next.soloTiquetera === KBIZ.soloTiquetera) {
+    marcarModoConocido();
+    return;
+  }
+  next.modoConocido = true;
   KBIZ = next;
   // Mezcla con la copia existente: el admin guarda ahí también RUC/Yape/QR
-  // y cocina no debe borrarlos.
-  try { localStorage.setItem(BIZ_LS_KEY, JSON.stringify({ ...readBizCache(), ...next })); } catch (_) {}
+  // y cocina no debe borrarlos. soloTiquetera no se guarda (ver arriba).
+  try {
+    const { alertaMin, soloTiquetera, modoConocido, ...rest } = next;
+    localStorage.setItem(BIZ_LS_KEY, JSON.stringify({ ...readBizCache(), ...rest, cocinaAlertaMin: alertaMin }));
+  } catch (_) {}
+  _kbizListeners.forEach(fn => { try { fn(KBIZ); } catch (_) {} });
+}
+// Ya se sabe el modo de comandas (respondió el servidor, falló o pasó el
+// tiempo de espera). Sin respuesta se queda en el modo normal (tablero).
+function marcarModoConocido() {
+  if (KBIZ.modoConocido) return;
+  KBIZ = { ...KBIZ, modoConocido: true };
   _kbizListeners.forEach(fn => { try { fn(KBIZ); } catch (_) {} });
 }
 let _kbizStarted = false;
 function startKitchenBizSync() {
   if (_kbizStarted) return;
   _kbizStarted = true;
-  _supabase.from('negocio_config').select('nombre, direccion').eq('id', 1).maybeSingle()
-    .then(({ data, error }) => { if (!error && data) applyKitchenBizRow(data); })
-    .catch(e => console.warn('[Negocio] fetch falló:', e?.message));
+  // select('*') (igual que mesero): pedir `cocina_alerta_min` por nombre daría
+  // 400 si migracion-cocina-alertas.sql aún no se corrió. Solo se usan
+  // nombre, dirección y el umbral; el resto se descarta.
+  const fetchRow = () => _supabase.from('negocio_config').select('*').eq('id', 1).maybeSingle()
+    .then(({ data, error }) => {
+      if (error || !data) { marcarModoConocido(); return; }
+      const row = { nombre: data.nombre, direccion: data.direccion };
+      if ('cocina_alerta_min' in data) row.cocina_alerta_min = data.cocina_alerta_min;
+      if ('solo_tiquetera' in data) row.solo_tiquetera = data.solo_tiquetera;
+      applyKitchenBizRow(row);
+    })
+    .catch(e => { marcarModoConocido(); console.warn('[Negocio] fetch falló:', e?.message); });
+  fetchRow();
+  setTimeout(marcarModoConocido, 4000);
+  // Respaldo de Realtime: si la conexión en vivo se cortó justo cuando el
+  // admin cambió el modo de comandas, se corrige en ≤2 min o al volver a la pestaña.
+  setInterval(fetchRow, 120000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') fetchRow(); });
   try {
     _supabase
       .channel('cocina-negocio-config')
@@ -179,38 +225,11 @@ function isMissingRpc(error) {
 /* ══════════════════════════════════════════════
    AUTH — credenciales de acceso al panel cocina
 ══════════════════════════════════════════════ */
+// El usuario y la clave YA NO están en este código: se guardan cifrados en
+// la base de datos (tabla cocina_acceso, migracion-acceso-cocina.sql) y se
+// verifican en el servidor con verify_cocina_login. El admin los cambia
+// desde Ajustes → Acceso de Cocina.
 const AUTH_KEY      = 'antojitos_kitchen_auth_v1';
-
-/* El usuario y la clave de cocina YA NO están escritos aquí: se verifican en
-   el servidor (migracion-clave-cocina.sql → verify_cocina_login), donde la
-   clave se guarda cifrada y el admin la cambia desde Ajustes. 5 intentos
-   fallidos bloquean el acceso 5 minutos.
-   Respaldo SOLO mientras esa migración no se haya ejecutado: se compara una
-   huella SHA-256 de las credenciales de siempre (no la clave en texto). En
-   cuanto existe la función del servidor, este respaldo nunca se usa. */
-const LEGACY_LOGIN_SHA256 = '5bfcc175dc0cadaf2d413e2c970b45b47ef938b8bf44ff48fb87fddba0374535';
-
-async function sha256Hex(text) {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-// true/false · lanza 'LOGIN_LOCKED' (demasiados intentos) o 'LOGIN_CHECK_FAILED' (sin conexión)
-async function verifyKitchenLogin(usuario, clave) {
-  const { data, error } = await _supabase.rpc('verify_cocina_login', { p_usuario: usuario, p_clave: clave });
-  if (!error) return data === true;
-  if (/LOGIN_LOCKED/.test(String(error.message || ''))) throw new Error('LOGIN_LOCKED');
-  if (isMissingRpc(error)) {
-    // Migración pendiente → respaldo con la huella de las credenciales de siempre
-    try {
-      return (await sha256Hex(`${usuario.trim().toLowerCase()}:${clave}`)) === LEGACY_LOGIN_SHA256;
-    } catch (_) {
-      throw new Error('LOGIN_CHECK_FAILED');
-    }
-  }
-  console.warn('[Cocina] No se pudo verificar el acceso:', error.message);
-  throw new Error('LOGIN_CHECK_FAILED');
-}
 
 function isKitchenAuthed() {
   try {
@@ -218,11 +237,67 @@ function isKitchenAuthed() {
     return raw ? JSON.parse(raw).ok === true : false;
   } catch(_) { return false; }
 }
-function setKitchenAuthed(val) {
+// version = número de versión de la clave con la que entró esta pantalla.
+function setKitchenAuthed(val, version) {
   try {
-    if (val) localStorage.setItem(AUTH_KEY, JSON.stringify({ ok: true }));
+    if (val) localStorage.setItem(AUTH_KEY, JSON.stringify({ ok: true, v: Number(version) || 1 }));
     else      localStorage.removeItem(AUTH_KEY);
   } catch(_) {}
+}
+// Sesiones guardadas antes de este cambio no tienen versión → se toman como
+// la versión 1 (la clave inicial); al cambiarla el admin, se cierran.
+function getKitchenAuthVersion() {
+  try {
+    const v = Number(JSON.parse(localStorage.getItem(AUTH_KEY) || '{}').v);
+    return Number.isInteger(v) && v > 0 ? v : 1;
+  } catch(_) { return 1; }
+}
+
+// Verifica usuario y clave en el servidor y ata este equipo a cocina
+// (sesión de dispositivo). Sin la migración / sin anonymous sign-in, usa el
+// método anterior. Devuelve { ok, version, error }.
+async function verifyKitchenLogin(user, pass) {
+  const r = await openKitchenSession(_supabase, user, pass);
+  if (r.status === 'ok')      return { ok: true, version: r.version };
+  if (r.status === 'bad')     return { ok: false, error: 'Usuario o contraseña incorrectos' };
+  if (r.status === 'blocked') return { ok: false, error: 'Demasiados intentos fallidos. Espera 5 minutos e intenta de nuevo.' };
+  if (r.status === 'error')   return { ok: false, error: r.message || 'Sin conexión — no se pudo verificar la clave. Intenta de nuevo.' };
+  return verifyKitchenLoginLegacy(user, pass);
+}
+
+async function verifyKitchenLoginLegacy(user, pass) {
+  try {
+    const { data, error } = await _supabase.rpc('verify_cocina_login', { p_usuario: user, p_clave: pass });
+    if (error) {
+      const msg = String(error.message || '');
+      if (isMissingRpc(error) || /COCINA_SIN_CONFIGURAR/.test(msg)) {
+        return { ok: false, error: 'El acceso de cocina aún no está activado. Pide al administrador ejecutar migracion-acceso-cocina.sql en Supabase.' };
+      }
+      if (/COCINA_BLOQUEADA/.test(msg)) {
+        return { ok: false, error: 'Demasiados intentos fallidos. Espera 5 minutos e intenta de nuevo.' };
+      }
+      return { ok: false, error: 'Sin conexión — no se pudo verificar la clave. Intenta de nuevo.' };
+    }
+    if (data == null) return { ok: false, error: 'Usuario o contraseña incorrectos' };
+    return { ok: true, version: data };
+  } catch(_) {
+    return { ok: false, error: 'Sin conexión — no se pudo verificar la clave. Intenta de nuevo.' };
+  }
+}
+
+// ¿La clave cambió desde que esta pantalla entró? Solo devuelve false si el
+// servidor lo CONFIRMA; ante errores de red no saca a nadie (cocina sigue
+// trabajando en plena hora punta).
+async function kitchenSessionStillValid() {
+  // Sesión del equipo (si el servidor la usa): vencida o inexistente → pedir clave
+  const dev = await currentDeviceSession(_supabase);
+  if (dev.status === 'none') return false;
+  if (dev.status === 'ok' && dev.session.rol !== 'cocina') return false;
+  try {
+    const { data, error } = await _supabase.rpc('cocina_sesion_vigente', { p_version: getKitchenAuthVersion() });
+    if (error) return true;
+    return data !== false;
+  } catch(_) { return true; }
 }
 
 /* ══════════════════════════════════════════════
@@ -373,33 +448,48 @@ const todayLong = () => {
   return d.toLocaleDateString('es-PE', { weekday:'short', day:'numeric', month:'short' }).toUpperCase();
 };
 
-function getUrgency(order) {
-  if (!order.created_at) return 'normal';
+// Desde cuándo espera el pedido en cocina (ver getUrgency). null = nada que esperar.
+function urgencySince(order) {
+  if (!order?.created_at) return null;
   const isExt     = EXTERNAL_ZONES.includes(order.zone);
   const kitState  = isExt ? (order.kitchen_status || 'pending') : order.status;
-  if (kitState === 'ready') return 'normal';
+  // Igual que antes: solo cuenta lo que espera o se está preparando
+  if (!['pending', 'preparing', 'in_progress'].includes(kitState)) return null;
   // Pedidos de mesa CON rondas: la urgencia se mide desde que se envió la
   // ronda activa más antigua, no desde `created_at` del pedido — así una
   // mesa que llevaba horas abierta y recién amplía su pedido no aparece
   // como "urgente" por un tiempo que no corresponde a lo recién enviado.
   let sinceISO = order.created_at;
   if (!isExt && Array.isArray(order.rounds) && order.rounds.length > 0) {
-    const active = order.rounds.filter(r => r.status !== 'listo');
-    if (active.length) {
-      sinceISO = active.reduce((oldest, r) =>
-        (!oldest || new Date(r.sentAt) < new Date(oldest)) ? r.sentAt : oldest, null) || order.created_at;
-    }
+    const active = order.rounds.filter(r => r && r.status !== 'listo');
+    if (!active.length) return null; // todas las rondas listas: nada demorado
+    sinceISO = active.reduce((oldest, r) =>
+      (!oldest || new Date(r.sentAt) < new Date(oldest)) ? r.sentAt : oldest, null) || order.created_at;
   }
-  const mins = elapsedMins(sinceISO);
-  if (kitState === 'pending') {
-    if (mins >= 20) return 'critical';
-    if (mins >= 10) return 'warning';
-  }
-  if (kitState === 'preparing') {
-    if (mins >= 25) return 'critical';
-    if (mins >= 15) return 'warning';
-  }
-  return 'normal';
+  return sinceISO;
+}
+
+// Umbral configurable en Ajustes (KBIZ.alertaMin, 20 por defecto): aviso a
+// la mitad, crítico (con alerta sonora) al llegar al umbral.
+function getUrgency(order) {
+  const sinceISO = urgencySince(order);
+  if (!sinceISO) return 'normal';
+  return urgencyLevel(elapsedMins(sinceISO), KBIZ.alertaMin);
+}
+
+/* Alarma de pedido demorado: tres pitidos graves, distinta de "nuevo pedido". */
+function playOverdueAlarm() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.35, 0.7].forEach(start => {
+      const osc = ctx.createOscillator(), gain = ctx.createGain();
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.type = 'sawtooth'; osc.frequency.value = 392;
+      gain.gain.setValueAtTime(0.3, ctx.currentTime + start);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + start + 0.28);
+      osc.start(ctx.currentTime + start); osc.stop(ctx.currentTime + start + 0.28);
+    });
+  } catch(e) {}
 }
 
 /* ══════════════════════════════════════════════
@@ -412,6 +502,8 @@ const STATUS = {
 };
 
 const isPaid = s => s && (s.startsWith('Pagado') || s === 'paid' || s === 'served' || s === 'archivado');
+// Pedido anulado por el admin: sale de cocina (no cuenta como completado).
+const isAnulado = s => s === 'anulado';
 
 /* ══════════════════════════════════════════════
    CLOCK
@@ -487,7 +579,7 @@ function LogoutConfirmModal({ onConfirm, onCancel, loading, stats }) {
             CERRAR SESIÓN
           </div>
           <div style={{ fontSize:12, color:'var(--fog)', marginTop:5, lineHeight:1.5 }}>
-            Se archivará todo el historial de pedidos<br/>y la pantalla de cocina quedará en blanco.
+            La pantalla de cocina quedará en blanco.<br/>Los pedidos que siguen por preparar se mantienen.
           </div>
         </div>
 
@@ -525,8 +617,8 @@ function LogoutConfirmModal({ onConfirm, onCancel, loading, stats }) {
           }}>
             <AlertTriangle size={16} style={{flexShrink:0, marginTop:1}} color="#DC2626"/>
             <div style={{ fontSize:12, color:'var(--fog)', lineHeight:1.6 }}>
-              Esta acción marcará todos los pedidos como <strong style={{color:'var(--snow)'}}>archivados</strong> en la base de datos.
-              Los registros de ventas de los meseros se conservan intactos.
+              Solo se limpia esta pantalla: <strong style={{color:'var(--snow)'}}>no se borra ni archiva ningún pedido</strong>.
+              Caja, meseros y ventas no se ven afectados.
             </div>
           </div>
         </div>
@@ -574,6 +666,87 @@ function LogoutConfirmModal({ onConfirm, onCancel, loading, stats }) {
 }
 
 /* ══════════════════════════════════════════════
+   TIEMPOS DE PREPARACIÓN POR PLATO (últimos 7 días, solo salón con rondas)
+══════════════════════════════════════════════ */
+function PrepTimesModal({ onClose }) {
+  const [rows, setRows]   = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    const desde = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString();
+    _supabase.from('orders')
+      .select('status, rounds')
+      .gte('created_at', desde)
+      .not('rounds', 'is', null)
+      .order('created_at', { ascending: false })
+      .limit(1500)
+      .then(({ data, error: e }) => {
+        if (!alive) return;
+        if (e) { setError(e.message || 'No se pudo cargar'); setRows([]); return; }
+        setRows(prepTimesByDish(data || []));
+      }, e => { if (alive) { setError(e?.message || 'No se pudo cargar'); setRows([]); } });
+    return () => { alive = false; };
+  }, []);
+  const lim = KBIZ.alertaMin;
+  return (
+    <div onClick={onClose} style={{
+      position:'fixed', inset:0, background:'rgba(0,0,0,.45)', zIndex:9000,
+      display:'flex', alignItems:'center', justifyContent:'center', padding:16,
+    }}>
+      <div onClick={e => e.stopPropagation()} style={{
+        background:'var(--ink1)', color:'var(--snow)', borderRadius:14, width:'100%', maxWidth:520,
+        maxHeight:'85vh', display:'flex', flexDirection:'column', border:'1px solid var(--line2)',
+      }}>
+        <div style={{ padding:'14px 16px', borderBottom:'1px solid var(--line)', display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+          <div>
+            <div style={{ fontWeight:800, fontSize:15 }}>⏱ Tiempo promedio por plato</div>
+            <div style={{ fontSize:11, color:'var(--fog)', marginTop:2 }}>
+              Últimos 7 días · desde que llega la ronda hasta "listo" · alerta a los {lim} min
+            </div>
+          </div>
+          <button onClick={onClose} style={{ background:'none', border:'none', color:'var(--fog)', fontSize:20, cursor:'pointer' }}>✕</button>
+        </div>
+        <div style={{ overflowY:'auto', padding:'8px 16px 14px' }}>
+          {rows === null ? (
+            <div style={{ padding:20, textAlign:'center', color:'var(--fog)' }}>Cargando…</div>
+          ) : error ? (
+            <div style={{ padding:20, textAlign:'center', color:'#DC2626' }}>{error}</div>
+          ) : rows.length === 0 ? (
+            <div style={{ padding:20, textAlign:'center', color:'var(--fog)' }}>
+              Aún no hay platos medidos (se miden los pedidos de salón marcados como listos).
+            </div>
+          ) : (
+            <table style={{ width:'100%', borderCollapse:'collapse', fontSize:13 }}>
+              <thead>
+                <tr style={{ color:'var(--fog)', fontSize:11, textAlign:'left' }}>
+                  <th style={{ padding:'6px 4px' }}>Plato</th>
+                  <th style={{ padding:'6px 4px', textAlign:'right' }}>Prom.</th>
+                  <th style={{ padding:'6px 4px', textAlign:'right' }}>Máx.</th>
+                  <th style={{ padding:'6px 4px', textAlign:'right' }}>Uds.</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map(r => (
+                  <tr key={r.name} style={{ borderTop:'1px solid var(--line)' }}>
+                    <td style={{ padding:'7px 4px', fontWeight:700 }}>{r.name}</td>
+                    <td style={{ padding:'7px 4px', textAlign:'right', fontFamily:'var(--mono)',
+                      color: r.avgMin >= lim ? '#DC2626' : r.avgMin >= Math.ceil(lim / 2) ? '#D97706' : 'inherit' }}>
+                      {r.avgMin} min
+                    </td>
+                    <td style={{ padding:'7px 4px', textAlign:'right', fontFamily:'var(--mono)', color:'var(--fog)' }}>{r.maxMin}</td>
+                    <td style={{ padding:'7px 4px', textAlign:'right', fontFamily:'var(--mono)', color:'var(--fog)' }}>{r.n}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════
    URGENCY BANNER
 ══════════════════════════════════════════════ */
 function UrgencyBanner({ orders, onFocus }) {
@@ -605,7 +778,7 @@ function UrgencyBanner({ orders, onFocus }) {
         <div>
           <div style={{ fontSize:12, fontWeight:800, color: isCrit ? '#DC2626' : '#D97706' }}>
             {isCrit
-              ? `${critical.length} pedido${critical.length>1?'s':''} con más de 20 min sin preparar`
+              ? `${critical.length} pedido${critical.length>1?'s':''} con más de ${KBIZ.alertaMin} min en cocina`
               : `${warning.length} pedido${warning.length>1?'s':''} demorado${warning.length>1?'s':''}`
             }
           </div>
@@ -688,7 +861,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
     : isNew ? 'newCard 2s ease-out forwards'
     : 'none';
 
-  const elapsedPct = Math.min(100, (mins_ / (kitchenState === 'pending' ? 20 : 25)) * 100);
+  const elapsedPct = Math.min(100, (mins_ / KBIZ.alertaMin) * 100);
   const elapsedColor = urgency === 'critical' ? '#EF4444'
     : urgency === 'warning' ? '#F59E0B'
     : order.status === 'preparing' ? '#3B82F6' : '#10B981';
@@ -805,6 +978,13 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
               </div>
             </>
           )}
+          {/* Envases descartables: el pedido (o parte) va PARA LLEVAR */}
+          {Math.floor(Number(order.packaging_count) || 0) > 0 && (
+            <div title="Pedido con envases para llevar" style={{
+              fontSize:11, fontWeight:900, color:'#FFFFFF', background:'#7C3AED',
+              borderRadius:8, padding:'4px 8px', whiteSpace:'nowrap', lineHeight:1.2, textAlign:'center',
+            }}>🥡 PARA LLEVAR<br/>{Math.floor(Number(order.packaging_count))} envase{Math.floor(Number(order.packaging_count)) !== 1 ? 's' : ''}</div>
+          )}
         </div>
 
         <div style={{ textAlign:'right' }}>
@@ -820,17 +1000,6 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
             }}/>
             {cfg.label}
           </div>
-          {/* Envases descartables para llevar (migracion-envases.sql) */}
-          {Number(order.packaging_count) > 0 && (
-            <div style={{ marginTop:6 }}>
-              <span style={{
-                display:'inline-block', fontSize:11, fontWeight:900, letterSpacing:.5, color:'#fff',
-                background:'#7C3AED', padding:'3px 9px', borderRadius:6,
-              }}>
-                PARA LLEVAR · {Math.min(99, Math.floor(Number(order.packaging_count)))} ENVASE{Number(order.packaging_count) !== 1 ? 'S' : ''}
-              </span>
-            </div>
-          )}
           {urgency === 'normal' && (
             <div style={{
               fontFamily:'var(--mono)', fontSize:11, color:'var(--fog)',
@@ -955,6 +1124,9 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
                     display:'flex', alignItems:'flex-start', gap:10,
                     padding:'9px 14px',
                     borderBottom: i < rItems.length-1 ? '1px solid var(--line)' : 'none',
+                    // Plato ya despachado desde PRODUCCIÓN: atenuado y tachado
+                    opacity: item && item.ready ? 0.45 : 1,
+                    textDecoration: item && item.ready ? 'line-through' : 'none',
                     background: isAddon
                       ? (i % 2 === 0 ? 'rgba(245,158,11,0.05)' : 'rgba(245,158,11,0.10)')
                       : (i % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.025)'),
@@ -970,6 +1142,12 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
                     <div style={{ flex:1, minWidth:0 }}>
                       <div style={{ fontSize:14, fontWeight:700, color:'var(--snow)', lineHeight:1.3, wordBreak:'break-word', display:'flex', alignItems:'center', flexWrap:'wrap', gap:6 }}>
                         {item.name||'?'}
+                        {item && item.ready && (
+                          <span style={{
+                            fontSize:9, fontWeight:900, color:'#fff', background:'#059669',
+                            borderRadius:20, padding:'1px 7px', letterSpacing:.5, textDecoration:'none',
+                          }}>✓ LISTO</span>
+                        )}
                         {isAddon && (
                           <span style={{
                             fontSize:9, fontWeight:900, color:'#7C2D12',
@@ -1269,516 +1447,245 @@ function NewCalendarDayBanner({ onStartNewDay, onDismiss }) {
 }
 
 /* ══════════════════════════════════════════════
-   KITCHEN LOGIN — Estilos (mismo sistema que el login del admin:
-   paleta del logo · tipografía Archivo · logo a tamaño completo)
+   KITCHEN LOGIN — Estilos (objeto estático, fuera del componente)
 ══════════════════════════════════════════════ */
-const KX_CSS = `
-@import url('https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap');
+/* Estilos del login de cocina — misma identidad que el login del admin
+   (uva de Ica), con la foto de la cocina como panel de marca. */
+const KS_CSS = `
+@import url('https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap');
 
-.kx-root {
-  --carbon:   #34332E;   /* letras del logo */
-  --carbon-2: #1F1E1B;
-  --oro:      #B78C31;   /* llama del logo */
-  --oro-txt:  #7E5A14;
-  --papel:    #F9F8F4;   /* fondo del logo */
-  --blanco:   #FFFFFF;
-  --piedra:   #6A675F;
-  --borde:    #D9D6CE;
-  --error:    #A8321F;
-
-  display: flex;
-  /* La app bloquea el scroll global (html/body/#root overflow:hidden),
-     así que el login se desplaza por sí mismo: en pantallas bajas o
-     con el teclado abierto nunca queda nada cortado. */
-  height: 100vh; height: 100dvh;
-  overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
-  font-family: 'Archivo', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  color: var(--carbon);
-  background: var(--blanco);
-  -webkit-font-smoothing: antialiased;
-  /* Por encima del degradado decorativo de cocina.html (body::before),
-     que es del panel de pedidos y no debe teñir el login. */
-  position: relative; z-index: 1;
+.kl-root {
+  --uva: #2B1621; --uva-2: #3A2030; --tinta: #1E1A1C; --gris: #6E666A;
+  --linea: #D9D4D6; --fondo: #F6F5F4; --oro: #B8873A; --error: #B3261E;
+  font-family: 'Schibsted Grotesk', system-ui, sans-serif;
+  display: grid; grid-template-columns: minmax(360px, 44%) 1fr;
+  height: 100vh; overflow: auto; background: var(--fondo); color: var(--tinta);
+  position: relative; z-index: 1; isolation: isolate;
 }
-
-/* ── Marca ── */
-.kx-brand {
-  flex: 0 0 50%;
-  background: var(--papel);
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 48px 40px 40px;
-  position: relative;
+.kl-brand {
+  position: relative; overflow: hidden; color: #F4ECE6;
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding: 44px 52px; background: var(--uva) url('img/Comanda.jpeg') center / cover no-repeat;
 }
-.kx-logo {
-  width: min(92%, 600px); height: auto;
-  mix-blend-mode: multiply;
-  -webkit-mask-image: radial-gradient(closest-side at 50% 50%, #000 58%, transparent 86%);
-          mask-image: radial-gradient(closest-side at 50% 50%, #000 58%, transparent 86%);
-  animation: kx-in .9s cubic-bezier(.2,.7,.2,1) both;
+.kl-brand::before {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(43,22,33,.78) 0%, rgba(43,22,33,.86) 55%, rgba(43,22,33,.96) 100%);
 }
-@keyframes kx-in { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
-
-.kx-brand-caption {
-  position: absolute; left: 40px; right: 40px; bottom: 36px;
-  display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap;
+.kl-brand > * { position: relative; }
+.kl-logo {
+  display: inline-flex; width: 64px; height: 64px; border-radius: 14px; overflow: hidden;
+  background: #FBF7F1; box-shadow: 0 0 0 1px rgba(255,255,255,.12);
 }
-.kx-brand-role, .kx-brand-place { margin: 0; font-size: 14px; line-height: 1.4; }
-.kx-brand-role  { font-weight: 600; color: var(--carbon); }
-.kx-brand-place { color: var(--piedra); }
+.kl-logo img { width: 100%; height: 100%; object-fit: contain; }
+.kl-brand-body { max-width: 24ch; }
+.kl-brand-title { margin: 0 0 14px; font-size: 56px; line-height: 1; font-weight: 800; letter-spacing: -0.03em; }
+.kl-brand-text { margin: 0; font-size: 17px; line-height: 1.55; color: rgba(244,236,230,.75); }
+.kl-brand-foot { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: rgba(244,236,230,.62); }
 
-/* ── Formulario ── */
-.kx-main {
-  flex: 1 1 50%;
-  display: flex; align-items: center;
-  padding: 48px clamp(24px, 6vw, 96px);
-  border-left: 1px solid #ECEAE4;
+.kl-main { display: flex; flex-direction: column; justify-content: center; padding: 48px 32px 28px; }
+.kl-form-wrap { width: 100%; max-width: 380px; margin: auto; animation: kl-in .35s ease-out both; }
+.kl-title { margin: 0; font-size: 32px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
+.kl-sub { margin: 10px 0 32px; font-size: 15px; line-height: 1.5; color: var(--gris); max-width: 34ch; }
+
+.kl-label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 8px; }
+.kl-label-row { display: flex; align-items: baseline; justify-content: space-between; margin-top: 20px; }
+/* Ojo de mostrar/ocultar dentro del campo de clave */
+.kl-pass-wrap { position: relative; }
+.kl-pass-wrap .kl-input { padding-right: 54px; }
+.kl-eye {
+  position: absolute; top: 50%; right: 4px; transform: translateY(-50%);
+  width: 46px; height: 46px; display: flex; align-items: center; justify-content: center;
+  background: none; border: 0; border-radius: 6px; cursor: pointer; color: #6E666A;
+  transition: color .15s, background-color .15s;
 }
-.kx-form-wrap { width: 100%; max-width: 380px; }
-
-.kx-title {
-  margin: 0 0 10px;
-  font-size: clamp(34px, 3.4vw, 44px); line-height: 1.05;
-  font-weight: 760; font-stretch: 118%; font-variation-settings: 'wdth' 118;
-  letter-spacing: -0.02em;
-  color: var(--carbon);
-}
-.kx-lead { margin: 0 0 32px; font-size: 15.5px; line-height: 1.55; color: var(--piedra); max-width: 34ch; }
-
-.kx-note {
-  display: flex; align-items: center; gap: 10px;
-  margin: -12px 0 24px; padding: 11px 14px;
-  background: #FBF6EA; border: 1px solid #EAD9AE; border-radius: 10px;
-  font-size: 14px; color: #5C4410;
-}
-
-.kx-form { width: 100%; }
-.kx-group { margin-bottom: 20px; }
-.kx-label { display: block; margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--carbon); }
-
-.kx-input {
-  display: block; width: 100%; box-sizing: border-box;
-  height: 50px; padding: 0 14px;
-  background: var(--blanco);
-  border: 1px solid var(--borde); border-radius: 10px;
-  font: 400 16px/1.2 'Archivo', system-ui, sans-serif;   /* 16px: evita el zoom automático de iOS */
-  color: var(--carbon);
-  outline: none;
+.kl-eye:hover { color: var(--uva); background-color: rgba(43,22,33,.06); }
+.kl-input {
+  width: 100%; box-sizing: border-box; height: 52px; padding: 0 14px;
+  font-family: inherit; font-size: 17px; line-height: 1.2; color: var(--tinta);
+  background: #fff; border: 1px solid var(--linea); border-radius: 8px;
   transition: border-color .15s, box-shadow .15s;
 }
-.kx-input::placeholder { color: #A29E94; }
-.kx-input:hover:not(:disabled) { border-color: #B9B5AB; }
-.kx-input:focus { border-color: var(--oro); box-shadow: 0 0 0 3px rgba(183,140,49,.25); }
-.kx-input:disabled { background: #FAFAF8; color: var(--piedra); }
-.kx-input.is-invalid { border-color: var(--error); }
-.kx-input.is-invalid:focus { box-shadow: 0 0 0 3px rgba(168,50,31,.18); }
+.kl-input::placeholder { color: #A39BA0; }
+.kl-input:hover { border-color: #BDB5B9; }
+.kl-input:focus { outline: none; border-color: var(--uva); box-shadow: 0 0 0 3px rgba(184,135,58,.35); }
+.kl-input[aria-invalid="true"] { border-color: var(--error); }
+.kl-input:disabled { background: #F1EFF0; }
 
-.kx-pass { position: relative; }
-.kx-input-pass { padding-right: 52px; }
-.kx-eye {
-  position: absolute; top: 50%; right: 5px; transform: translateY(-50%);
-  width: 40px; height: 40px; border-radius: 8px;
-  display: flex; align-items: center; justify-content: center;
-  background: transparent; border: none; cursor: pointer; color: var(--piedra);
-  transition: background .15s, color .15s;
+.kl-error {
+  margin: 16px 0 0; padding: 12px 14px; font-size: 14px; line-height: 1.45; color: var(--error);
+  background: #FCEFED; border-left: 3px solid var(--error); border-radius: 4px;
 }
-.kx-eye:hover { background: #F1EFEA; color: var(--carbon); }
-.kx-eye:focus-visible { outline: 2px solid var(--oro); outline-offset: 0; }
-
-.kx-hint { margin: 8px 0 0; font-size: 13.5px; color: var(--oro-txt); font-weight: 500; }
-
-.kx-error {
-  display: flex; align-items: flex-start; gap: 9px;
-  margin: 0 0 18px; font-size: 14px; line-height: 1.45; color: var(--error);
+.kl-btn {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  width: 100%; height: 54px; margin-top: 24px;
+  font-family: inherit; font-size: 17px; font-weight: 600; line-height: 1; color: #fff;
+  background: var(--uva); border: 0; border-radius: 8px; cursor: pointer;
+  transition: background .15s;
 }
-.kx-error svg { flex-shrink: 0; margin-top: 1px; }
-
-.kx-btn {
-  width: 100%; height: 52px; margin-top: 4px;
-  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-  background: var(--carbon); color: #FFFFFF;
-  border: none; border-radius: 10px; cursor: pointer;
-  font: 600 16px 'Archivo', system-ui, sans-serif; letter-spacing: .005em;
-  transition: background .15s, transform .1s;
-}
-.kx-btn:hover:not(:disabled) { background: var(--carbon-2); }
-.kx-btn:active:not(:disabled) { transform: translateY(1px); }
-.kx-btn:focus-visible { outline: 3px solid var(--oro); outline-offset: 3px; }
-.kx-btn:disabled { cursor: progress; opacity: .85; }
-.kx-spinner {
+.kl-btn:hover:not(:disabled) { background: var(--uva-2); }
+.kl-btn:disabled { opacity: .7; cursor: progress; }
+.kl-btn:focus-visible, .kl-eye:focus-visible { outline: 3px solid var(--oro); outline-offset: 3px; }
+.kl-spinner {
   width: 16px; height: 16px; border-radius: 50%;
-  border: 2px solid rgba(255,255,255,.3); border-top-color: #E3C27A;
-  animation: kx-spin .7s linear infinite;
+  border: 2px solid rgba(255,255,255,.35); border-top-color: #fff;
+  animation: kl-spin .7s linear infinite;
 }
-@keyframes kx-spin { to { transform: rotate(360deg); } }
+.kl-legal { margin: 32px 0 0; text-align: center; font-size: 12px; color: #9A9297; }
 
-.kx-foot { margin: 40px 0 0; font-size: 13px; color: #8C887F; }
-
-/* ── Tablet ── */
-@media (max-width: 1023px) and (min-width: 769px) {
-  .kx-brand { flex-basis: 44%; }
-  .kx-brand-caption { left: 28px; right: 28px; }
-}
-
-/* ── Celular: la marca pasa a una franja superior ── */
-/* La franja del logo CRECE para ocupar el espacio libre de arriba: el
-   formulario baja y queda a la altura del pulgar, sin hueco vacío abajo.
-   En pantallas bajas (o con el teclado abierto en Android) la franja se
-   encoge a su tamaño mínimo y la página simplemente se desplaza. */
-@media (max-width: 768px) {
-  .kx-root { flex-direction: column; }
-  .kx-brand {
-    flex: 1 0 auto;
-    flex-direction: column; justify-content: center; align-items: center; gap: 10px;
-    padding: max(28px, env(safe-area-inset-top)) 16px 24px;
-    border-bottom: 1px solid #ECEAE4;
-    text-align: center;
-  }
-  .kx-logo { width: min(52vw, 220px); margin: -8px 0 -4px; }
-  .kx-brand-caption { position: static; flex-direction: column; align-items: center; gap: 2px; }
-  .kx-main {
-    flex: 0 0 auto; align-items: flex-start; border-left: none;
-    padding: 28px 16px max(32px, calc(env(safe-area-inset-bottom) + 20px));
-  }
-  .kx-form-wrap { max-width: 440px; margin: 0 auto; }
-  .kx-lead { margin-bottom: 24px; }
-  .kx-foot { margin-top: 28px; }
-}
-/* Celulares muy bajos (p. ej. iPhone SE): logo más chico para que el
-   formulario siga entrando casi completo sin desplazarse. */
-@media (max-width: 768px) and (max-height: 700px) {
-  .kx-logo { width: min(36vw, 140px); }
-  .kx-brand { padding-top: max(18px, env(safe-area-inset-top)); padding-bottom: 16px; }
-}
-
+@keyframes kl-in   { from { opacity: 0; transform: translateY(8px) } to { opacity: 1; transform: none } }
+@keyframes kl-spin { to { transform: rotate(360deg) } }
 @media (prefers-reduced-motion: reduce) {
-  .kx-logo { animation: none; }
-  .kx-spinner { animation-duration: 1.6s; }
-  .kx-input, .kx-btn, .kx-eye { transition: none; }
+  .kl-form-wrap { animation: none; }
+  .kl-spinner { animation-duration: 1.6s; }
+}
+@media (max-width: 820px) {
+  .kl-root { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  /* Cabecera alta con la foto: logo arriba, título abajo sobre la imagen */
+  .kl-brand {
+    height: clamp(230px, 36vh, 340px); padding: 20px 20px 22px;
+    flex-direction: column; align-items: flex-start; justify-content: space-between; gap: 12px;
+  }
+  .kl-logo { width: 52px; height: 52px; border-radius: 12px; }
+  .kl-brand-body { max-width: none; }
+  .kl-brand-title { font-size: 40px; margin: 0; }
+  .kl-brand-text, .kl-brand-foot { display: none; }
+  .kl-main { padding: 30px 20px 20px; justify-content: flex-start; }
+  .kl-form-wrap { margin: 0 auto; }
+  .kl-title { font-size: 28px; }
 }
 `;
 
 /* ══════════════════════════════════════════════
-   KITCHEN LOGIN — Componente
-   La validación es la MISMA de siempre (usuario/clave de cocina,
-   pausa de 450 ms, setKitchenAuthed + onSuccess). Solo cambia el diseño
-   y se suman ayudas de uso: foco en el campo vacío, aviso de Bloq Mayús
-   y de "sin conexión".
+   KITCHEN LOGIN — Componente (clon del Admin Login)
 ══════════════════════════════════════════════ */
-function KitchenLogin({ onSuccess }) {
-  const biz = useKitchenBiz(); // nombre y ciudad (Ajustes del admin)
-  const city = kitchenBizCity(biz);
-  const bizName = String((biz && biz.nombre) || '').trim();
+function KitchenLogin({ onSuccess, notice }) {
+  const biz = useKitchenBiz(); // ciudad del panel izquierdo (Ajustes del admin)
   const [user,     setUser]     = useState('');
   const [pass,     setPass]     = useState('');
-  const [err,      setErr]      = useState('');
-  const [errField, setErrField] = useState(null); // 'user' | 'pass' | null
+  const [err,      setErr]      = useState(notice || '');
   const [loading,  setLoading]  = useState(false);
   const [showPass, setShowPass] = useState(false);
-  const [capsLock, setCapsLock] = useState(false);
-  const [online,   setOnline]   = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine !== false));
-
-  const userRef = useRef(null);
-  const passRef = useRef(null);
-
-  // Enfocar el usuario solo con mouse/teclado (en tablet/celular el
-  // teclado taparía media pantalla apenas carga).
-  useEffect(() => {
-    try {
-      if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) userRef.current?.focus();
-    } catch (_) { /* sin matchMedia: no se enfoca */ }
-  }, []);
-
-  useEffect(() => {
-    const on  = () => setOnline(true);
-    const off = () => setOnline(false);
-    window.addEventListener('online', on);
-    window.addEventListener('offline', off);
-    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
-  }, []);
-
-  const clearErr = () => { if (err) { setErr(''); setErrField(null); } };
-  const detectCaps = e => { try { setCapsLock(!!(e.getModifierState && e.getModifierState('CapsLock'))); } catch (_) {} };
 
   const handleSubmit = async e => {
     e.preventDefault();
     if (loading) return;
-    if (!user.trim()) { setErr('Escribe el usuario de cocina para continuar.'); setErrField('user'); userRef.current?.focus(); return; }
-    if (!pass.trim()) { setErr('Escribe la contraseña para continuar.'); setErrField('pass'); passRef.current?.focus(); return; }
-    setErr(''); setErrField(null);
+    if (!user.trim() || !pass.trim()) { setErr('Ingresa usuario y contraseña'); return; }
+    setErr('');
     setLoading(true);
-    let ok = false;
-    try {
-      ok = await verifyKitchenLogin(user.trim(), pass);
-    } catch (ex) {
-      setErr(ex?.message === 'LOGIN_LOCKED'
-        ? 'Demasiados intentos fallidos. Espera 5 minutos e inténtalo de nuevo.'
-        : 'No se pudo verificar el acceso. Revisa la conexión a internet e inténtalo de nuevo.');
-      setLoading(false);
+    const res = await verifyKitchenLogin(user.trim(), pass);
+    if (res.ok) {
+      setKitchenAuthed(true, res.version);
+      onSuccess();
       return;
     }
-    if (ok) {
-      setKitchenAuthed(true);
-      onSuccess();
-      return; // el componente se desmonta: no tocar más su estado
-    }
-    setErr('Usuario o contraseña incorrectos. Revisa e inténtalo de nuevo.');
-    setErrField('pass');
+    setErr(res.error);
     setPass('');
     setLoading(false);
-    setTimeout(() => { passRef.current?.focus(); }, 60);
   };
 
-  return (
-    <div className="kx-root">
-      <style>{KX_CSS}</style>
+  // Solo presentación: fecha del día para el panel de marca
+  const klToday = (() => {
+    const d = new Date().toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' });
+    return d.charAt(0).toUpperCase() + d.slice(1);
+  })();
+  const klCity = kitchenBizCity(biz);
 
-      {/* ── Marca ── */}
-      <aside className="kx-brand">
-        <img
-          className="kx-logo"
-          src="/img/logo/logo.png"
-          alt={bizName ? `Logo de ${bizName}` : 'Logo del restaurante'}
-          width="1024" height="1024"
-          decoding="async"
-        />
-        <div className="kx-brand-caption">
-          <p className="kx-brand-role">Panel de cocina</p>
-          {city && <p className="kx-brand-place">{city}</p>}
+  return (
+    <div className="kl-root">
+      <style>{KS_CSS}</style>
+
+      {/* ── Marca: foto de la cocina en tono uva ── */}
+      <aside className="kl-brand" aria-hidden="true">
+        <div>
+          <span className="kl-logo">
+            <img src="img/logo/logo.png" alt="" onError={e => { e.target.style.display='none'; }} />
+          </span>
+        </div>
+        <div className="kl-brand-body">
+          <h2 className="kl-brand-title">Cocina</h2>
+          <p className="kl-brand-text">Las comandas llegan aquí en tiempo real, por mesa y por ronda.</p>
+        </div>
+        <div className="kl-brand-foot">
+          <span>{klToday}</span>
+          {klCity && <span>{klCity}</span>}
         </div>
       </aside>
 
       {/* ── Formulario ── */}
-      <main className="kx-main">
-        <div className="kx-form-wrap">
-          <h1 className="kx-title">Comanda cocina</h1>
-          <p className="kx-lead">Ingresa para recibir los pedidos y marcar cuándo están listos.</p>
+      <main className="kl-main">
+        <div className="kl-form-wrap">
+          <h1 className="kl-title">Comanda cocina</h1>
+          <p className="kl-sub">Ingresa con el usuario y la clave de cocina para ver los pedidos.</p>
 
-          {!online && (
-            <div className="kx-note" role="status">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <line x1="1" y1="1" x2="23" y2="23"/><path d="M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/>
-              </svg>
-              Sin conexión a internet. Los pedidos no llegarán hasta que vuelva la conexión.
+          <form onSubmit={handleSubmit} autoComplete="off" noValidate>
+            <label className="kl-label" htmlFor="kl-user">Usuario</label>
+            <input
+              id="kl-user"
+              className="kl-input"
+              type="text"
+              placeholder="Usuario de cocina"
+              value={user}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              onChange={e => { setUser(e.target.value); setErr(''); }}
+              disabled={loading}
+              autoFocus
+              aria-invalid={!!err}
+            />
+
+            <div className="kl-label-row">
+              <label className="kl-label" htmlFor="kl-pass">Clave</label>
             </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="kx-form" autoComplete="off" noValidate aria-busy={loading}>
-            <div className="kx-group">
-              <label className="kx-label" htmlFor="kx-user">Usuario</label>
+            <div className="kl-pass-wrap">
               <input
-                ref={userRef}
-                id="kx-user"
-                className={`kx-input${errField === 'user' ? ' is-invalid' : ''}`}
-                type="text"
-                placeholder="Ingresa tu usuario"
-                value={user}
-                autoComplete="off"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                onChange={e => { setUser(e.target.value); clearErr(); }}
-                aria-invalid={errField === 'user' || undefined}
-                aria-describedby={err ? 'kx-error' : undefined}
+                id="kl-pass"
+                className="kl-input"
+                type={showPass ? 'text' : 'password'}
+                placeholder="Tu clave"
+                value={pass}
+                autoComplete="new-password"
+                onChange={e => { setPass(e.target.value); setErr(''); }}
                 disabled={loading}
+                onKeyDown={e => e.key === 'Enter' && handleSubmit(e)}
+                aria-invalid={!!err}
               />
-            </div>
-
-            <div className="kx-group">
-              <label className="kx-label" htmlFor="kx-pass">Contraseña</label>
-              <div className="kx-pass">
-                <input
-                  ref={passRef}
-                  id="kx-pass"
-                  className={`kx-input kx-input-pass${errField === 'pass' ? ' is-invalid' : ''}`}
-                  type={showPass ? 'text' : 'password'}
-                  placeholder="Tu contraseña"
-                  value={pass}
-                  autoComplete="new-password"
-                  inputMode="numeric"
-                  onChange={e => { setPass(e.target.value); clearErr(); }}
-                  onKeyDown={detectCaps}
-                  onKeyUp={detectCaps}
-                  onBlur={() => setCapsLock(false)}
-                  aria-invalid={errField === 'pass' || undefined}
-                  aria-describedby={[err ? 'kx-error' : null, capsLock ? 'kx-caps' : null].filter(Boolean).join(' ') || undefined}
-                  disabled={loading}
-                />
-                <button
-                  type="button"
-                  className="kx-eye"
-                  onClick={() => setShowPass(v => !v)}
-                  aria-label={showPass ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                  aria-pressed={showPass}
-                  aria-controls="kx-pass"
-                >
+              <button
+                type="button"
+                className="kl-eye"
+                onClick={() => setShowPass(v => !v)}
+                aria-label={showPass ? 'Ocultar clave' : 'Mostrar clave'}
+                title={showPass ? 'Ocultar clave' : 'Mostrar clave'}
+                aria-pressed={showPass}
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   {showPass ? (
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/>
-                      <line x1="1" y1="1" x2="23" y2="23"/>
-                    </svg>
+                    <>
+                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                      <line x1="1" y1="1" x2="23" y2="23" />
+                    </>
                   ) : (
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>
-                    </svg>
+                    <>
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </>
                   )}
-                </button>
-              </div>
-              {capsLock && <p id="kx-caps" className="kx-hint">Bloq Mayús está activado.</p>}
+                </svg>
+              </button>
             </div>
 
-            <div id="kx-error" aria-live="assertive">
-              {err && (
-                <p className="kx-error" role="alert">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
-                  </svg>
-                  <span>{err}</span>
-                </p>
-              )}
+            <div aria-live="polite">
+              {err && <p className="kl-error" role="alert">{err}</p>}
             </div>
 
-            <button className="kx-btn" type="submit" disabled={loading}>
-              {loading
-                ? <><span className="kx-spinner" aria-hidden="true" /> Verificando…</>
-                : 'Entrar a cocina'}
+            <button className="kl-btn" type="submit" disabled={loading}>
+              {loading ? <><span className="kl-spinner" aria-hidden="true" />Verificando…</> : 'Entrar a cocina'}
             </button>
           </form>
-
-          <p className="kx-foot">© {new Date().getFullYear()}{bizName ? ` ${bizName}` : ''}</p>
         </div>
+
+        <p className="kl-legal">© {new Date().getFullYear()} Restaurante POS</p>
       </main>
-    </div>
-  );
-}
-
-/* ══════════════════════════════════════════════
-   RESUMEN DE PRODUCCIÓN — platos iguales sumados
-   ══════════════════════════════════════════════
-   Suma la cantidad de cada plato PENDIENTE o EN PREPARACIÓN de todos los
-   pedidos activos (mesas, para llevar, delivery, recojo), para cocinar en
-   lote y luego despachar por mesa. Solo LEE los pedidos que la cocina ya
-   tiene en pantalla: no consulta la base de datos, no abre conexiones
-   nuevas y no cambia ningún estado. Se actualiza solo con cada cambio.
-   Un mismo plato en distinto tamaño (Fuente M. / Fuente G.) se cuenta
-   por separado: son preparaciones distintas.
-══════════════════════════════════════════════ */
-function productionSourceLabel(o) {
-  if (!EXTERNAL_ZONES.includes(o.zone)) return `Mesa ${o.table_number}`;
-  let name = '';
-  try { name = String(JSON.parse(o.notes || '{}').customerName || '').trim(); } catch (_) {}
-  const zone = o.zone === 'Para Llevar' ? 'Llevar' : o.zone === 'Recojo en Local' ? 'Recojo' : o.zone;
-  return name ? `${zone}: ${name}` : zone;
-}
-
-function buildProductionSummary(orders) {
-  const groups = new Map();
-  const add = (o, it, state, sinceISO) => {
-    if (!it || typeof it !== 'object') return;
-    const qty = Math.max(0, Math.floor(Number(it.qty ?? it.quantity ?? 1)) || 0);
-    if (!qty) return;
-    const name = String(it.name || '?').trim();
-    const key = `${it.lineId || it.id || ''}|${name.toLowerCase()}`;
-    if (!groups.has(key)) groups.set(key, { key, name, total: 0, pending: 0, cooking: 0, oldest: null, sources: new Map(), notes: [] });
-    const g = groups.get(key);
-    g.total += qty;
-    if (state === 'cooking') g.cooking += qty; else g.pending += qty;
-    if (sinceISO && (!g.oldest || new Date(sinceISO) < new Date(g.oldest))) g.oldest = sinceISO;
-    const label = productionSourceLabel(o);
-    g.sources.set(label, (g.sources.get(label) || 0) + qty);
-    const note = String(it.note || it.notes || '').trim();
-    if (note) g.notes.push(`${label}: ${note}`);
-  };
-
-  for (const o of orders || []) {
-    // Salón cobrado sale de cocina; los externos se muestran hasta que cocina los marque listos
-    if (!o || o.status === 'anulado' || (isPaid(o.status) && !EXTERNAL_ZONES.includes(o.zone))) continue;
-    if (EXTERNAL_ZONES.includes(o.zone)) {
-      const ks = o.kitchen_status || 'pending';
-      if (ks !== 'pending' && ks !== 'preparing') continue;
-      (Array.isArray(o.items) ? o.items : []).forEach(it => add(o, it, ks === 'preparing' ? 'cooking' : 'pending', o.created_at));
-    } else if (Array.isArray(o.rounds) && o.rounds.length > 0) {
-      for (const r of o.rounds) {
-        if (!r || (r.status !== 'pendiente' && r.status !== 'en_cocina')) continue;
-        (Array.isArray(r.items) ? r.items : []).forEach(it => add(o, it, r.status === 'en_cocina' ? 'cooking' : 'pending', r.sentAt || o.created_at));
-      }
-    } else if (o.status === 'pending' || o.status === 'preparing') {
-      (Array.isArray(o.items) ? o.items : []).forEach(it => add(o, it, o.status === 'preparing' ? 'cooking' : 'pending', o.created_at));
-    }
-  }
-
-  return [...groups.values()]
-    .map(g => ({ ...g, sources: [...g.sources.entries()] }))
-    .sort((a, b) => (b.total - a.total) || a.name.localeCompare(b.name, 'es'));
-}
-
-function ProductionSummary({ orders }) {
-  // Reloj de 30 s solo para refrescar los "hace X min" (no consulta nada)
-  const [, setTick] = useState(0);
-  useEffect(() => { const t = setInterval(() => setTick(x => x + 1), 30000); return () => clearInterval(t); }, []);
-  const rows = useMemo(() => buildProductionSummary(orders), [orders]);
-  const totalUnits = rows.reduce((s, r) => s + r.total, 0);
-
-  if (!rows.length) {
-    return (
-      <div style={{ padding:'48px 20px', textAlign:'center', color:'var(--fog)' }}>
-        <ClipboardList size={34} strokeWidth={1.5} style={{ opacity:.4, marginBottom:8 }}/>
-        <div style={{ fontSize:14, fontWeight:700, color:'var(--snow)' }}>No hay platos por preparar</div>
-        <div style={{ fontSize:12, marginTop:4 }}>Aquí se sumarán los platos iguales de todos los pedidos activos.</div>
-      </div>
-    );
-  }
-
-  return (
-    <div style={{ padding:12 }}>
-      <div style={{ fontSize:11, color:'var(--fog)', letterSpacing:1, fontWeight:700, margin:'0 2px 10px' }}>
-        POR PREPARAR — {rows.length} plato{rows.length !== 1 ? 's' : ''} distinto{rows.length !== 1 ? 's' : ''} · {totalUnits} unidades
-      </div>
-      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(280px, 1fr))', gap:10 }}>
-        {rows.map(r => {
-          const mins = r.oldest ? elapsedMins(r.oldest) : 0;
-          const urgent = mins >= 20, warn = mins >= 10;
-          return (
-            <div key={r.key} style={{
-              background:'var(--ink2)', border:`1px solid ${urgent ? 'rgba(220,38,38,.45)' : 'var(--line)'}`,
-              borderLeft:`4px solid ${urgent ? '#DC2626' : warn ? '#D97706' : '#2563EB'}`,
-              borderRadius:12, padding:'12px 14px',
-            }}>
-              <div style={{ display:'flex', alignItems:'flex-start', gap:10 }}>
-                <div style={{
-                  minWidth:46, height:46, borderRadius:10, background:'var(--ink3)', border:'1px solid var(--line)',
-                  display:'flex', alignItems:'center', justifyContent:'center',
-                  fontFamily:'var(--mono)', fontSize:22, fontWeight:900, color:'var(--snow)',
-                }}>{r.total}</div>
-                <div style={{ flex:1, minWidth:0 }}>
-                  <div style={{ fontSize:15, fontWeight:800, color:'var(--snow)', lineHeight:1.25, overflowWrap:'anywhere' }}>{r.name}</div>
-                  <div style={{ fontSize:11, color:'var(--fog)', marginTop:3 }}>
-                    {r.pending > 0 && <span style={{ color:'#D97706', fontWeight:700 }}>{r.pending} pendiente{r.pending !== 1 ? 's' : ''}</span>}
-                    {r.pending > 0 && r.cooking > 0 && ' · '}
-                    {r.cooking > 0 && <span style={{ color:'#1D4ED8', fontWeight:700 }}>{r.cooking} en preparación</span>}
-                    {r.oldest && <span> · el más antiguo hace {mins} min</span>}
-                  </div>
-                </div>
-              </div>
-              <div style={{ display:'flex', flexWrap:'wrap', gap:5, marginTop:10 }}>
-                {r.sources.map(([label, q]) => (
-                  <span key={label} style={{
-                    fontSize:11, fontWeight:700, padding:'3px 8px', borderRadius:8,
-                    background:'var(--ink3)', border:'1px solid var(--line)', color:'var(--mist)',
-                  }}>{label} <span style={{ color:'var(--snow)' }}>×{q}</span></span>
-                ))}
-              </div>
-              {r.notes.length > 0 && (
-                <div style={{ marginTop:8, fontSize:11, color:'#B45309', fontWeight:700, lineHeight:1.5 }}>
-                  {r.notes.map((n, i) => <div key={i}>★ {n}</div>)}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      <div style={{ fontSize:10.5, color:'var(--fog)', marginTop:12, lineHeight:1.5 }}>
-        Solo es una vista de apoyo: cada pedido se sigue marcando "En preparación" y "Listo" desde la pestaña Activos, como siempre.
-      </div>
     </div>
   );
 }
@@ -1786,6 +1693,210 @@ function ProductionSummary({ orders }) {
 /* ══════════════════════════════════════════════
    KITCHEN APP — COMPONENTE PRINCIPAL
 ══════════════════════════════════════════════ */
+/* ══════════════════════════════════════════════
+   PRODUCCIÓN — total por plato de todo lo pendiente
+   ══════════════════════════════════════════════
+   Suma, sin importar la mesa, todo lo que falta preparar: rondas
+   "pendiente"/"en cocina" de los pedidos de salón y los pedidos externos
+   aún no listos. Así el cocinero ve "ARROZ CON MARISCOS ×3" y cocina en un
+   solo lote y lo despacha desde aquí mismo:
+     · "LISTO ×N" marca listo ese plato en TODAS las mesas del grupo;
+     · tocar una mesa ("Mesa 4 ×2") marca solo la porción de esa mesa
+       (para despachar por lotes parciales).
+   Lo marca la base de datos (marcar_items_listos, migracion-produccion-
+   traspaso-mesas.sql) en una sola transacción: solo agrega "listo" al plato
+   dentro de su ronda — nunca toca items, total, stock ni insumos. Cuando
+   todos los platos de una ronda están listos, la ronda pasa a "Lista" y el
+   mesero recibe el aviso de siempre. Los pedidos SIN rondas (caja / legado)
+   se siguen despachando desde ACTIVOS.
+   · Platos con tamaño ('<id>~m', "Jalea (Fuente M.)") se suman en el mismo
+     plato con el desglose por tamaño.
+   · Un plato con NOTA ("sin ají") va en un grupo aparte, para que no se
+     cocine en el mismo lote por error. */
+const PROD_SIZE_RE = /^(.*)\(([^()]*)\)\s*$/;
+
+function productionSourceLabel(o) {
+  if (!EXTERNAL_ZONES.includes(o.zone)) return `Mesa ${o.table_number}`;
+  let name = '';
+  try { name = JSON.parse(o.notes || '{}').customerName || ''; } catch (_) {}
+  return name ? `${o.zone} · ${name}` : o.zone;
+}
+
+// Huella del plato: la base verifica que en esa posición siga el MISMO plato
+const prodItemKey = it => `${it && it.id != null ? it.id : ''}|${it && it.name != null ? it.name : ''}`;
+
+function buildProduction(activeOrders) {
+  const groups = new Map();
+  for (const o of activeOrders || []) {
+    const rounds = Array.isArray(o.rounds) ? o.rounds : [];
+    // Salón con rondas: solo lo de rondas que aún no están listas.
+    // Externos / pedidos sin rondas: todos sus platos (no marcables aquí).
+    const chunks = rounds.length
+      ? rounds.filter(r => r && r.status !== 'listo' && Number.isInteger(Number(r.n)))
+          .map(r => ({ items: r.items, enCocina: r.status === 'en_cocina', n: Number(r.n) }))
+      : [{ items: o.items, enCocina: (o.kitchen_status || o.status) === 'preparing', n: null }];
+    for (const ch of chunks) {
+      const list = Array.isArray(ch.items) ? ch.items : [];
+      for (let idx = 0; idx < list.length; idx++) {
+        const it = list[idx];
+        const qty = Math.floor(Number(it && it.qty) || 0);
+        if (!it || typeof it !== 'object' || qty <= 0) continue;
+        if (it.ready) continue; // ya despachado desde PRODUCCIÓN
+        const rawName = String(it.name || '?').trim();
+        const idStr   = typeof it.id === 'string' ? it.id : String(it.id ?? '');
+        let baseName = rawName, size = '';
+        if (idStr.includes('~')) {
+          const m = PROD_SIZE_RE.exec(rawName);
+          if (m) { baseName = m[1].trim(); size = m[2].trim(); }
+        }
+        const baseId = idStr.includes('~') ? idStr.slice(0, idStr.indexOf('~')) : (idStr || baseName);
+        const note = String(it.note || '').trim();
+        const key = `${baseId}|${baseName.toLowerCase()}|${note.toLowerCase()}`;
+        let g = groups.get(key);
+        if (!g) {
+          g = { key, name: baseName, note, total: 0, sizes: new Map(), sources: new Map(), enCocina: 0, refs: [] };
+          groups.set(key, g);
+        }
+        g.total += qty;
+        if (size) g.sizes.set(size, (g.sizes.get(size) || 0) + qty);
+        const src = productionSourceLabel(o);
+        let s = g.sources.get(src);
+        if (!s) { s = { qty: 0, refs: [] }; g.sources.set(src, s); }
+        s.qty += qty;
+        // Referencia exacta para marcarlo listo: pedido · ronda · posición · huella
+        if (ch.n != null) {
+          const ref = { o: o.id, r: ch.n, i: idx, k: prodItemKey(it) };
+          s.refs.push(ref);
+          g.refs.push(ref);
+        }
+        if (ch.enCocina) g.enCocina += qty;
+      }
+    }
+  }
+  return [...groups.values()].sort((a, b) =>
+    (b.total - a.total) || a.name.localeCompare(b.name, 'es') || a.note.localeCompare(b.note, 'es'));
+}
+
+/* Botón con confirmación en 2 toques: el 1.º lo "arma" (3 s), el 2.º ejecuta.
+   Evita marcar listo un lote entero por un roce accidental en la tablet. */
+function ConfirmTapButton({ armed, busy, disabled, onArm, onConfirm, children, armedLabel, style }) {
+  return (
+    <button
+      type="button"
+      disabled={busy || disabled}
+      onClick={e => { e.stopPropagation(); armed ? onConfirm() : onArm(); }}
+      style={{
+        cursor: busy || disabled ? 'not-allowed' : 'pointer',
+        opacity: disabled ? 0.5 : 1,
+        transition: 'all .15s',
+        ...style,
+        ...(armed ? { background: '#059669', color: '#fff', borderColor: '#059669' } : null),
+      }}
+    >
+      {busy ? <span className="spinner" style={{ width:12, height:12, borderWidth:2 }}/> : (armed ? armedLabel : children)}
+    </button>
+  );
+}
+
+function ProductionView({ groups, onReady, busyKey, canMark }) {
+  const [armed, setArmed] = useState(null);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(null), 3000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  const fire = (key, refs, label) => { setArmed(null); onReady(key, refs, label); };
+
+  if (!groups.length) {
+    return (
+      <div style={{ display:'flex', alignItems:'center', justifyContent:'center', height:'55%', flexDirection:'column', gap:12, padding:20 }}>
+        <ClipboardList size={48} strokeWidth={1.5} style={{ opacity:.6 }} />
+        <div style={{ fontSize:16, fontWeight:800, color:'var(--mist)' }}>Nada pendiente de preparar</div>
+        <div style={{ fontSize:12, color:'var(--fog)', textAlign:'center', maxWidth:280, lineHeight:1.6 }}>
+          Aquí se suma cada plato pendiente de todas las mesas para cocinarlo en un solo lote.
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div style={{ padding:12, display:'flex', flexDirection:'column', gap:8 }}>
+      <div style={{ fontSize:11, color:'var(--fog)', letterSpacing:.5, lineHeight:1.5, padding:'0 2px' }}>
+        {canMark
+          ? <>Total por plato de todo lo pendiente. <strong>LISTO</strong> despacha el lote completo; toca una mesa para despachar solo esa (2 toques para confirmar).</>
+          : <>Total por plato de todo lo pendiente. Cocina en lote y despacha cada mesa desde <strong>ACTIVOS</strong>.</>}
+      </div>
+      {groups.map(g => (
+        <div key={g.key} style={{
+          background:'var(--ink2)', border:'1px solid var(--line)', borderRadius:12,
+          borderLeft:`4px solid ${g.note ? '#DC2626' : 'var(--amber)'}`,
+          padding:'10px 12px', display:'flex', gap:12, alignItems:'flex-start',
+        }}>
+          <div style={{ fontSize:30, fontWeight:900, color:'var(--amber)', lineHeight:1, minWidth:54, textAlign:'center' }}>
+            ×{g.total}
+          </div>
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontSize:16, fontWeight:900, color:'var(--snow)', textTransform:'uppercase', overflowWrap:'anywhere' }}>
+              {g.name}
+            </div>
+            {g.sizes.size > 0 && (
+              <div style={{ fontSize:13, fontWeight:800, color:'var(--mist)', marginTop:2 }}>
+                {[...g.sizes.entries()].map(([s, q]) => `${q} ${s}`).join(' · ')}
+              </div>
+            )}
+            {g.note && (
+              <div style={{ fontSize:13, fontWeight:800, color:'#DC2626', marginTop:3 }}>★ NOTA: {g.note}</div>
+            )}
+            <div style={{ display:'flex', flexWrap:'wrap', gap:5, marginTop:6 }}>
+              {[...g.sources.entries()].map(([src, s]) => {
+                const label = `${src}${s.qty > 1 ? ` ×${s.qty}` : ''}`;
+                const chipStyle = {
+                  fontSize:11, fontWeight:700, color:'var(--mist)', background:'var(--ink3)',
+                  border:'1px solid var(--line)', borderRadius:20, padding:'2px 8px',
+                };
+                // Pedido sin rondas (caja/legado): solo informativo
+                if (!canMark || !s.refs.length) return <span key={src} style={chipStyle}>{label}</span>;
+                const k = `${g.key}::${src}`;
+                return (
+                  <ConfirmTapButton
+                    key={src}
+                    armed={armed === k}
+                    busy={busyKey === k}
+                    disabled={!!busyKey && busyKey !== k}
+                    onArm={() => setArmed(k)}
+                    onConfirm={() => fire(k, s.refs, `${g.name} · ${src}`)}
+                    armedLabel={`✓ ¿${src} listo?`}
+                    style={{ ...chipStyle, padding:'4px 10px' }}
+                  >{label} ✓</ConfirmTapButton>
+                );
+              })}
+            </div>
+            {g.enCocina > 0 && (
+              <div style={{ fontSize:10, color:'var(--fog)', marginTop:5 }}>
+                {g.enCocina} ya en preparación · {g.total - g.enCocina} por empezar
+              </div>
+            )}
+          </div>
+          {canMark && g.refs.length > 0 && (
+            <ConfirmTapButton
+              armed={armed === g.key}
+              busy={busyKey === g.key}
+              disabled={!!busyKey && busyKey !== g.key}
+              onArm={() => setArmed(g.key)}
+              onConfirm={() => fire(g.key, g.refs, g.name)}
+              armedLabel="¿Confirmar?"
+              style={{
+                alignSelf:'center', flexShrink:0, minWidth:84,
+                padding:'10px 12px', borderRadius:10, fontSize:12, fontWeight:900,
+                background:'rgba(5,150,105,.10)', color:'#047857', border:'1px solid rgba(5,150,105,.45)',
+              }}
+            >✓ LISTO</ConfirmTapButton>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function KitchenApp({ onLogout }) {
   const biz = useKitchenBiz(); // nombre del negocio del pie de página (Ajustes del admin)
   const [sessionStart,     setSessionStartState] = useState(() => getSessionStart());
@@ -1828,20 +1939,29 @@ function KitchenApp({ onLogout }) {
   /* ── Load active orders (filtered by session) ── */
   const loadOrders = useCallback(async (session) => {
     const sess = session || sessionStart;
+    // Pedidos anteriores al inicio de sesión que SIGUEN por preparar (hasta
+    // 18 h atrás) también se muestran: cerrar/abrir sesión nunca esconde una
+    // comanda pendiente.
+    const sessMs  = new Date(sess).getTime();
+    const desde   = new Date(Math.min(sessMs || Date.now(), Date.now() - 18 * 3600 * 1000)).toISOString();
+    const porPreparar = o => EXTERNAL_ZONES.includes(o.zone)
+      ? o.kitchen_status !== 'ready'
+      : ['pending', 'preparing', 'in_progress'].includes(o.status);
     try {
-      const { data, error } = await _supabase
+      const { data: raw, error } = await _supabase
         .from('orders')
         .select('*')
-        .gte('created_at', sess)
+        .gte('created_at', desde)
         .neq('status', 'archivado')
-        .neq('status', 'anulado')
         .neq('status', 'served')
         .order('created_at', { ascending: true });
       if (error) throw error;
+      const data = (raw || []).filter(o => new Date(o.created_at).getTime() >= sessMs || porPreparar(o));
       // Externos (Para Llevar, Delivery, Recojo): visibles hasta que el cocinero marque "Listo",
       // independientemente de si ya fueron cobrados en caja.
       // Salón: visibles hasta que el mesero cobre o se archive.
       const visible = (data || []).filter(o => {
+        if (isAnulado(o.status)) return false;
         if (EXTERNAL_ZONES.includes(o.zone)) {
           return o.kitchen_status !== 'ready';
         }
@@ -1910,16 +2030,16 @@ function KitchenApp({ onLogout }) {
   const handleLogoutConfirm = useCallback(async () => {
     setLogoutLoading(true);
     try {
-      // 1. Archivar TODOS los pedidos no archivados en Supabase
-      //    Esto limpia la vista de cocina en cualquier dispositivo que refresque.
-      const { error } = await _supabase
-        .from('orders')
-        .update({ status: 'archivado', updated_at: new Date().toISOString() })
-        .neq('status', 'archivado');
-      if (error) throw error;
+      // 1. ANTES se archivaban TODOS los pedidos del sistema aquí. Eso borraba
+      //    del arqueo de caja las ventas cobradas y aún no cerradas (el cierre
+      //    solo cuenta lo no archivado) y escondía al cajero lo pendiente de
+      //    cobro. Ahora solo se limpia la pantalla de cocina: la próxima sesión
+      //    empieza desde AHORA (los pedidos que aún están por preparar se
+      //    siguen mostrando, ver loadOrders). Archivar es tarea del cierre de caja.
+      localStorage.setItem(SESSION_KEY, new Date().toISOString());
 
-      // 2. Limpiar localStorage de sesión y autenticación
-      localStorage.removeItem(SESSION_KEY);
+      // 2. Cerrar la sesión del equipo y la autenticación local
+      await closeDeviceSession(_supabase);
       setKitchenAuthed(false);
 
       // 3. Llamar al callback del componente padre para mostrar el Login
@@ -2047,6 +2167,55 @@ function KitchenApp({ onLogout }) {
     }
   };
 
+  /* ── PRODUCCIÓN: marcar listos platos de varias mesas en un solo paso ──
+     La base de datos lo hace en UNA transacción con los pedidos bloqueados
+     (marcar_items_listos): si el mesero agrega una ronda o caja cobra en el
+     mismo instante, no se pisa nada. Solo se agrega "listo" al plato dentro
+     de su ronda; la ronda pasa a "Lista" sola cuando todos sus platos lo
+     están, y el mesero recibe el aviso por Realtime como siempre. */
+  const [prodBusyKey, setProdBusyKey] = useState(null);
+  const [prodRpcMissing, setProdRpcMissing] = useState(false);
+  const handleItemsReady = async (busyKey, refs, label) => {
+    if (prodBusyKey || !Array.isArray(refs) || !refs.length) return;
+    setProdBusyKey(busyKey);
+    try {
+      const { data, error } = await _supabase.rpc('marcar_items_listos', { p_items: refs.slice(0, 300) });
+      if (error) {
+        if (isMissingRpc(error)) {
+          setProdRpcMissing(true);
+          toast('Falta activar "Listo" en Producción: ejecuta migracion-produccion-traspaso-mesas.sql. Despacha desde ACTIVOS.', 'err');
+          return;
+        }
+        throw error;
+      }
+      const pedidos = Array.isArray(data && data.pedidos) ? data.pedidos : [];
+      const marcados = Number(data && data.marcados) || 0;
+      if (!marcados) {
+        toast('Nada que marcar: esos platos ya estaban listos o el pedido cambió. Se actualiza la lista.', 'info');
+        loadOrders();
+        return;
+      }
+      // Refleja al instante lo guardado (Realtime lo confirmará igual)
+      const byId = new Map(pedidos.map(p => [p.id, p]));
+      const before = new Map(orders.map(o => [o.id, o]));
+      setOrders(prev => prev.map(o => {
+        const p = byId.get(o.id);
+        return p && Array.isArray(p.rounds) ? { ...o, rounds: p.rounds, status: p.status } : o;
+      }));
+      playReadyBell();
+      const completos = pedidos.filter(p => p.status === 'ready');
+      completos.forEach(p => { const o = before.get(p.id); if (o) speakReadyOrder(o); });
+      const mesas = pedidos.length;
+      toast(`✅ ${label} — LISTO (${mesas} ${mesas === 1 ? 'mesa' : 'mesas'} avisada${mesas === 1 ? '' : 's'})`, 'ok');
+    } catch (e) {
+      const m = String((e && e.message) || e || '');
+      toast('No se pudo marcar listo: ' + (/ITEMS_INVALID/.test(m) ? 'datos inválidos, recarga la pantalla' : m), 'err');
+      loadOrders();
+    } finally {
+      setProdBusyKey(null);
+    }
+  };
+
   /* ── Supabase Realtime ── */
   useEffect(() => {
     // Recarga REST (respaldo de Realtime). `lastLoad` permite espaciarla:
@@ -2070,6 +2239,7 @@ function KitchenApp({ onLogout }) {
       .on('postgres_changes', { event:'INSERT', schema:'public', table:'orders' }, payload => {
         const o = payload.new;
         if (!o) return;
+        if (isAnulado(o.status)) return;
         // Externos: mostrar siempre hasta que kitchen_status='ready' (aunque ya estén cobrados)
         // Salón: ignorar si ya están pagados (flujo normal termina en mesero)
         if (EXTERNAL_ZONES.includes(o.zone)) {
@@ -2103,19 +2273,17 @@ function KitchenApp({ onLogout }) {
       .on('postgres_changes', { event:'UPDATE', schema:'public', table:'orders' }, payload => {
         const o = payload.new;
         if (!o) return;
-        // Anulado por el administrador: sale de cocina (no cuenta como completado)
-        if (o.status === 'anulado') {
-          let existed = false;
+        const isExt = EXTERNAL_ZONES.includes(o.zone);
+        if (isAnulado(o.status)) {
+          // Anulado por el admin: se quita de la pantalla y se avisa (solo
+          // si estaba visible, para no avisar dos veces).
           setOrders(prev => {
-            existed = prev.some(x => x.id === o.id);
-            return existed ? prev.filter(x => x.id !== o.id) : prev;
+            if (!prev.some(x => x.id === o.id)) return prev;
+            toast(`🚫 Pedido ANULADO: ${isExt ? o.zone : 'Mesa ' + o.table_number} — no prepararlo`, 'err');
+            return prev.filter(x => x.id !== o.id);
           });
-          setModifiedOrderIds(prev => { if (!prev.has(o.id)) return prev; const s = new Set(prev); s.delete(o.id); return s; });
-          const label = EXTERNAL_ZONES.includes(o.zone) ? o.zone : `Mesa ${o.table_number}`;
-          toast(`🚫 ${label} — Pedido ANULADO por administración`, 'err');
           return;
         }
-        const isExt = EXTERNAL_ZONES.includes(o.zone);
         if (isExt) {
           // Pedidos externos: desaparecen de cocina SOLO cuando kitchen_status='ready'
           if (o.kitchen_status === 'ready') {
@@ -2204,22 +2372,45 @@ function KitchenApp({ onLogout }) {
     const ks = getKitState(o);
     if (filter === 'active') return ks === 'pending' || ks === 'preparing';
     if (filter === 'ready')  return ks === 'ready';
-    if (filter === 'history' || filter === 'resumen') return false;
+    if (filter === 'history') return false;
     return true;
   }), [orders, filter]);
 
   const activeOrders   = useMemo(() => orders.filter(o => { const ks = getKitState(o); return ks === 'pending' || ks === 'preparing'; }), [orders]);
+  // Vista PRODUCCIÓN: total por plato de todo lo pendiente (solo lectura)
+  const production     = useMemo(() => buildProduction(activeOrders), [activeOrders]);
 
-  /* ── Vibración táctil cuando un pedido se vuelve crítico ── */
-  const prevCriticalIdsRef = useRef(new Set());
+  /* ── Alerta de pedido demorado (umbral de Ajustes) ──
+     Reloj de 30 s para reevaluar aunque no lleguen pedidos nuevos. Suena y
+     vibra UNA vez al cruzar el umbral y se repite cada 5 min mientras siga
+     demorado. La clave incluye el envío de la ronda: una ronda nueva de la
+     misma mesa vuelve a contar desde cero. */
+  const [urgTick, setUrgTick] = useState(0);
   useEffect(() => {
-    const critIds = new Set(activeOrders.filter(o => getUrgency(o) === 'critical').map(o => o.id));
-    const newlyCritical = [...critIds].filter(id => !prevCriticalIdsRef.current.has(id));
-    if (newlyCritical.length && navigator.vibrate) {
-      navigator.vibrate([400, 100, 400, 100, 800]);
-    }
-    prevCriticalIdsRef.current = critIds;
-  }, [activeOrders]);
+    const id = setInterval(() => setUrgTick(t => t + 1), 30000);
+    return () => clearInterval(id);
+  }, []);
+  const alertedAtRef = useRef(new Map());
+  useEffect(() => {
+    const now = Date.now();
+    const items = activeOrders.map(o => ({
+      key: `${o.id}|${urgencySince(o) || ''}`,
+      level: getUrgency(o),
+      order: o,
+    }));
+    const live = new Set(items.map(i => i.key));
+    for (const k of [...alertedAtRef.current.keys()]) if (!live.has(k)) alertedAtRef.current.delete(k);
+    const toAlert = overdueToAlert(items, alertedAtRef.current, now, 5);
+    if (!toAlert.length) return;
+    toAlert.forEach(k => alertedAtRef.current.set(k, now));
+    playOverdueAlarm();
+    if (navigator.vibrate) { try { navigator.vibrate([400, 100, 400, 100, 800]); } catch (_) {} }
+    const labels = items.filter(i => toAlert.includes(i.key)).map(i =>
+      EXTERNAL_ZONES.includes(i.order.zone) ? i.order.zone : `Mesa ${i.order.table_number}`);
+    toast(`⏰ Demorado (+${biz.alertaMin} min): ${labels.join(', ')}`, 'err');
+  }, [activeOrders, urgTick, biz.alertaMin, toast]);
+
+  const [showPrepTimes, setShowPrepTimes] = useState(false);
 
   const connColor      = connStatus === 'online' ? '#10B981' : connStatus === 'offline' ? '#EF4444' : '#F59E0B';
   const sessionLabel   = (() => {
@@ -2233,6 +2424,8 @@ function KitchenApp({ onLogout }) {
       background:'var(--ink)', position:'relative', zIndex:1,
     }}>
       <Toasts list={toasts} remove={removeToast} />
+
+      {showPrepTimes && <PrepTimesModal onClose={() => setShowPrepTimes(false)} />}
 
       {showLogoutModal && (
         <LogoutConfirmModal
@@ -2275,6 +2468,29 @@ function KitchenApp({ onLogout }) {
 
         {/* Right: controls */}
         <div style={{ display:'flex', alignItems:'center', gap:7 }}>
+          {/* Interruptor de vista: Por mesa (ACTIVOS) ⇄ Producción (por plato) */}
+          <div role="group" aria-label="Vista de cocina" style={{
+            display:'flex', background:'var(--ink3)', border:'1px solid var(--line2)',
+            borderRadius:20, padding:2, flexShrink:0,
+          }}>
+            {[
+              { key:'active',     label:'Por mesa'   },
+              { key:'produccion', label:'Producción' },
+            ].map(v => {
+              const on = filter === v.key;
+              return (
+                <button key={v.key} type="button" aria-pressed={on}
+                  onClick={() => setFilter(v.key)}
+                  style={{
+                    border:'none', borderRadius:18, padding:'5px 10px',
+                    fontSize:10, fontWeight:800, letterSpacing:.4, cursor:'pointer',
+                    background: on ? (v.key === 'produccion' ? '#7C3AED' : 'var(--amber)') : 'transparent',
+                    color: on ? '#fff' : 'var(--fog)', transition:'all .15s',
+                  }}
+                >{v.label}</button>
+              );
+            })}
+          </div>
           <Clock />
 
           {/* Connection */}
@@ -2302,6 +2518,18 @@ function KitchenApp({ onLogout }) {
               color:'var(--fog)', fontSize:17, transition:'all .18s',
             }}
           >⟳</button>
+
+          {/* Tiempos promedio de preparación por plato */}
+          <button
+            onClick={() => setShowPrepTimes(true)}
+            title={`Tiempos de preparación · alerta a los ${biz.alertaMin} min`}
+            style={{
+              background:'var(--ink3)', border:'1px solid var(--line2)',
+              borderRadius:20, height:34, padding:'0 11px',
+              display:'flex', alignItems:'center', gap:5,
+              cursor:'pointer', color:'var(--snow)', fontSize:11, fontWeight:800, flexShrink:0,
+            }}
+          >⏱ Tiempos</button>
 
           {/* Botón Modo Oscuro */}
           <button
@@ -2388,8 +2616,8 @@ function KitchenApp({ onLogout }) {
       }}>
         {[
           { key:'active',  label:'ACTIVOS',   badge: cnt.pending + cnt.preparing, color:'var(--amber)'   },
+          { key:'produccion', label:'PRODUCCIÓN', badge: production.length,     color:'#7C3AED'        },
           { key:'ready',   label:'LISTOS',    badge: cnt.ready,                   color:'var(--emerald)' },
-          { key:'resumen', label:'RESUMEN',   badge: 0,                           color:'#2563EB'        },
           { key:'history', label:'HISTORIAL', badge: completedCount,              color:'var(--fog)'     },
           { key:'all',     label:'TODOS',     badge: cnt.total,                   color:'var(--mist)'    },
         ].map(tab => (
@@ -2442,9 +2670,9 @@ function KitchenApp({ onLogout }) {
           );
         })()}
 
-        {/* Resumen de producción (platos iguales sumados) */}
-        {filter === 'resumen' ? (
-          <ProductionSummary orders={orders} />
+        {/* Producción: total por plato (solo lectura) */}
+        {filter === 'produccion' && !loading ? (
+          <ProductionView groups={production} onReady={handleItemsReady} busyKey={prodBusyKey} canMark={!prodRpcMissing} />
         ) : filter === 'history' ? (
           <div style={{ padding:12 }}>
             <div style={{
@@ -2577,17 +2805,80 @@ function KitchenApp({ onLogout }) {
    Si no está autenticado → KitchenLogin
    Si está autenticado  → KitchenApp
 ══════════════════════════════════════════════ */
+/* Modo solo tiquetera (Ajustes del admin): la cocina trabaja con la comanda
+   impresa. En lugar del tablero se muestra este aviso — el tablero NO se
+   monta, así que no hay pedidos, sonidos, alarmas de demora ni suscripciones.
+   Si el admin vuelve al modo con pantalla, el tablero aparece solo. */
+function SoloTiqueteraScreen({ onLogout }) {
+  const biz = useKitchenBiz();
+  const [saliendo, setSaliendo] = useState(false);
+  const salir = async () => {
+    if (saliendo) return;
+    setSaliendo(true);
+    try { await closeDeviceSession(_supabase); } catch (_) {}
+    setKitchenAuthed(false);
+    onLogout();
+  };
+  return (
+    <div style={{
+      minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+      gap: 18, padding: 24, textAlign: 'center', background: '#141311', color: '#F5F1E8',
+      fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, sans-serif',
+    }}>
+      <div style={{ fontSize: 64, lineHeight: 1 }} aria-hidden="true">🧾</div>
+      <h1 style={{ margin: 0, fontSize: 26, fontWeight: 800, color: '#F5A623' }}>Modo solo tiquetera activo</h1>
+      <p style={{ margin: 0, maxWidth: 520, fontSize: 16, lineHeight: 1.55, color: '#D9D3C7' }}>
+        Las comandas se imprimen en la tiquetera de cocina. Esta pantalla no muestra pedidos.
+      </p>
+      <p style={{ margin: 0, maxWidth: 520, fontSize: 13, lineHeight: 1.5, color: '#9A9488' }}>
+        Para volver a ver los pedidos aquí, el administrador debe elegir
+        "Pantalla de cocina + ticket" en Panel → Ajustes → Comandas.
+      </p>
+      <button onClick={salir} disabled={saliendo} style={{
+        marginTop: 8, padding: '10px 20px', borderRadius: 10, border: '1px solid #4A463F',
+        background: 'transparent', color: '#D9D3C7', fontSize: 14, fontWeight: 700, cursor: saliendo ? 'wait' : 'pointer',
+      }}>{saliendo ? 'Cerrando…' : 'Cerrar sesión'}</button>
+      <div style={{ fontSize: 12, color: '#6F6A61' }}>{biz.nombre}</div>
+    </div>
+  );
+}
+
 function App() {
   const [authed, setAuthed] = useState(isKitchenAuthed);
+  const biz = useKitchenBiz(); // modo de comandas (Ajustes del admin)
+  const [notice, setNotice] = useState('');
 
-  const handleLogin  = () => setAuthed(true);
+  const handleLogin  = () => { setNotice(''); setAuthed(true); };
   const handleLogout = () => {
     // Auth ya se limpió dentro de handleLogoutConfirm;
     // aquí solo cambiamos el estado de React para volver al Login.
     setAuthed(false);
   };
 
-  if (!authed) return <KitchenLogin onSuccess={handleLogin} />;
+  // Si el admin cambia la clave de cocina, esta pantalla se cierra sola
+  // (sin archivar pedidos ni tocar nada más) y pide entrar con la nueva.
+  // Se revisa al abrir, cada 2 minutos y al volver a la pestaña.
+  useEffect(() => {
+    if (!authed) return;
+    let cancelled = false;
+    const check = async () => {
+      if (await kitchenSessionStillValid() || cancelled) return;
+      setKitchenAuthed(false);
+      setNotice('La sesión de cocina venció o la clave fue cambiada por el administrador. Ingresa nuevamente.');
+      setAuthed(false);
+    };
+    check();
+    const id = setInterval(check, 120000);
+    const onVis = () => { if (document.visibilityState === 'visible') check(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { cancelled = true; clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
+  }, [authed]);
+
+  if (!authed) return <KitchenLogin key={notice} onSuccess={handleLogin} notice={notice} />;
+  if (!biz.modoConocido) {
+    return <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#141311', color: '#9A9488', fontSize: 14 }}>Cargando…</div>;
+  }
+  if (biz.soloTiquetera) return <SoloTiqueteraScreen onLogout={handleLogout} />;
   return <KitchenApp onLogout={handleLogout} />;
 }
 

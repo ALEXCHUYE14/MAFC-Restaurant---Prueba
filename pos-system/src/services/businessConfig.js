@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { DB } from './supabase'
+import { clampAlertaMin } from '../utils/kitchenTiming.js'
 
 /* ══════════════════════════════════════════════════════════════════
    CONFIGURACIÓN DEL NEGOCIO — nombre, RUC/DNI, dirección, Yape + QR
@@ -31,6 +32,16 @@ export const DEFAULT_BUSINESS = Object.freeze({
   yapeNumero:    '982 936 262',
   yapeTitular:   'Leonidas Juarez S.',
   yapeQrUrl:     null,
+  // Precio por envase descartable (para llevar) — migracion-mejoras-local.sql
+  envasePrecio:  1,
+  // true solo si la base ya tiene la columna (la migración se ejecutó)
+  envasesDisponibles: false,
+  // Minutos para la alerta de pedidos demorados en cocina — migracion-cocina-alertas.sql
+  cocinaAlertaMin: 20,
+  cocinaAlertaDisponible: false,
+  // Modo solo tiquetera (cocina sin pantalla) — migracion-modo-solo-tiquetera.sql
+  soloTiquetera: false,
+  soloTiqueteraDisponible: false,
 })
 
 const LS_KEY = 'antojitos_negocio_cfg_v1'
@@ -119,6 +130,19 @@ function mapRowPartial(r) {
   if ('yape_numero'    in r) out.yapeNumero    = r.yape_numero || ''
   if ('yape_titular'   in r) out.yapeTitular   = r.yape_titular || ''
   if ('yape_qr_url'    in r) out.yapeQrUrl     = r.yape_qr_url || null
+  if ('envase_precio'  in r) {
+    const n = Number(r.envase_precio)
+    out.envasePrecio       = Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 100) / 100 : 1
+    out.envasesDisponibles = true
+  }
+  if ('cocina_alerta_min' in r) {
+    out.cocinaAlertaMin        = clampAlertaMin(r.cocina_alerta_min)
+    out.cocinaAlertaDisponible = true
+  }
+  if ('solo_tiquetera' in r) {
+    out.soloTiquetera           = r.solo_tiquetera === true
+    out.soloTiqueteraDisponible = true
+  }
   return out
 }
 
@@ -126,7 +150,8 @@ function mapRowPartial(r) {
 const TO_COLUMN = {
   nombre: 'nombre', tipoDocumento: 'tipo_documento', documento: 'documento',
   direccion: 'direccion', yapeNumero: 'yape_numero', yapeTitular: 'yape_titular',
-  yapeQrUrl: 'yape_qr_url',
+  yapeQrUrl: 'yape_qr_url', envasePrecio: 'envase_precio',
+  cocinaAlertaMin: 'cocina_alerta_min',
 }
 
 let _started = false
@@ -150,6 +175,24 @@ export function startBusinessSync() {
     persistLocal(business)
     setState({ business, synced: true })
   })
+}
+
+/* Modo solo tiquetera — a diferencia de saveBusiness, el cambio SOLO se
+   aplica si la base lo confirma: un modo "activo" únicamente en este
+   equipo haría creer al admin que la cocina ya no usa pantalla cuando
+   cocina.html sigue igual. Lanza error si no se pudo guardar. */
+export async function saveSoloTiquetera(value, updatedBy) {
+  if (typeof value !== 'boolean') throw new Error('Valor inválido')
+  await DB.saveNegocioConfig({ solo_tiquetera: value }, updatedBy)
+  const business = { ..._state.business, soloTiquetera: value, soloTiqueteraDisponible: true }
+  persistLocal(business)
+  setState({ business, synced: true })
+}
+
+/* ¿El modo solo tiquetera está activo? Lectura síncrona para quien crea
+   pedidos. Solo vale true si la base ya tiene la columna. */
+export function isSoloTiquetera(b = _state.business) {
+  return !!(b && b.soloTiqueteraDisponible && b.soloTiquetera === true)
 }
 
 /* Guarda un parche de configuración (forma interna: { nombre, documento, … }).

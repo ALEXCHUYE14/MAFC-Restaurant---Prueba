@@ -1,4 +1,16 @@
 import { supabase, DB } from './supabase'
+import { normalizeVariants } from '@/utils/variants'
+
+// Lee menu_items pidiendo también la columna de tamaños; si la base aún no
+// la tiene (migracion-tamanos-platos.sql pendiente), repite sin ella.
+async function selectMenuWithVariants(sb, cols, extra = q => q) {
+  let res = await extra(sb.from('menu_items').select(`${cols}, variants`))
+  if (res.error && /variants/i.test(String(res.error.message || ''))) {
+    res = await extra(sb.from('menu_items').select(cols))
+    return { ...res, withVariants: false }
+  }
+  return { ...res, withVariants: !res.error }
+}
 
 /* ══════════════════════════════════════════════════════════════════
    RESPALDO DE STOCK — exportar / importar productos + imágenes (.zip)
@@ -112,9 +124,9 @@ function downloadBlob(blob, filename) {
 export async function exportStockBackup({ businessName = '', actor = null, onProgress = () => {} } = {}) {
   const sb = requireSupabase()
   onProgress({ step: 'Leyendo productos…', done: 0, total: 0 })
-  const { data, error } = await sb.from('menu_items')
-    .select('id, name, cat, price, description, available, stock, img_url, created_at')
-    .order('created_at', { ascending: true })
+  const { data, error } = await selectMenuWithVariants(sb,
+    'id, name, cat, price, description, available, stock, img_url, created_at',
+    q => q.order('created_at', { ascending: true }))
   if (error) throw new Error('No se pudieron leer los productos: ' + error.message)
   const rows = data || []
 
@@ -146,6 +158,7 @@ export async function exportStockBackup({ businessName = '', actor = null, onPro
       description: r.description || null,
       available:   r.available !== false,
       stock:       r.stock ?? null,
+      variants:    normalizeVariants(r.variants), // tamaños (null = precio único)
       created_at:  r.created_at || null,
       image,                                                      // archivo dentro del zip (o null)
       img_url:     /^https?:\/\//i.test(r.img_url || '') ? r.img_url : null, // URL original (referencia)
@@ -207,6 +220,10 @@ function validateItem(raw, i) {
   return {
     id: id.toLowerCase(), name, cat, price: Math.round(price * 100) / 100, description,
     available: raw.available !== false, stock, image, imgUrl,
+    // Los respaldos anteriores a los tamaños no traen este campo: en ese
+    // caso NO se tocan los tamaños actuales al importar.
+    variantsField: Object.prototype.hasOwnProperty.call(raw, 'variants'),
+    variants: normalizeVariants(raw.variants),
   }
 }
 
@@ -276,10 +293,12 @@ export async function readStockBackup(file, { onProgress = () => {} } = {}) {
 /* ── IMPORTAR: 2) comparar con lo que hay hoy (no escribe nada) ────── */
 export async function loadCurrentStock() {
   const sb = requireSupabase()
-  const { data, error } = await sb.from('menu_items')
-    .select('id, name, cat, price, description, available, stock, img_url')
+  const { data, error, withVariants } = await selectMenuWithVariants(sb,
+    'id, name, cat, price, description, available, stock, img_url')
   if (error) throw new Error('No se pudo leer el Stock actual: ' + error.message)
-  return new Map((data || []).map(r => [String(r.id).toLowerCase(), r]))
+  const map = new Map((data || []).map(r => [String(r.id).toLowerCase(), r]))
+  map.hasVariantsColumn = withVariants // ¿la base ya tiene la columna de tamaños?
+  return map
 }
 
 // ¿La foto del respaldo es la misma que ya tiene el producto? (misma URL de origen)
@@ -295,6 +314,8 @@ export function planStockImport(items, current, { restoreStock = false } = {}) {
       cur.name !== it.name || cur.cat !== it.cat ||
       Number(cur.price) !== it.price ||
       (cur.description || null) !== it.description ||
+      (current.hasVariantsColumn && it.variantsField &&
+        JSON.stringify(normalizeVariants(cur.variants)) !== JSON.stringify(it.variants)) ||
       imageChanges ||
       (restoreStock && ((cur.available !== false) !== it.available || (cur.stock ?? null) !== it.stock))
     ;(changed ? plan.update : plan.same).push(it)
@@ -344,15 +365,22 @@ export async function applyStockImport(plan, current, { restoreStock = false, ac
     return it.imgUrl // producto nuevo sin archivo: URL original si existía
   }
   const now = new Date().toISOString()
+  // Tamaños: solo se escriben si la base tiene la columna Y el respaldo los
+  // trae (todas las filas llevan la misma columna; nunca se borran tamaños
+  // por importar un respaldo antiguo).
+  const withV = current.hasVariantsColumn === true && work.every(it => it.variantsField)
+  const vCol = it => (withV ? { variants: it.variants } : {})
 
   const createRows = plan.create.map(it => ({
     id: it.id, name: it.name, cat: it.cat, price: it.price, description: it.description,
     available: it.available, stock: it.stock, img_url: resolveImg(it), updated_at: now,
+    ...vCol(it),
   }))
   const updateRows = plan.update.map(it => ({
     id: it.id, name: it.name, cat: it.cat, price: it.price, description: it.description,
     img_url: resolveImg(it), updated_at: now,
     ...(restoreStock ? { available: it.available, stock: it.stock } : {}),
+    ...vCol(it),
   }))
 
   // 2) Productos, en lotes (cada lote es una sola operación en la base de datos)

@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react'
 import { DEMO_MODE, DB } from '@/services/supabase'
 import * as IDB           from '@/services/offlineDB'
-import { useAuth }        from '@/features/auth/AuthContext'
+import { isNetworkError } from '@/utils/network'
 
 /* ── Demo store (sin cambios) ──────────────────────────────────────────────── */
 let _demoOrders    = []
@@ -37,7 +37,6 @@ const DemoStore = {
 const OrdersCtx = createContext(null)
 
 export function OrdersProvider({ children }) {
-  const { user } = useAuth()
   const [orders,  setOrders]  = useState([])
   const [loading, setLoading] = useState(true)
 
@@ -54,7 +53,7 @@ export function OrdersProvider({ children }) {
       try {
         const local = await IDB.getOrders()
         const today = new Date(); today.setHours(0, 0, 0, 0)
-        const todayOrders = local.filter(o => new Date(o.created_at) >= today && o.status !== 'anulado')
+        const todayOrders = local.filter(o => new Date(o.created_at) >= today)
         setOrders(todayOrders)
       } catch (dbErr) {
         console.warn('[Orders] IndexedDB fallback falló:', dbErr?.message)
@@ -89,7 +88,7 @@ export function OrdersProvider({ children }) {
       },
       updated => {
         setOrders(prev =>
-          updated.status === 'archivado' || updated.status === 'anulado'
+          updated.status === 'archivado'
             ? prev.filter(o => o.id !== updated.id)
             : prev.map(o => o.id === updated.id ? { ...updated, _pendingSync: false } : o)
         )
@@ -138,7 +137,14 @@ export function OrdersProvider({ children }) {
       // Éxito: limpiar flag _pendingSync
       setOrders(prev => prev.map(o => o.id === offlineId ? { ...o, _pendingSync: false } : o))
       IDB.saveOrder({ ...fullOrder, _pendingSync: false }).catch(() => {})
-    } catch {
+    } catch (err) {
+      if (!isNetworkError(err)) {
+        // Rechazo real del servidor (no de red): no se encola para siempre —
+        // se quita el pedido optimista y se avisa a quien llamó.
+        setOrders(prev => prev.filter(o => o.id !== offlineId))
+        IDB.deleteOrder(offlineId).catch(() => {})
+        throw new Error(String(err?.message || 'No se pudo guardar el pedido'))
+      }
       // Sin conexión o error de red → encolar para sincronizar después
       const pendingOrder = { ...fullOrder, _pendingSync: true }
       setOrders(prev => prev.map(o => o.id === offlineId ? pendingOrder : o))
@@ -162,9 +168,16 @@ export function OrdersProvider({ children }) {
 
     const now = new Date().toISOString()
     const patch = { ...data, updated_at: now }
+    // ¿Es un COBRO? (marca el pedido como pagado) → nunca pisa otro cobro
+    const isPayment = !!data?.payment_method && typeof data?.status === 'string' && data.status.startsWith('Pagado')
 
-    // 1. Actualización optimista
-    setOrders(prev => prev.map(o => o.id === id ? { ...o, ...patch } : o))
+    // 1. Actualización optimista (guardando el estado previo para revertir)
+    let previous = null
+    setOrders(prev => prev.map(o => {
+      if (o.id !== id) return o
+      previous = o
+      return { ...o, ...patch }
+    }))
 
     // 2. Actualizar en IndexedDB
     IDB.getOrder(id)
@@ -173,17 +186,95 @@ export function OrdersProvider({ children }) {
 
     // 3. Intentar Supabase
     try {
-      await DB.updateOrder(id, data)
-    } catch {
-      // Encolar el UPDATE
-      IDB.addToQueue({
-        entity:   'orders',
-        op:       'UPDATE',
-        entityId: id,
-        data:     patch,
-      }).catch(() => {})
-      window.dispatchEvent(new CustomEvent('pos:queueChanged'))
+      if (isPayment) await DB.payOrder(id, data)
+      else           await DB.updateOrder(id, data)
+    } catch (err) {
+      if (isNetworkError(err)) {
+        // Sin conexión → se guarda en la cola local y se envía al reconectar
+        const pending = { ...patch, _pendingSync: true }
+        setOrders(prev => prev.map(o => o.id === id ? { ...o, ...pending } : o))
+        await IDB.addToQueue({
+          entity:   'orders',
+          op:       'UPDATE',
+          entityId: id,
+          data:     { ...patch, _isPayment: isPayment },
+        }).catch(e => console.warn('[Orders] no se pudo encolar el cambio offline:', e?.message))
+        window.dispatchEvent(new CustomEvent('pos:queueChanged'))
+        return
+      }
+      // Rechazo real del servidor → revertir y avisar a quien llamó
+      if (previous) {
+        const prevSnap = previous
+        setOrders(prev => prev.map(o => o.id === id ? prevSnap : o))
+        IDB.saveOrder(prevSnap).catch(() => {})
+      } else {
+        loadOrders() // sin copia previa (pedido de otro día): se recarga del servidor
+      }
+      const msg = String(err?.message || '')
+      if (msg.includes('ORDER_ALREADY_PAID')) throw new Error('Este pedido ya fue cobrado (probablemente por el mesero). No se registró un segundo cobro.')
+      if (msg.includes('ORDER_CANCELLED'))    throw new Error('Este pedido fue ANULADO. No se puede cobrar.')
+      if (msg.includes('ORDER_NOT_FOUND'))    throw new Error('El pedido ya no existe.')
+      throw new Error(msg || 'No se pudo guardar el cambio')
     }
+  }, [loadOrders])
+
+  /* ── anularOrder ────────────────────────────────────────────────────── */
+  // Solo en línea (no se encola offline): la anulación devuelve insumos y
+  // stock en la base de datos y debe confirmarse en el momento. Si falla,
+  // el pedido queda exactamente como estaba.
+  const anularOrder = useCallback(async (id, motivo) => {
+    if (DEMO_MODE) return DemoStore.update(id, { status: 'anulado' })
+    let result
+    try {
+      result = await DB.anularPedido(id, motivo)
+    } catch (err) {
+      const msg = String(err?.message || '')
+      if (err?.code === 'PGRST202' || /could not find the function/i.test(msg)) {
+        throw new Error('Falta activar la anulación: ejecuta migracion-insumos-recetas.sql en Supabase.')
+      }
+      if (msg.includes('ORDER_CLOSED'))      throw new Error('Este pedido ya fue cobrado/cerrado y no se puede anular.')
+      if (msg.includes('ALREADY_CANCELLED')) throw new Error('Este pedido ya estaba anulado.')
+      if (msg.includes('ORDER_NOT_FOUND'))   throw new Error('El pedido ya no existe.')
+      if (msg.includes('NOT_ALLOWED'))       throw new Error('Solo el administrador puede anular pedidos.')
+      throw new Error(msg || 'No se pudo anular el pedido')
+    }
+    const now = new Date().toISOString()
+    setOrders(prev => prev.map(o => o.id === id ? { ...o, status: 'anulado', updated_at: now } : o))
+    IDB.getOrder(id)
+      .then(local => local && IDB.saveOrder({ ...local, status: 'anulado', updated_at: now }))
+      .catch(() => {})
+    return result
+  }, [])
+
+  /* ── transferOrder ──────────────────────────────────────────────────── */
+  // Traspaso de mesa a otro mozo (cambio de turno). Solo en línea: el
+  // responsable de una mesa no debe quedar "a medias" en una cola offline.
+  // No toca items, rondas, total ni estado: solo el mozo responsable.
+  const transferOrder = useCallback(async (id, waiterId, motivo) => {
+    if (DEMO_MODE) throw new Error('No disponible en modo demo.')
+    let result
+    try {
+      result = await DB.transferirMesa(id, waiterId, motivo)
+    } catch (err) {
+      const msg = String(err?.message || '')
+      if (err?.code === 'PGRST202' || /could not find the function/i.test(msg)) {
+        throw new Error('Falta activar el traspaso: ejecuta migracion-produccion-traspaso-mesas.sql en Supabase.')
+      }
+      if (msg.includes('NOT_ALLOWED'))      throw new Error('Solo el administrador o el cajero pueden transferir mesas.')
+      if (msg.includes('ORDER_CLOSED'))     throw new Error('Esta mesa ya fue cobrada/cerrada.')
+      if (msg.includes('ORDER_CANCELLED'))  throw new Error('Este pedido está anulado.')
+      if (msg.includes('ORDER_NOT_FOUND'))  throw new Error('El pedido ya no existe.')
+      if (msg.includes('WAITER_NOT_FOUND')) throw new Error('Ese mozo no existe o está desactivado.')
+      if (msg.includes('SAME_WAITER'))      throw new Error('La mesa ya es de ese mozo.')
+      throw new Error(msg || 'No se pudo transferir la mesa')
+    }
+    const name = result?.mesero || null
+    const now = new Date().toISOString()
+    setOrders(prev => prev.map(o => o.id === id ? { ...o, waiter_id: waiterId, waiter_name: name ?? o.waiter_name, updated_at: now } : o))
+    IDB.getOrder(id)
+      .then(local => local && IDB.saveOrder({ ...local, waiter_id: waiterId, waiter_name: name ?? local.waiter_name, updated_at: now }))
+      .catch(() => {})
+    return result
   }, [])
 
   /* ── deleteOrder ────────────────────────────────────────────────────── */
@@ -200,31 +291,6 @@ export function OrdersProvider({ children }) {
       window.dispatchEvent(new CustomEvent('pos:queueChanged'))
     }
   }, [])
-
-  /* ── cancelOrder — Anular un pedido NO cobrado (solo admin) ──────────── */
-  // Todo ocurre en la base de datos (función anular_pedido): verifica que no
-  // esté cobrado, devuelve el stock descontado por sus rondas, lo marca como
-  // 'anulado' y libera la mesa. Requiere conexión: no se encola offline, para
-  // que nunca se anule "a ciegas" un pedido que quizá ya se cobró.
-  const cancelOrder = useCallback(async (order, motivo = '') => {
-    if (!order?.id) throw new Error('Pedido no válido')
-    if (DEMO_MODE) { DemoStore.update(order.id, { status: 'anulado' }); return { returned_units: 0 } }
-    const res = await DB.anularPedido(order.id, motivo)
-    setOrders(prev => prev.filter(o => o.id !== order.id))
-    IDB.getOrder(order.id)
-      .then(local => local && IDB.saveOrder({ ...local, status: 'anulado' }))
-      .catch(() => {})
-    DB.logAudit({
-      actorId: user?.uid, actorName: user?.name, action: 'order_cancel',
-      entity: 'orders', entityId: order.id,
-      detail: {
-        mesa: order.table_number || null, zona: order.zone || null,
-        total: order.total || 0, motivo: (motivo || '').trim() || null,
-        stockDevuelto: res?.returned_units || 0,
-      },
-    })
-    return res
-  }, [user])
 
   /* ── resetOrders ────────────────────────────────────────────────────── */
   const resetOrders = useCallback(async () => {
@@ -247,7 +313,7 @@ export function OrdersProvider({ children }) {
   const pending    = orders.filter(o => o.status === 'pending')
   const inProgress = orders.filter(o => o.status === 'in_progress')
   const ready      = orders.filter(o => o.status === 'ready')
-  const active     = orders.filter(o => !o.status?.startsWith('Pagado') && o.status !== 'paid' && o.status !== 'anulado')
+  const active     = orders.filter(o => !o.status?.startsWith('Pagado') && o.status !== 'paid')
   const todaySales = orders.filter(o => o.status?.startsWith('Pagado') || o.status === 'paid')
   const offlinePending = orders.filter(o => o._pendingSync).length
 
@@ -255,7 +321,7 @@ export function OrdersProvider({ children }) {
     <OrdersCtx.Provider value={{
       orders, loading, pending, inProgress, ready, active, todaySales,
       offlinePending,
-      addOrder, updateOrder, deleteOrder, cancelOrder, resetOrders, resetLocalOrders,
+      addOrder, updateOrder, deleteOrder, anularOrder, transferOrder, resetOrders, resetLocalOrders,
     }}>
       {children}
     </OrdersCtx.Provider>
@@ -276,6 +342,7 @@ export const STATUS_LABELS = {
   paid:                'Pagado',
   'Pagado - Efectivo': 'Pagado · Efectivo',
   'Pagado - Yape':     'Pagado · Yape',
+  anulado:             'Anulado',
 }
 
 export const STATUS_NEXT = {

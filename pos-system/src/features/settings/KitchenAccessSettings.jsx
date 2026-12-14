@@ -1,142 +1,166 @@
-import { useEffect, useState } from 'react'
-import { supabase, DB } from '@/services/supabase'
+import { useState, useEffect, useCallback } from 'react'
+import { DB } from '@/services/supabase'
 import { useAuth } from '@/features/auth/AuthContext'
-import { AlertTriangle, Check, Eye, EyeOff, Loader2, Lock } from 'lucide-react'
+import { AlertTriangle, KeyRound, Loader2, Save, Eye, EyeOff, CheckCircle2 } from 'lucide-react'
 
 /* ══════════════════════════════════════════════════════════════════
-   ACCESO DE COCINA — usuario y clave del panel Comanda Cocina
+   AJUSTES → ACCESO DE COCINA
    ══════════════════════════════════════════════════════════════════
-   La clave se guarda CIFRADA en la base de datos (migracion-clave-cocina.sql)
-   y la app de cocina solo recibe sí/no al verificarla: nunca está en el
-   código. Este panel solo la CAMBIA (no se puede leer la clave actual).
-   ══════════════════════════════════════════════════════════════════ */
+   Usuario y clave con los que entra cocina.html. Se guardan CIFRADOS en
+   la base de datos (migracion-acceso-cocina.sql) — nunca en el código.
+   Al cambiar la clave, todas las pantallas de cocina abiertas se cierran
+   solas y deben entrar con la nueva.
+══════════════════════════════════════════════════════════════════ */
 
-function isMissingFn(error) {
-  const msg = String(error?.message || error?.details || '')
-  return error?.code === 'PGRST202' || error?.code === '42883' || /could not find the function/i.test(msg)
+const ERRORES = {
+  NOT_ALLOWED:      'Solo el administrador puede cambiar el acceso de cocina.',
+  USUARIO_INVALIDO: 'El usuario debe tener de 3 a 30 caracteres: letras, números, punto, guion o guion bajo.',
+  CLAVE_INVALIDA:   'La clave debe tener entre 6 y 64 caracteres.',
+}
+function errMsg(err) {
+  const msg = String(err?.message || '')
+  if (err?.code === 'PGRST202' || /could not find the function/i.test(msg)) {
+    return 'Falta activar esta función: ejecuta migracion-acceso-cocina.sql en Supabase.'
+  }
+  const k = Object.keys(ERRORES).find(x => msg.includes(x))
+  return k ? ERRORES[k] : (msg || 'Error desconocido')
+}
+
+const labelStyle = {
+  display: 'block', fontSize: 9, fontWeight: 700, letterSpacing: 1.5,
+  textTransform: 'uppercase', color: 'var(--fog)', marginBottom: 4,
+}
+const inputStyle = {
+  width: '100%', background: 'var(--ink3)', border: '1px solid var(--line2)',
+  borderRadius: 8, padding: '8px 10px', color: 'var(--snow)',
+  fontSize: 13, outline: 'none', boxSizing: 'border-box',
 }
 
 export default function KitchenAccessSettings() {
   const { user } = useAuth()
-  const [current, setCurrent]   = useState(null)   // usuario actual
-  const [missing, setMissing]   = useState(false)
-  const [usuario, setUsuario]   = useState('')
-  const [clave, setClave]       = useState('')
-  const [clave2, setClave2]     = useState('')
-  const [show, setShow]         = useState(false)
-  const [saving, setSaving]     = useState(false)
-  const [err, setErr]           = useState('')
-  const [okMsg, setOkMsg]       = useState('')
+  const [info, setInfo]       = useState(null)   // { usuario, es_inicial, updated_at, bloqueado }
+  const [loadErr, setLoadErr] = useState('')
+  const [usuario, setUsuario] = useState('')
+  const [clave, setClave]     = useState('')
+  const [clave2, setClave2]   = useState('')
+  const [show, setShow]       = useState(false)
+  const [busy, setBusy]       = useState(false)
+  const [msg, setMsg]         = useState(null)   // { ok, text }
 
-  useEffect(() => {
-    let alive = true
-    if (!supabase) return
-    supabase.rpc('get_cocina_usuario').then(({ data, error }) => {
-      if (!alive) return
-      if (error) { if (isMissingFn(error)) setMissing(true); return }
-      setCurrent(data || '')
-      setUsuario(data || '')
-    })
-    return () => { alive = false }
+  const load = useCallback(async () => {
+    try {
+      const data = await DB.getCocinaAcceso()
+      setInfo(data || null)
+      setUsuario(data?.usuario || '')
+      setLoadErr('')
+    } catch (err) {
+      setLoadErr(errMsg(err))
+    }
   }, [])
 
-  async function save() {
-    if (saving) return
-    setErr(''); setOkMsg('')
+  useEffect(() => { load() }, [load])
+
+  async function guardar() {
+    if (busy) return
     const u = usuario.trim().toLowerCase()
-    if (!/^[a-z0-9._-]{3,30}$/.test(u)) { setErr('El usuario debe tener de 3 a 30 caracteres: letras, números, punto, guion o guion bajo (sin espacios).'); return }
-    if (clave.length < 4) { setErr('La clave debe tener al menos 4 caracteres.'); return }
-    if (clave !== clave2) { setErr('Las dos claves no coinciden.'); return }
-    if (clave === '2026') { setErr('Elige una clave distinta a la de fábrica ("2026").'); return }
-    setSaving(true)
+    if (!/^[a-z0-9._-]{3,30}$/.test(u)) { setMsg({ ok: false, text: ERRORES.USUARIO_INVALIDO }); return }
+    if (clave.length < 6 || clave.length > 64) { setMsg({ ok: false, text: ERRORES.CLAVE_INVALIDA }); return }
+    if (clave !== clave2) { setMsg({ ok: false, text: 'Las dos claves no coinciden.' }); return }
+    if (!window.confirm('¿Cambiar el acceso de cocina?\n\nTodas las pantallas de cocina abiertas se cerrarán y deberán entrar con la nueva clave.')) return
+    setBusy(true); setMsg(null)
     try {
-      const { error } = await supabase.rpc('set_cocina_acceso', { p_usuario: u, p_clave: clave })
-      if (error) {
-        const msg = String(error.message || '')
-        if (isMissingFn(error)) throw new Error('Falta ejecutar migracion-clave-cocina.sql en Supabase.')
-        if (/NOT_ALLOWED/.test(msg)) throw new Error('Solo el administrador puede cambiar el acceso de cocina.')
-        if (/USER_INVALID/.test(msg)) throw new Error('Usuario no válido.')
-        if (/PASS_INVALID/.test(msg)) throw new Error('Clave no válida.')
-        throw error
-      }
-      setCurrent(u); setClave(''); setClave2('')
-      setOkMsg('✓ Acceso de cocina actualizado. Usa los nuevos datos la próxima vez que se ingrese a cocina.')
-      DB.logAudit({ actorId: user?.uid, actorName: user?.name, action: 'kitchen_access_change', entity: 'cocina_acceso', entityId: '1', detail: { usuario: u } })
-    } catch (e) {
-      setErr(e?.message || 'No se pudo guardar')
+      await DB.setCocinaAcceso(u, clave)
+      DB.logAudit({
+        actorId: user?.uid, actorName: user?.name, action: 'kitchen_access_change',
+        entity: 'cocina_acceso', entityId: '1', detail: { usuario: u },
+      })
+      setClave(''); setClave2('')
+      setMsg({ ok: true, text: `Listo. Cocina ahora entra con el usuario "${u}" y la clave nueva.` })
+      load()
+    } catch (err) {
+      setMsg({ ok: false, text: errMsg(err) })
     } finally {
-      setSaving(false)
+      setBusy(false)
     }
   }
 
-  if (missing) {
+  if (loadErr) {
     return (
-      <div style={notice}>
-        <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
-        <span>
-          La clave de cocina todavía está escrita dentro de la app. Ejecuta <strong>migracion-clave-cocina.sql</strong> en
-          Supabase (SQL Editor) para guardarla cifrada y poder cambiarla aquí.
-        </span>
+      <div style={{ fontSize: 12, color: '#B7791F', display: 'flex', gap: 6, lineHeight: 1.5 }}>
+        <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 2 }}/> {loadErr}
       </div>
     )
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div style={{ fontSize: 12, color: 'var(--mist)', lineHeight: 1.5 }}>
-        Usuario y clave con los que se entra a <strong>Comanda Cocina</strong>. La clave se guarda cifrada: nadie puede leerla,
-        ni siquiera desde aquí; solo cambiarla. Tras 5 intentos fallidos, el acceso se bloquea 5 minutos.
-        {current !== null && <> Usuario actual: <strong style={{ color: 'var(--snow)' }}>{current || '—'}</strong>.</>}
+      <div style={{ fontSize: 11, color: 'var(--fog)', lineHeight: 1.5 }}>
+        Usuario y clave para entrar a la pantalla de cocina. Se guardan cifrados en la base de datos:
+        nadie puede verlos, ni siquiera desde el código de la página.
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
-        <label style={field}>
-          <span style={lbl}>Usuario</span>
-          <input value={usuario} onChange={e => { setUsuario(e.target.value); setErr('') }} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={30} style={input} />
-        </label>
-        <label style={field}>
-          <span style={lbl}>Nueva clave</span>
-          <div style={{ position: 'relative' }}>
-            <input type={show ? 'text' : 'password'} value={clave} onChange={e => { setClave(e.target.value); setErr('') }} autoComplete="new-password" maxLength={100} style={{ ...input, paddingRight: 38 }} />
-            <button type="button" onClick={() => setShow(s => !s)} aria-label={show ? 'Ocultar clave' : 'Mostrar clave'} style={eye}>
-              {show ? <EyeOff size={14} /> : <Eye size={14} />}
-            </button>
-          </div>
-        </label>
-        <label style={field}>
-          <span style={lbl}>Repite la clave</span>
-          <input type={show ? 'text' : 'password'} value={clave2} onChange={e => { setClave2(e.target.value); setErr('') }} autoComplete="new-password" maxLength={100} style={input} />
-        </label>
-      </div>
-
-      {err && <div style={{ fontSize: 12, color: '#C0392B', display: 'flex', gap: 6, alignItems: 'flex-start' }}><AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />{err}</div>}
-      {okMsg && <div style={{ fontSize: 12, color: '#2E8B57', fontWeight: 700, display: 'flex', gap: 6, alignItems: 'center' }}><Check size={13} />{okMsg}</div>}
-
-      <div>
-        <button onClick={save} disabled={saving} style={{
-          padding: '9px 16px', borderRadius: 8, border: 'none', cursor: saving ? 'wait' : 'pointer',
-          background: 'linear-gradient(135deg, var(--amber), var(--amber2))', color: '#fff',
-          fontWeight: 800, fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6,
+      {info?.es_inicial && (
+        <div style={{
+          padding: '8px 10px', borderRadius: 8, fontSize: 11, lineHeight: 1.5,
+          background: 'rgba(192,57,43,.08)', border: '1px solid rgba(192,57,43,.3)', color: '#C0392B',
+          display: 'flex', gap: 6,
         }}>
-          {saving ? <><Loader2 size={13} style={{ animation: 'spin .8s linear infinite' }} /> Guardando…</> : <><Lock size={13} /> Guardar acceso de cocina</>}
-        </button>
+          <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 2 }}/>
+          <span>Cocina todavía usa la <strong>clave inicial</strong>, que estuvo escrita en el código
+          y otras personas pueden conocer. Cámbiala ahora.</span>
+        </div>
+      )}
+      {info?.bloqueado && (
+        <div style={{ fontSize: 11, color: '#B7791F' }}>
+          ⚠ El login de cocina está bloqueado unos minutos por intentos fallidos. Guardar una clave nueva lo desbloquea.
+        </div>
+      )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
+        <div>
+          <label style={labelStyle}>Usuario</label>
+          <input value={usuario} maxLength={30} autoComplete="off" autoCapitalize="none" spellCheck={false}
+            onChange={e => { setUsuario(e.target.value); setMsg(null) }} style={inputStyle}/>
+        </div>
+        <div>
+          <label style={labelStyle}>Clave nueva</label>
+          <input type={show ? 'text' : 'password'} value={clave} maxLength={64} autoComplete="new-password"
+            onChange={e => { setClave(e.target.value); setMsg(null) }} placeholder="Mínimo 6 caracteres" style={inputStyle}/>
+        </div>
+        <div>
+          <label style={labelStyle}>Repite la clave</label>
+          <input type={show ? 'text' : 'password'} value={clave2} maxLength={64} autoComplete="new-password"
+            onChange={e => { setClave2(e.target.value); setMsg(null) }}
+            onKeyDown={e => { if (e.key === 'Enter') guardar() }} style={inputStyle}/>
+        </div>
       </div>
+
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button onClick={guardar} disabled={busy} style={{
+          display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 14px',
+          borderRadius: 'var(--r2)', border: 'none', fontWeight: 800, fontSize: 12,
+          background: '#8A6418', color: '#fff',
+          cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? .7 : 1,
+        }}>
+          {busy ? <Loader2 size={13} className="anim-spin"/> : <Save size={13}/>} Guardar acceso
+        </button>
+        <button type="button" onClick={() => setShow(s => !s)} style={{
+          display: 'inline-flex', alignItems: 'center', gap: 5, padding: '7px 12px',
+          borderRadius: 'var(--r2)', border: '1px solid var(--line2)', background: 'transparent',
+          color: 'var(--fog)', fontSize: 11, fontWeight: 700, cursor: 'pointer',
+        }}>{show ? <EyeOff size={12}/> : <Eye size={12}/>} {show ? 'Ocultar' : 'Mostrar'}</button>
+        {info?.updated_at && !info?.es_inicial && (
+          <span style={{ fontSize: 10, color: 'var(--fog)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <KeyRound size={11}/> Último cambio: {new Date(info.updated_at).toLocaleString('es-PE')}
+          </span>
+        )}
+      </div>
+
+      {msg && (
+        <div style={{ fontSize: 12, fontWeight: 700, color: msg.ok ? '#2E8556' : '#C0392B', display: 'flex', gap: 5, alignItems: 'center' }}>
+          {msg.ok ? <CheckCircle2 size={13}/> : <AlertTriangle size={13}/>} {msg.text}
+        </div>
+      )}
     </div>
   )
-}
-
-const field = { display: 'block' }
-const lbl = { display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--mist)', marginBottom: 4 }
-const input = {
-  width: '100%', boxSizing: 'border-box', background: 'var(--ink3)', border: '1px solid var(--line2)',
-  borderRadius: 8, padding: '8px 10px', color: 'var(--snow)', fontSize: 13, outline: 'none',
-}
-const eye = {
-  position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)', width: 30, height: 30,
-  border: 'none', background: 'transparent', color: 'var(--fog)', cursor: 'pointer',
-  display: 'flex', alignItems: 'center', justifyContent: 'center',
-}
-const notice = {
-  padding: '10px 12px', background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)',
-  borderRadius: 8, fontSize: 12, color: '#B5832A', lineHeight: 1.5, display: 'flex', gap: 6,
 }

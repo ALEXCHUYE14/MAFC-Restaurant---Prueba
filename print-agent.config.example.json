@@ -1,0 +1,11 @@
+{
+  "supabaseUrl": "https://TU-PROYECTO.supabase.co",
+  "anonKey": "PEGA-AQUI-LA-CLAVE-PUBLICA",
+  "token": "PEGA-AQUI-EL-TOKEN-DEL-PANEL-ADMIN",
+  "impresion": {
+    "escpos": true,
+    "codificacion": "cp850",
+    "columnas": 0
+  },
+  "impresoras": {}
+}

@@ -6,7 +6,6 @@ import { useCaja } from '@/features/cashier/CajaContext'
 import { formatPEN } from '@/utils/currency'
 import { IMG_PLACEHOLDER, handleImgError } from '@/utils/image'
 import { Lock, Loader2, Flame } from 'lucide-react'
-import { hasVariants, applyVariant } from '@/utils/variants'
 
 export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, waiter }) {
   const { effectiveMenu, effectiveCategories } = useInventory()
@@ -16,13 +15,8 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
   const [notes, setNotes] = useState('')
   const [loading, setLoading] = useState(false)
 
-  // Un producto con tamaños aparece una vez por tamaño ("Ceviche (Fuente M.)"),
-  // cada uno con su precio. `id` es la clave de la línea; `productId` el producto.
   const filtered = useMemo(() =>
-    (cat === 'Todos' ? effectiveMenu : effectiveMenu.filter(m => m.cat === cat))
-      .flatMap(m => hasVariants(m)
-        ? m.variants.map(v => { const l = applyVariant(m, v); return { ...l, id: l.lineId, productId: m.id } })
-        : [m]),
+    cat === 'Todos' ? effectiveMenu : effectiveMenu.filter(m => m.cat === cat),
     [effectiveMenu, cat]
   )
 
@@ -73,7 +67,7 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
         waiterColor:  waiter?.color,
         status: 'pending',
         items: cartItems.map(c => ({
-          menuId: c.item.productId ?? c.item.id,
+          menuId: c.item.id,
           name:   c.item.name,
           price:  c.item.price,
           quantity: c.qty,
@@ -108,8 +102,8 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
                 padding: '6px 12px', borderRadius: 20, border: 'none', cursor: 'pointer',
                 fontWeight: 700, fontSize: 11, letterSpacing: .5, whiteSpace: 'nowrap',
                 transition: 'all .15s',
-                background: cat === c ? 'var(--primary)' : 'var(--ink3)',
-                color: cat === c ? 'var(--primary-fg)' : 'var(--mist)',
+                background: cat === c ? 'var(--brand-ink)' : 'var(--ink3)',
+                color: cat === c ? 'var(--on-brand)' : 'var(--mist)',
               }}
             >
               {(() => { const Icon = CAT_ICONS[c] || CAT_ICONS.Todos; return <Icon size={13} style={{verticalAlign:-2, marginRight:3}}/>; })()}{c}
@@ -128,8 +122,8 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
                 <div
                   key={item.id}
                   style={{
-                    background: qty > 0 ? 'rgba(140,109,44,.06)' : 'var(--ink3)',
-                    border: `1px solid ${qty > 0 ? 'rgba(140,109,44,.3)' : 'var(--line)'}`,
+                    background: qty > 0 ? 'rgba(154,111,31,.06)' : 'var(--ink3)',
+                    border: `1px solid ${qty > 0 ? 'rgba(154,111,31,.3)' : 'var(--line)'}`,
                     borderRadius: 'var(--r2)', padding: 10,
                     display: 'flex', alignItems: 'center', gap: 10,
                     transition: 'all .15s',
@@ -195,7 +189,7 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
                       </span>
                       <button
                         onClick={() => setQty(item, 1)}
-                        style={btnStyle('#2E8B57', !isAvailable)}
+                        style={btnStyle('#2E8556', !isAvailable)}
                         disabled={!isAvailable}
                       >+</button>
                     </div>
@@ -274,7 +268,7 @@ export default function NewOrderModal({ open, onClose, onSubmit, tableNumber, wa
               style={{
                 flex: 2, padding: 11,
                 background: (cartItems.length > 0 && cajaAbierta)
-                  ? 'linear-gradient(135deg, var(--amber), var(--amber2))'
+                  ? '#8A6418'
                   : 'var(--ink4)',
                 border: 'none', borderRadius: 'var(--r2)',
                 color: (cartItems.length > 0 && cajaAbierta) ? '#FFFFFF' : 'var(--fog)',

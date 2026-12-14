@@ -5,6 +5,7 @@ import { TablesProvider }    from '@/features/tables/TablesContext'
 import { InventoryProvider } from '@/features/inventory/InventoryContext'
 import { ExpensesProvider }  from '@/features/expenses/ExpensesContext'
 import { CajaProvider }      from '@/features/cashier/CajaContext'
+import { InsumosProvider }   from '@/features/insumos/InsumosContext'
 import { OfflineProvider }   from '@/context/OfflineContext'
 import OfflineIndicator      from '@/components/OfflineIndicator'
 import ErrorBoundary         from '@/components/ErrorBoundary'
@@ -39,7 +40,10 @@ export default function App() {
                       <Route path="/admin" element={
                         <ProtectedRoute roles={['admin']}>
                           <ErrorBoundary label="Panel Admin">
-                            <AdminDashboard />
+                            {/* Insumos solo se carga para el admin (sus tablas son solo-admin). */}
+                            <InsumosProvider>
+                              <AdminDashboard />
+                            </InsumosProvider>
                           </ErrorBoundary>
                         </ProtectedRoute>
                       } />

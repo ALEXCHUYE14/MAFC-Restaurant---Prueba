@@ -4,7 +4,6 @@ import { formatDate } from '@/utils/dates'
 import { Skeleton } from '@/components/Loader'
 import { useAuth } from '@/features/auth/AuthContext'
 import { useTables } from '@/features/tables/TablesContext'
-import ClienteQuickPicker from '@/features/customers/ClienteQuickPicker'
 import {
   PlusCircle, AlertTriangle, CalendarDays, Users, Phone, Check, Flag, X,
   Trash2, Loader2, Save, Info,
@@ -21,10 +20,10 @@ import {
    ══════════════════════════════════════════════════════════════════ */
 
 const ESTADO_META = {
-  pendiente:  { label: 'Pendiente',  color: '#B5832A', bg: 'rgba(181,131,42,.10)' },
-  confirmada: { label: 'Confirmada', color: '#8C6D2C', bg: 'rgba(140,109,44,.10)' },
-  completada: { label: 'Completada', color: '#2E8B57', bg: 'rgba(46,139,87,.10)' },
-  cancelada:  { label: 'Cancelada',  color: '#A8A29E', bg: 'rgba(168,162,158,.10)' },
+  pendiente:  { label: 'Pendiente',  color: '#B7791F', bg: 'rgba(183,121,31,.10)' },
+  confirmada: { label: 'Confirmada', color: '#9A6F1F', bg: 'rgba(154,111,31,.10)' },
+  completada: { label: 'Completada', color: '#2E8556', bg: 'rgba(46,133,86,.10)' },
+  cancelada:  { label: 'Cancelada',  color: '#A8A196', bg: 'rgba(168,161,150,.10)' },
 }
 
 const EMPTY_FORM = { clienteNombre: '', telefono: '', personas: '2', fecha: '', hora: '', mesaNumero: '', notas: '' }
@@ -48,16 +47,6 @@ export default function ReservationsPanel() {
   const [formError, setFormError] = useState('')
   const [saving,   setSaving]   = useState(false)
   const [showForm, setShowForm] = useState(false)
-  // Ficha del cliente (CRM) ligada a la reserva — opcional
-  const [cliente,  setCliente]  = useState(null)
-  function onClienteChange(c) {
-    setCliente(c)
-    if (c) setForm(p => ({
-      ...p,
-      clienteNombre: p.clienteNombre.trim() ? p.clienteNombre : String(c.nombre || '').slice(0, 80),
-      telefono:      p.telefono.trim() ? p.telefono : (c.celular || ''),
-    }))
-  }
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -118,14 +107,12 @@ export default function ReservationsPanel() {
         mesaNumero,
         notas:         form.notas.trim() || null,
         createdBy:     user?.name || null,
-        clienteId:     cliente?.id || null,
       })
       DB.logAudit({
         actorId: user?.uid, actorName: user?.name, action: 'reservation_create',
         entity: 'reservas', entityId: id, detail: { cliente: nombre, fechaHora, personas },
       })
       setForm(EMPTY_FORM)
-      setCliente(null)
       setShowForm(false)
       await load()
     } catch (err) {
@@ -178,17 +165,17 @@ export default function ReservationsPanel() {
             style={{
               padding: '6px 14px', borderRadius: 20, cursor: 'pointer',
               border: `1px solid ${view === t.key ? 'var(--amber)' : 'var(--line2)'}`,
-              background: view === t.key ? 'rgba(181,131,42,.12)' : 'transparent',
+              background: view === t.key ? 'rgba(183,121,31,.12)' : 'transparent',
               color: view === t.key ? 'var(--amber)' : 'var(--fog)',
               fontSize: 12, fontWeight: 700,
             }}
           >{t.label}</button>
         ))}
         <button
-          onClick={() => { setCliente(null); setShowForm(true) }}
+          onClick={() => setShowForm(true)}
           style={{
             marginLeft: 'auto', padding: '7px 16px', borderRadius: 'var(--r2)', border: 'none',
-            background: 'linear-gradient(135deg, #B5832A, #94681F)', color: '#fff',
+            background: '#8A6418', color: '#fff',
             fontWeight: 800, fontSize: 12, cursor: 'pointer',
             display: 'flex', alignItems: 'center', gap: 5,
           }}><PlusCircle size={14}/> Nueva reserva</button>
@@ -213,7 +200,7 @@ export default function ReservationsPanel() {
       {!loading && !error && reservas.length === 0 && (
         <div style={{
           margin: '10px 14px 0', padding: '9px 12px', flexShrink: 0,
-          background: 'rgba(168,162,158,.10)', border: '1px solid var(--line2)',
+          background: 'rgba(168,161,150,.10)', border: '1px solid var(--line2)',
           borderRadius: 8, fontSize: 11, color: 'var(--fog)', lineHeight: 1.5,
           display: 'flex', gap: 6,
         }}>
@@ -292,7 +279,7 @@ export default function ReservationsPanel() {
       {showForm && (
         <div
           style={{
-            position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(31,29,27,.5)',
+            position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(20,19,17,.5)',
             display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
           }}
           onClick={() => !saving && setShowForm(false)}
@@ -300,16 +287,11 @@ export default function ReservationsPanel() {
           <div onClick={e => e.stopPropagation()} style={{
             background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16,
             padding: '22px 20px', maxWidth: 420, width: '100%', maxHeight: '90vh', overflowY: 'auto',
-            boxShadow: '0 20px 60px rgba(31,29,27,.3)',
+            boxShadow: '0 20px 60px rgba(20,19,17,.3)',
           }}>
             <h2 style={{ fontFamily: 'var(--display)', fontSize: 18, color: 'var(--amber)', letterSpacing: 1, marginBottom: 14, display: 'flex', alignItems: 'center', gap: 7 }}>
               <CalendarDays size={16}/> Nueva reserva
             </h2>
-
-            {/* Cliente frecuente (opcional): liga la reserva a su ficha */}
-            <div style={{ marginBottom: 10 }}>
-              <ClienteQuickPicker value={cliente} onChange={onClienteChange} disabled={saving} />
-            </div>
 
             <label style={labelStyle}>Nombre del cliente *</label>
             <input value={form.clienteNombre} onChange={e => setField('clienteNombre', e.target.value)} style={inputStyle} maxLength={80} />
@@ -357,7 +339,7 @@ export default function ReservationsPanel() {
               }}>Cancelar</button>
               <button onClick={handleCreate} disabled={saving} style={{
                 flex: 2, padding: '10px 0', borderRadius: 'var(--r2)', border: 'none',
-                background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #B5832A, #94681F)',
+                background: saving ? 'var(--ink3)' : '#8A6418',
                 color: saving ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 13,
                 cursor: saving ? 'not-allowed' : 'pointer',
                 display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,

@@ -34,9 +34,9 @@ export default function KitchenView() {
   }, [])
 
   const columns = [
-    { key: 'pending',     label: 'NUEVOS',        data: pending,    color: '#B5832A', icon: '🔔' },
-    { key: 'in_progress', label: 'EN PREPARACIÓN', data: inProgress, color: '#C8612A', icon: '🍳' },
-    { key: 'ready',       label: 'LISTOS',          data: ready,     color: '#2E8B57', icon: '✅' },
+    { key: 'pending',     label: 'NUEVOS',        data: pending,    color: '#B7791F', icon: '🔔' },
+    { key: 'in_progress', label: 'EN PREPARACIÓN', data: inProgress, color: '#B5651D', icon: '🍳' },
+    { key: 'ready',       label: 'LISTOS',          data: ready,     color: '#2E8556', icon: '✅' },
   ]
 
   return (
@@ -70,7 +70,7 @@ export default function KitchenView() {
           </span>
           <div style={{
             display: 'flex', alignItems: 'center', gap: 6,
-            background: 'rgba(200,97,42,.10)', border: '1px solid rgba(200,97,42,.30)',
+            background: 'rgba(181,101,29,.10)', border: '1px solid rgba(181,101,29,.30)',
             borderRadius: 20, padding: '4px 10px',
           }}>
             <span style={{ fontSize: 12 }}>{user?.avatar}</span>

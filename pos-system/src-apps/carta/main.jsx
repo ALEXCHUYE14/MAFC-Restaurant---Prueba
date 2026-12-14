@@ -23,7 +23,7 @@
 import React from 'react'
 import * as ReactDOM from 'react-dom/client'
 import { createClient } from '@supabase/supabase-js'
-import { SUPABASE_URL, SUPABASE_KEY } from '@/config/supabaseConfig'
+import { SUPABASE_URL, SUPABASE_KEY } from '@/config/supabaseProject'
 import {
   UtensilsCrossed, Fish, Soup, Salad, Beer, Wine, Coffee, CakeSlice, IceCreamCone,
   Pizza, Drumstick, EggFried, Sandwich, CupSoda, Martini, Flame, Beef, Shell,
@@ -31,7 +31,7 @@ import {
   BookOpen, ConciergeBell, RefreshCw, Info, Trash2, ImageOff, ScanLine,
 } from 'lucide-react'
 import { encodeOrderQr } from '@/utils/orderQr'
-import { normalizeVariants, hasVariants, findVariant, applyVariant, minVariantPrice } from '@/utils/variants'
+import { normalizeVariants, hasVariants, variantLineId, baseProductId, resolveCatalogItem, priceLabel } from '@/utils/variants'
 
 const { useState, useEffect, useMemo, useRef, useCallback } = React
 
@@ -126,17 +126,20 @@ function mapRow(r) {
     description: String(r.description || '').trim(),
     // stock 0 = agotado aunque `available` no se haya actualizado
     available:   r.available !== false && !(r.stock !== null && r.stock !== undefined && Number(r.stock) <= 0),
-    variants:    normalizeVariants(r.variants),   // tamaños (Fuente P./M./G.) — [] = precio único
+    // Tamaños (Fuente P./M./G.) — null si el plato tiene un solo precio
+    variants:    normalizeVariants(r.variants),
   }
 }
 
-// Clave de una línea de la selección: "<id>" o "<id>~<tamaño>"
-const selKey = (id, v) => (v ? `${id}~${v}` : String(id))
-const splitKey = key => { const i = String(key).indexOf('~'); return i < 0 ? [String(key), null] : [key.slice(0, i), key.slice(i + 1)] }
-// Unidades de un producto en la selección, sumando todos sus tamaños
-const qtyOfProduct = (sel, id) => Object.entries(sel).reduce((n, [k, q]) => (splitKey(k)[0] === id ? n + q : n), 0)
-// Precio a mostrar en la tarjeta: con tamaños, el más bajo ("desde")
-const displayPrice = item => (hasVariants(item) ? minVariantPrice(item.variants, item.price) : item.price)
+// Lee la carta. Pide la columna de tamaños; si la base aún no la tiene
+// (migración pendiente), repite la consulta sin ella: la carta nunca se cae.
+const MENU_COLS = 'id, name, cat, price, img_url, description, available, stock'
+async function fetchMenu() {
+  const q = cols => _supabase.from('menu_items').select(cols).order('created_at', { ascending: true })
+  const res = await q(`${MENU_COLS}, variants`)
+  if (res.error && /variants/i.test(String(res.error.message || ''))) return q(MENU_COLS)
+  return res
+}
 
 /* ── Datos ──────────────────────────────────────────────────────── */
 function readBiz() {
@@ -162,17 +165,10 @@ function useCarta() {
     inFlight.current = true
     lastLoad.current = Date.now()
     try {
-      const BASE_COLS = 'id, name, cat, price, img_url, description, available, stock'
-      let [menuRes, bizRes] = await Promise.all([
-        _supabase.from('menu_items')
-          .select(BASE_COLS + ', variants')
-          .order('created_at', { ascending: true }),
+      const [menuRes, bizRes] = await Promise.all([
+        fetchMenu(),
         _supabase.from('negocio_config').select('nombre, direccion').eq('id', 1).maybeSingle(),
       ])
-      // migracion-tamanos-platos.sql aún no ejecutada → la carta sigue funcionando
-      if (menuRes.error && /variants/i.test(String(menuRes.error.message || ''))) {
-        menuRes = await _supabase.from('menu_items').select(BASE_COLS).order('created_at', { ascending: true })
-      }
       if (menuRes.error) throw menuRes.error
       const list = (menuRes.data || []).map(mapRow).filter(Boolean)
       // Si nada cambió se conserva la MISMA referencia: sin re-render, sin
@@ -257,12 +253,12 @@ function Thumb({ src, alt, size = 30 }) {
 function ItemCard({ item, qty, onOpen }) {
   return (
     <button className={`item${item.available ? '' : ' off'}`} onClick={() => onOpen(item)}
-      aria-label={`${item.name}, ${hasVariants(item) ? 'desde ' : ''}${fmt(displayPrice(item))}${item.available ? '' : ', agotado'}`}>
+      aria-label={`${item.name}, ${priceLabel(item, fmt)}${item.available ? '' : ', agotado'}`}>
       <div className="item-body">
         <div className="item-name">{item.name}</div>
         {item.description && <div className="item-desc">{item.description}</div>}
         <div className="item-foot">
-          <span className="price">{hasVariants(item) && <small style={{ fontWeight: 600, opacity: .7 }}>desde </small>}{fmt(displayPrice(item))}</span>
+          <span className="price">{priceLabel(item, fmt)}</span>
           {!item.available && <span className="badge out">Agotado</span>}
           {item.available && qty > 0 && <span className="badge qty">{qty} en tu lista</span>}
         </div>
@@ -288,76 +284,27 @@ function useSheetLock(open, onClose) {
   }, [open, onClose])
 }
 
-// Plato con tamaños: una fila por tamaño, cada una con su cantidad
-function VariantSheet({ item, sel, onClose, onSave }) {
-  const [qtys, setQtys] = useState(() => Object.fromEntries(item.variants.map(v => [v.key, sel[selKey(item.id, v.key)] || 0])))
-  const [broken, setBroken] = useState(false)
-  useSheetLock(true, onClose)
-  const img = !broken && item.img
-  const total = item.variants.reduce((s, v) => s + v.price * (qtys[v.key] || 0), 0)
-  const hadAny = item.variants.some(v => (sel[selKey(item.id, v.key)] || 0) > 0)
-  const units = Object.values(qtys).reduce((s, q) => s + q, 0)
-  const bump = (k, d) => setQtys(p => ({ ...p, [k]: Math.max(0, Math.min(MAX_QTY, (p[k] || 0) + d)) }))
-  return (
-    <>
-      <div className="scrim" onClick={onClose} />
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={item.name}>
-        <button className="sheet-close" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
-        <div className="sheet-scroll">
-          {img
-            ? <img className="sheet-img" src={img} alt={item.name} decoding="async" onError={() => setBroken(true)} />
-            : <div className="sheet-img sheet-img-ph"><ImageOff size={40} strokeWidth={1.4} /></div>}
-          <div className="sheet-pad">
-            <div className="sheet-cat">{prettyCat(item.cat)}</div>
-            <h2 className="sheet-title">{item.name}</h2>
-            {item.description && <p className="sheet-desc">{item.description}</p>}
-            {!item.available ? (
-              <div className="notice" style={{ marginTop: 14 }}>
-                <Info size={16} style={{ marginTop: 1 }} />
-                <span>Este producto está agotado por ahora. Consulta con tu mesero por alternativas.</span>
-              </div>
-            ) : (
-              <div style={{ marginTop: 14 }}>
-                {item.variants.map(v => (
-                  <div className="sel-row" key={v.key} style={{ padding: '10px 0' }}>
-                    <div className="sel-info">
-                      <div className="sel-name">{v.label}</div>
-                      <div className="sel-price">{fmt(v.price)}</div>
-                    </div>
-                    <div className="stepper">
-                      <button onClick={() => bump(v.key, -1)} disabled={!(qtys[v.key] > 0)} aria-label={`Quitar un ${item.name} ${v.label}`}><Minus size={16} /></button>
-                      <span aria-live="polite">{qtys[v.key] || 0}</span>
-                      <button onClick={() => bump(v.key, 1)} disabled={(qtys[v.key] || 0) >= MAX_QTY} aria-label={`Agregar un ${item.name} ${v.label}`}><Plus size={16} /></button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-        {item.available && (
-          <div className="sheet-foot">
-            <button className={`btn btn-block ${units === 0 ? 'btn-ghost' : 'btn-primary'}`}
-              disabled={units === 0 && !hadAny}
-              onClick={() => { item.variants.forEach(v => onSave(selKey(item.id, v.key), qtys[v.key] || 0)); onClose() }}>
-              {units === 0
-                ? <><Trash2 size={18} /> Quitar de mi lista</>
-                : hadAny
-                  ? <>Actualizar · {fmt(total)}</>
-                  : <><Plus size={18} /> Agregar · {fmt(total)}</>}
-            </button>
-          </div>
-        )}
-      </div>
-    </>
-  )
-}
-
-function ItemSheet({ item, currentQty, onClose, onSave }) {
+function ItemSheet({ item, sel, onClose, onSave }) {
+  const sizes = hasVariants(item) ? item.variants : null
+  // Tamaño elegido: el que ya está en la lista del cliente, o el primero.
+  const [size, setSize] = useState(() => {
+    if (!sizes) return null
+    const inList = sizes.find(v => (sel[variantLineId(item.id, v.k)] || 0) > 0)
+    return (inList || sizes[0]).k
+  })
+  const v         = sizes ? (sizes.find(x => x.k === size) || sizes[0]) : null
+  const lineId    = v ? variantLineId(item.id, v.k) : item.id
+  const unitPrice = v ? v.price : item.price
+  const currentQty = sel[lineId] || 0
   const [qty, setQty] = useState(currentQty > 0 ? currentQty : 1)
   const [broken, setBroken] = useState(false)
   useSheetLock(true, onClose)
   const img = !broken && item.img
+  function pickSize(k) {
+    setSize(k)
+    const q = sel[variantLineId(item.id, k)] || 0
+    setQty(q > 0 ? q : 1)
+  }
   return (
     <>
       <div className="scrim" onClick={onClose} />
@@ -371,7 +318,17 @@ function ItemSheet({ item, currentQty, onClose, onSave }) {
             <div className="sheet-cat">{prettyCat(item.cat)}</div>
             <h2 className="sheet-title">{item.name}</h2>
             {item.description && <p className="sheet-desc">{item.description}</p>}
-            <div className="sheet-price">{fmt(item.price)}</div>
+            <div className="sheet-price">{fmt(unitPrice)}</div>
+            {sizes && item.available && (
+              <div role="radiogroup" aria-label="Tamaño" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+                {sizes.map(s => (
+                  <button key={s.k} type="button" role="radio" aria-checked={s.k === v.k}
+                    className={`chip${s.k === v.k ? ' on' : ''}`} onClick={() => pickSize(s.k)}>
+                    {s.label} · {fmt(s.price)}
+                  </button>
+                ))}
+              </div>
+            )}
             {!item.available && (
               <div className="notice" style={{ marginTop: 14 }}>
                 <Info size={16} style={{ marginTop: 1 }} />
@@ -390,12 +347,12 @@ function ItemSheet({ item, currentQty, onClose, onSave }) {
                 disabled={qty >= MAX_QTY} aria-label="Agregar uno"><Plus size={18} /></button>
             </div>
             <button className={`btn btn-block ${qty === 0 ? 'btn-ghost' : 'btn-primary'}`}
-              onClick={() => { onSave(item.id, qty); onClose() }}>
+              onClick={() => { onSave(lineId, qty); onClose() }}>
               {qty === 0
                 ? <><Trash2 size={18} /> Quitar de mi lista</>
                 : currentQty > 0
-                  ? <>Actualizar · {fmt(item.price * qty)}</>
-                  : <><Plus size={18} /> Agregar · {fmt(item.price * qty)}</>}
+                  ? <>Actualizar · {fmt(unitPrice * qty)}</>
+                  : <><Plus size={18} /> Agregar · {fmt(unitPrice * qty)}</>}
             </button>
           </div>
         )}
@@ -415,19 +372,19 @@ function SelectionSheet({ lines, total, count, onQty, onClear, onShow, onClose }
         <h2 className="sheet-h">Mi selección</h2>
         <p className="sheet-sub">{count} {count === 1 ? 'producto' : 'productos'} · muéstrala a tu mesero para hacer tu pedido</p>
         <div className="sheet-scroll">
-          {lines.map(({ key, item, qty }) => (
-            <div className="sel-row" key={key}>
+          {lines.map(({ item, qty }) => (
+            <div className="sel-row" key={item.id}>
               <div className="sel-img"><Thumb src={item.img} alt="" size={20} /></div>
               <div className="sel-info">
                 <div className="sel-name">{item.name}</div>
                 <div className="sel-price">{fmt(item.price)} c/u</div>
               </div>
               <div className="stepper">
-                <button onClick={() => onQty(key, qty - 1)} aria-label={`Quitar un ${item.name}`}>
+                <button onClick={() => onQty(item.id, qty - 1)} aria-label={`Quitar un ${item.name}`}>
                   {qty === 1 ? <Trash2 size={16} /> : <Minus size={16} />}
                 </button>
                 <span>{qty}</span>
-                <button onClick={() => onQty(key, qty + 1)} disabled={qty >= MAX_QTY} aria-label={`Agregar un ${item.name}`}><Plus size={16} /></button>
+                <button onClick={() => onQty(item.id, qty + 1)} disabled={qty >= MAX_QTY} aria-label={`Agregar un ${item.name}`}><Plus size={16} /></button>
               </div>
             </div>
           ))}
@@ -454,7 +411,7 @@ function SelectionSheet({ lines, total, count, onQty, onClear, onShow, onClose }
 function OrderQr({ lines }) {
   const [img, setImg]   = useState(null)
   const [fail, setFail] = useState(false)
-  const enc = useMemo(() => encodeOrderQr(lines.map(l => ({ id: l.id, v: l.v, qty: l.qty }))), [lines])
+  const enc = useMemo(() => encodeOrderQr(lines.map(l => ({ id: l.item.id, qty: l.qty }))), [lines])
 
   useEffect(() => {
     let alive = true
@@ -498,8 +455,8 @@ function ShowToWaiter({ lines, total, bizName, onClose }) {
         </div>
         <OrderQr lines={lines} />
         <div className="show-list">
-          {lines.map(({ key, item, qty }) => (
-            <div className="show-row" key={key}>
+          {lines.map(({ item, qty }) => (
+            <div className="show-row" key={item.id}>
               <span className="show-qty">{qty}×</span>
               <span className="show-name">{item.name}</span>
               <span className="show-sub">{fmt(item.price * qty)}</span>
@@ -565,22 +522,20 @@ function App() {
   // Líneas de la selección con datos vigentes (descarta lo eliminado o agotado)
   const lines = useMemo(() => {
     if (!items) return []
-    const byId = new Map(items.map(i => [i.id, i]))
+    // resolveCatalogItem entiende los tamaños ('<id>~m') con su precio vigente
     return Object.entries(sel)
-      .map(([key, qty]) => {
-        const [id, v] = splitKey(key)
-        const base = byId.get(id)
-        if (!base) return null
-        if (hasVariants(base)) {
-          const variant = findVariant(base, v)
-          if (!variant) return null                      // tamaño que ya no existe
-          return { key, id, v, qty, item: applyVariant(base, variant) }
-        }
-        if (v) return null                                // el plato ya no tiene tamaños
-        return { key, id, v: null, qty, item: base }
-      })
-      .filter(l => l && l.item.available && l.qty > 0)
+      .map(([id, qty]) => ({ item: resolveCatalogItem(items, id), qty }))
+      .filter(l => l.item && l.item.available && l.qty > 0)
   }, [items, sel])
+  // Unidades en la lista por plato (suma todos sus tamaños) — para la tarjeta
+  const qtyByBase = useMemo(() => {
+    const m = {}
+    for (const [id, qty] of Object.entries(sel)) {
+      const b = String(baseProductId(id))
+      m[b] = (m[b] || 0) + (qty || 0)
+    }
+    return m
+  }, [sel])
   const count = lines.reduce((s, l) => s + l.qty, 0)
   const total = lines.reduce((s, l) => s + l.item.price * l.qty, 0)
 
@@ -594,12 +549,12 @@ function App() {
   // (no debe desaparecer de la lista del cliente sin explicación).
   useEffect(() => {
     if (!items) return
-    const valid = new Set(lines.map(l => l.key))
-    const stale = Object.keys(sel).filter(k => !valid.has(k))
+    const valid = new Set(lines.map(l => l.item.id))
+    const stale = Object.keys(sel).filter(id => !valid.has(id))
     if (!stale.length) return
-    const byId = new Map(items.map(i => [i.id, i]))
-    const names = [...new Set(stale.map(k => byId.get(splitKey(k)[0])?.name).filter(Boolean))]
-    stale.forEach(k => setQty(k, 0))
+    const byId = new Map(items.map(i => [String(i.id), i]))
+    const names = [...new Set(stale.map(id => byId.get(String(baseProductId(id)))?.name).filter(Boolean))]
+    stale.forEach(id => setQty(id, 0))
     if (names.length) {
       setNotice(`${names.join(', ')} ${names.length === 1 ? 'se agotó y se quitó' : 'se agotaron y se quitaron'} de tu lista.`)
     } else {
@@ -728,7 +683,7 @@ function App() {
               <div className="section-rule" />
             </div>
             <div className="grid">
-              {s.items.map(it => <ItemCard key={it.id} item={it} qty={qtyOfProduct(sel, it.id)} onOpen={i => setOpenId(i.id)} />)}
+              {s.items.map(it => <ItemCard key={it.id} item={it} qty={qtyByBase[String(it.id)] || 0} onOpen={i => setOpenId(i.id)} />)}
             </div>
           </section>
         ))}
@@ -761,10 +716,9 @@ function App() {
         </div>
       )}
 
-      {openItem && (hasVariants(openItem)
-        ? <VariantSheet key={openItem.id} item={openItem} sel={sel} onClose={closeItem} onSave={setQty} />
-        : <ItemSheet key={openItem.id} item={openItem} currentQty={sel[openItem.id] || 0}
-            onClose={closeItem} onSave={setQty} />
+      {openItem && (
+        <ItemSheet key={openItem.id} item={openItem} sel={sel}
+          onClose={closeItem} onSave={setQty} />
       )}
       {showSel && count > 0 && (
         <SelectionSheet lines={lines} total={total} count={count} onQty={setQty}

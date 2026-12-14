@@ -3,10 +3,10 @@ import { useOrders, STATUS_LABELS } from './OrdersContext'
 import OrderCard from './OrderCard'
 import { Skeleton } from '@/components/Loader'
 
-const STATUS_TABS = ['all', 'pending', 'in_progress', 'ready', 'served', 'paid']
+const STATUS_TABS = ['all', 'pending', 'in_progress', 'ready', 'served', 'paid', 'anulado']
 
 export default function OrderPanel({ role, onPayOrder }) {
-  const { orders, loading, updateOrder, cancelOrder, pending, inProgress, ready } = useOrders()
+  const { orders, loading, updateOrder, pending, inProgress, ready } = useOrders()
   const [tab, setTab] = useState('all')
 
   const filtered = useMemo(() => {
@@ -45,8 +45,8 @@ export default function OrderPanel({ role, onPayOrder }) {
                 padding: '6px 12px', borderRadius: 20, border: 'none',
                 fontWeight: 700, fontSize: 11, letterSpacing: .5, whiteSpace: 'nowrap',
                 cursor: 'pointer', transition: 'all .15s', position: 'relative',
-                background: active ? 'var(--primary)' : 'var(--ink3)',
-                color: active ? 'var(--primary-fg)' : 'var(--mist)',
+                background: active ? 'var(--brand-ink)' : 'var(--ink3)',
+                color: active ? 'var(--on-brand)' : 'var(--mist)',
               }}
             >
               {tabLabel(t)}
@@ -72,9 +72,9 @@ export default function OrderPanel({ role, onPayOrder }) {
         borderBottom: '1px solid var(--line)', flexShrink: 0,
       }}>
         {[
-          { label: 'Pendientes', val: pending.length,     color: '#B5832A' },
-          { label: 'En cocina',  val: inProgress.length,  color: '#C8612A' },
-          { label: 'Listos',     val: ready.length,       color: '#8C6D2C' },
+          { label: 'Pendientes', val: pending.length,     color: '#B7791F' },
+          { label: 'En cocina',  val: inProgress.length,  color: '#B5651D' },
+          { label: 'Listos',     val: ready.length,       color: '#9A6F1F' },
           { label: 'Total hoy',  val: orders.length,      color: 'var(--mist)' },
         ].map(s => (
           <div key={s.label} style={{
@@ -108,7 +108,6 @@ export default function OrderPanel({ role, onPayOrder }) {
               order={order}
               role={role}
               onUpdate={updateOrder}
-              onCancel={role === 'admin' ? cancelOrder : undefined}
             />
           ))
         )}

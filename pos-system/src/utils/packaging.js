@@ -1,63 +1,59 @@
 /* ══════════════════════════════════════════════════════════════════
-   ENVASES DESCARTABLES PARA LLEVAR — cálculos compartidos
-   (panel admin + app del mesero). migracion-envases.sql
+   ENVASES DESCARTABLES (para llevar) — reglas compartidas
    ══════════════════════════════════════════════════════════════════
-   La app calcula para MOSTRAR y cobrar; la base de datos vuelve a
-   calcular packaging_total y el total (trigger), así que un monto
-   manipulado en el navegador no llega a guardarse.
+   Un contador en el carrito: N envases × precio fijo por envase (Ajustes →
+   Datos del negocio). Se guarda en el pedido como:
+     packaging_count  (entero 0–200)
+     packaging_unit   (precio por envase con el que se cobró)
+     packaging_total  (count × unit)
+   y el total del pedido = platos + packaging_total.
+
+   · NO es un producto: no toca el stock ni la ficha de los platos.
+   · La base de datos (migracion-mejoras-local.sql) RECALCULA y valida estos
+     montos al guardar: un cliente no puede mandar un precio o un total
+     inventado.
+   · El precio por envase queda "congelado" en cada pedido: si el dueño lo
+     cambia a media jornada, las cuentas ya abiertas no cambian.
    ══════════════════════════════════════════════════════════════════ */
 
-export const PACKAGING_MAX = 99
+export const MAX_PACKAGING   = 200
+export const DEFAULT_PK_UNIT = 1
 
-// Cantidad válida: entero entre 0 y 99
-export function clampPackaging(n) {
-  const v = Math.floor(Number(n))
-  if (!Number.isFinite(v) || v < 0) return 0
-  return Math.min(PACKAGING_MAX, v)
+const round2 = n => Math.round((Number(n) || 0) * 100) / 100
+
+// Cantidad válida: entero entre 0 y MAX_PACKAGING
+export function clampPackagingCount(n) {
+  const c = Math.floor(Number(n) || 0)
+  return Math.max(0, Math.min(MAX_PACKAGING, c))
 }
 
-// Precio por envase válido (0 – 50), redondeado a céntimos
-export function cleanUnitPrice(p) {
-  const v = Number(p)
-  if (!Number.isFinite(v) || v < 0 || v > 50) return null
-  return Math.round(v * 100) / 100
+// Precio por envase válido (0 a 100 soles); si no, el valor por defecto
+export function normalizePackagingUnit(v) {
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? round2(n) : DEFAULT_PK_UNIT
 }
 
-// Monto de envases en céntimos exactos (evita errores de coma flotante)
 export function packagingTotal(count, unit) {
-  const c = clampPackaging(count)
-  const u = cleanUnitPrice(unit)
-  if (!c || u === null) return 0
-  return Math.round(c * Math.round(u * 100)) / 100
+  return round2(clampPackagingCount(count) * normalizePackagingUnit(unit))
 }
 
-// Suma de platos (precio × cantidad), en céntimos exactos
+// Suma de platos (precio × cantidad), redondeada a céntimos
 export function itemsTotal(items) {
-  const cents = (items || []).reduce((s, i) => {
-    const price = Number(i?.price ?? i?.item?.price) || 0
-    const qty   = Number(i?.qty ?? i?.quantity) || 0
-    return s + Math.round(price * 100) * qty
-  }, 0)
-  return Math.round(cents) / 100
+  return round2((Array.isArray(items) ? items : []).reduce(
+    (s, i) => s + (Number(i?.price) || 0) * (Number(i?.qty) || 0), 0))
 }
 
-// Total general = platos + envases
-export function grandTotal(items, count, unit) {
-  return Math.round((itemsTotal(items) + packagingTotal(count, unit)) * 100) / 100
+// Campos a guardar en `orders`. Si no hay envases devuelve {} (así un pedido
+// normal se guarda igual aunque la migración no se haya ejecutado).
+export function packagingFields(count, unit) {
+  const c = clampPackagingCount(count)
+  if (c <= 0) return {}
+  const u = normalizePackagingUnit(unit)
+  return { packaging_count: c, packaging_unit: u, packaging_total: round2(c * u) }
 }
 
-/* Lee la configuración (precio y si está activo). Recibe el cliente de
-   Supabase de cada app. Devuelve null si la migración no se ejecutó o no
-   hay conexión: en ese caso la opción de envases simplemente no aparece. */
-export async function fetchPackagingConfig(client) {
-  if (!client) return null
-  try {
-    const { data, error } = await client.from('envases_config').select('activo, precio').eq('id', 1).maybeSingle()
-    if (error || !data) return null
-    const unit = cleanUnitPrice(data.precio)
-    if (unit === null) return null
-    return { enabled: data.activo === true, unit }
-  } catch (_) {
-    return null
-  }
+// ¿El error de Supabase es porque faltan las columnas de envases?
+export function isPackagingColumnError(error) {
+  const msg = String(error?.message || error?.details || '')
+  return (error?.code === '42703' || error?.code === 'PGRST204') && /packaging_/.test(msg)
 }

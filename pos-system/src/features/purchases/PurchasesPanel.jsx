@@ -1,12 +1,12 @@
-import { useState, useMemo, useEffect, useCallback } from 'react'
+import { useState, useMemo } from 'react'
 import { useExpenses } from '@/features/expenses/ExpensesContext'
 import { useAuth } from '@/features/auth/AuthContext'
 import { useInventory } from '@/features/inventory/InventoryContext'
-import { InsumosDB, fmtQty } from '@/services/insumos'
+import { useInsumos, insumoErrorMsg } from '@/features/insumos/InsumosContext'
 import { formatPEN } from '@/utils/currency'
 import { formatDate } from '@/utils/dates'
 import { Skeleton } from '@/components/Loader'
-import { AlertTriangle, Loader2, ShoppingCart, Trash2 } from 'lucide-react'
+import { AlertTriangle, Loader2, ShoppingCart, Trash2, PackagePlus, Carrot } from 'lucide-react'
 
 /* ══════════════════════════════════════════════════════════════════
    COMPRAS — registro de insumos comprados para la preparación de platos
@@ -45,13 +45,25 @@ const PM_OPTIONS = [
 
 const UNIT_OPTIONS = ['kg', 'g', 'L', 'mL', 'unidades', 'cajas', 'sacos', 'otro']
 
-const EMPTY_FORM = { insumo: '', proveedor: '', cantidad: '', unidad: 'kg', monto: '', metodoPago: '', notas: '', stockItemId: '', stockUnits: '', despensaId: '' }
+const EMPTY_FORM = { insumo: '', proveedor: '', cantidad: '', unidad: 'kg', monto: '', metodoPago: '', notas: '', stockItemId: '', stockQty: '', insumoId: '', insumoQty: '' }
 
-function buildNotas({ proveedor, cantidad, unidad, notas }) {
+// Marca que identifica en el historial una compra que sumó unidades al stock.
+const STOCK_MARK = 'Stock +'
+// Marca que identifica una compra que sumó cantidad a un insumo.
+const INSUMO_MARK = 'Insumo +'
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function fmtNum(n) {
+  const v = Number(n)
+  return isFinite(v) ? v.toLocaleString('es-PE', { maximumFractionDigits: 3 }) : '0'
+}
+
+function buildNotas({ proveedor, cantidad, unidad, notas }, stockInfo) {
   const parts = []
   if (proveedor.trim()) parts.push(`Proveedor: ${proveedor.trim()}`)
   const cant = Number(cantidad)
   if (cantidad && isFinite(cant) && cant > 0) parts.push(`Cantidad: ${cant}${unidad ? ' ' + unidad : ''}`)
+  if (stockInfo) parts.push(`${STOCK_MARK}${stockInfo.qty} → ${stockInfo.name}`)
   if (notas.trim()) parts.push(notas.trim())
   return parts.join(' · ') || null
 }
@@ -59,27 +71,24 @@ function buildNotas({ proveedor, cantidad, unidad, notas }) {
 export default function PurchasesPanel() {
   const { expenses, loading, tableMissing, addExpense, deleteExpense } = useExpenses()
   const { user } = useAuth()
-  const { effectiveMenu, addStock } = useInventory()
+  const { effectiveMenu, adjustStock } = useInventory()
+  // Insumos (materia prima). Si el módulo no está activado, `insumosOn` es
+  // false y el bloque "Sumar a insumos" simplemente no se muestra.
+  const { enabled: insumosEnabled, loading: insumosLoading, insumos, registrarMovimiento } = useInsumos()
+  const insumosOn = insumosEnabled && !insumosLoading
+
+  // Productos a los que se les puede sumar stock (catálogo de Stock).
+  const stockProducts = useMemo(() => effectiveMenu
+    .filter(i => i.source === 'custom')
+    .slice()
+    .sort((a, b) => (a.cat || '').localeCompare(b.cat || '') || a.name.localeCompare(b.name)),
+  [effectiveMenu])
 
   const [form, setForm]         = useState(EMPTY_FORM)
   const [error, setError]       = useState('')
   const [saving, setSaving]     = useState(false)
   const [savedMsg, setSavedMsg] = useState('')
   const [search, setSearch]     = useState('')
-
-  // Despensa de insumos (migracion-insumos.sql). Si la tabla no existe o
-  // falla la carga, simplemente no se ofrece la opción — Compras sigue igual.
-  const [despensa, setDespensa] = useState([])
-  const loadDespensa = useCallback(async () => {
-    try {
-      const r = await InsumosDB.list()
-      setDespensa(r.missing ? [] : r.rows.filter(i => i.activo))
-    } catch (e) {
-      console.warn('[Compras] despensa no disponible:', e?.message)
-      setDespensa([])
-    }
-  }, [])
-  useEffect(() => { loadDespensa() }, [loadDespensa])
 
   // Compras = egresos activos (no archivados) con categoria 'Insumos'.
   // El resto de categorías (Servicios, Personal, etc.) sigue viviendo
@@ -97,39 +106,6 @@ export default function PurchasesPanel() {
 
   function setField(key, val) { setForm(p => ({ ...p, [key]: val })); setError('') }
 
-  // Productos del catálogo (Stock) a los que se les puede sumar lo comprado,
-  // ordenados por categoría y nombre para encontrarlos rápido en la lista.
-  const stockProducts = useMemo(() => [...effectiveMenu].sort((a, b) =>
-    String(a.cat).localeCompare(String(b.cat)) || String(a.name).localeCompare(String(b.name))
-  ), [effectiveMenu])
-  const stockItem = form.stockItemId ? stockProducts.find(p => String(p.id) === form.stockItemId) || null : null
-
-  const despensaItem = form.despensaId ? despensa.find(i => i.id === form.despensaId) || null : null
-
-  function handleDespensaChange(id) {
-    const ins = id ? despensa.find(i => i.id === id) : null
-    setForm(p => ({
-      ...p,
-      despensaId: id,
-      // Despensa y stock de producto son excluyentes (una compra va a uno)
-      ...(id ? { stockItemId: '', stockUnits: '' } : {}),
-      insumo: !p.insumo.trim() && ins ? ins.nombre : p.insumo,
-    }))
-    setError('')
-  }
-
-  function handleStockItemChange(id) {
-    const prod = id ? stockProducts.find(p => String(p.id) === id) : null
-    setForm(p => ({
-      ...p,
-      ...(id ? { despensaId: '' } : {}),
-      stockItemId: id,
-      // Si aún no escribió qué compró, se usa el nombre del producto
-      insumo: !p.insumo.trim() && prod ? prod.name : p.insumo,
-    }))
-    setError('')
-  }
-
   async function handleSubmit() {
     if (saving) return
     const insumo = form.insumo.trim()
@@ -137,91 +113,112 @@ export default function PurchasesPanel() {
     const monto = Number(form.monto)
     if (!isFinite(monto) || monto <= 0) { setError('Ingresa un monto válido mayor a 0'); return }
 
-    // Opcional: sumar lo comprado al stock de un producto del catálogo
-    let units = null
+    // Sumar al stock (opcional) — se valida ANTES de guardar nada.
+    let stockItem = null
+    let stockQty  = 0
     if (form.stockItemId) {
-      if (!stockItem) { setError('El producto elegido para sumar al stock ya no existe — elige otro'); return }
-      units = Number(form.stockUnits)
-      if (!Number.isInteger(units) || units < 1 || units > 100000) {
-        setError('Ingresa cuántas unidades entran al stock (número entero mayor a 0)')
-        return
+      stockItem = stockProducts.find(p => p.id === form.stockItemId) || null
+      if (!stockItem) { setError('El producto elegido ya no existe en Stock — elige otro'); return }
+      stockQty = Number(form.stockQty)
+      if (!Number.isInteger(stockQty) || stockQty < 1 || stockQty > 100000) {
+        setError('Ingresa cuántas unidades sumar al stock (número entero mayor a 0)'); return
       }
     }
 
-    // Opcional: sumar lo comprado a la despensa de insumos
-    let despQty = null
-    if (form.despensaId) {
-      if (!despensaItem) { setError('El insumo elegido ya no está en la despensa — elige otro'); return }
-      despQty = Number(String(form.cantidad).replace(',', '.'))
-      if (!isFinite(despQty) || despQty <= 0 || despQty > 1000000) {
-        setError(`Ingresa la cantidad comprada en ${despensaItem.unidad} (mayor a 0)`)
-        return
+    // Sumar a insumos (opcional) — también se valida ANTES de guardar nada.
+    let insumoItem = null
+    let insumoQty  = 0
+    if (insumosOn && form.insumoId) {
+      insumoItem = insumos.find(i => i.id === form.insumoId) || null
+      if (!insumoItem) { setError('El insumo elegido ya no existe — elige otro'); return }
+      insumoQty = Number(form.insumoQty)
+      if (!isFinite(insumoQty) || insumoQty <= 0 || insumoQty > 1000000) {
+        setError(`Ingresa cuánto sumar a ${insumoItem.nombre} (en ${insumoItem.unidad}, mayor a 0)`); return
       }
     }
 
     setSaving(true)
     setError('')
-    let egresoId = null
+    let compraGuardada = false
     try {
-      egresoId = await addExpense({
+      // 1. La compra se guarda igual que siempre (egreso 'Insumos').
+      const egresoId = await addExpense({
         concepto:   insumo,
         monto,
         categoria:  'Insumos',
         metodoPago: form.metodoPago,
-        notas:      buildNotas({
-          ...form,
-          unidad: despensaItem ? despensaItem.unidad : form.unidad,
-          notas: [
-            form.notas.trim(),
-            units ? `Stock +${units} ${stockItem.name}` : '',
-            despQty ? `Despensa +${fmtQty(despQty)} ${despensaItem.unidad} ${despensaItem.nombre}` : '',
-          ].filter(Boolean).join(' · '),
-        }),
+        notas:      [
+          buildNotas(form, stockItem ? { qty: stockQty, name: stockItem.name } : null),
+          insumoItem ? `${INSUMO_MARK}${fmtNum(insumoQty)} ${insumoItem.unidad} → ${insumoItem.nombre}` : null,
+        ].filter(Boolean).join(' · ') || null,
         createdBy:  user?.name || null,
       })
-    } catch (err) {
-      setError(err?.message || 'No se pudo guardar la compra')
-      setSaving(false)
-      return
-    }
+      compraGuardada = true
+      setForm(EMPTY_FORM)
 
-    // La compra (egreso) ya quedó guardada. El stock se suma aparte: si
-    // fallara, NO se borra la compra — se avisa para ajustarlo a mano.
-    let msg = '✓ Compra registrada'
-    if (units) {
-      try {
-        // Se pasa el número de la compra para poder restar este stock si
-        // la compra se elimina después (id temporal = aún sin confirmar → sin vínculo)
-        const linkId = egresoId && !String(egresoId).startsWith('temp-') ? egresoId : null
-        const newStock = await addStock(stockItem, units, linkId)
-        msg = `✓ Compra registrada · ${stockItem.name}: stock ${newStock}`
-      } catch (err) {
-        setError(`La compra se guardó, pero no se pudo sumar al stock de ${stockItem.name} (${err?.message || 'error'}). Ajústalo a mano en la pestaña Stock.`)
-        msg = '✓ Compra registrada (stock sin actualizar)'
+      // 2. Solo si la compra se guardó, se suman las unidades al stock.
+      const msgs = ['✓ Compra registrada']
+      if (stockItem) {
+        const antes = stockItem.stock
+        const despues = await adjustStock(stockItem, stockQty)
+        msgs.push(`${stockItem.name}: ${antes ?? 0} → ${despues ?? (antes ?? 0) + stockQty} en stock`)
       }
-    }
-    if (despQty) {
-      try {
-        if (!egresoId || String(egresoId).startsWith('temp-')) throw new Error('la compra no devolvió su número')
-        const r = await InsumosDB.entrada(despensaItem.id, despQty, monto, egresoId, form.proveedor.trim() ? `Proveedor: ${form.proveedor.trim()}` : null)
-        msg = `✓ Compra registrada · ${despensaItem.nombre}: ahora hay ${fmtQty(r?.stock)} ${despensaItem.unidad}`
-      } catch (err) {
-        setError(`La compra se guardó, pero no se pudo sumar a la despensa (${err?.message || 'error'}). Haz un conteo de ${despensaItem.nombre} en la pestaña Insumos.`)
-        msg = '✓ Compra registrada (despensa sin actualizar)'
+
+      // 3. Y se suma al insumo. Un fallo aquí no deshace la compra. Se enlaza
+      //    con la compra (egresoId) para que, si luego se elimina, la base
+      //    de datos reste sola lo que sumó.
+      if (insumoItem) {
+        try {
+          const linkId = typeof egresoId === 'string' && UUID_RE.test(egresoId) ? egresoId : null
+          const despues = await registrarMovimiento(insumoItem.id, 'compra', insumoQty, `Compra: ${insumo}`, linkId)
+          msgs.push(`${insumoItem.nombre}: ${fmtNum(insumoItem.stock)} → ${fmtNum(despues ?? insumoItem.stock + insumoQty)} ${insumoItem.unidad}`)
+        } catch (e) {
+          setError(`La compra SÍ se registró, pero no se pudo sumar a "${insumoItem.nombre}" (${insumoErrorMsg(e)}). Súmalo desde la pestaña Insumos → Mover → Compra.`)
+        }
       }
-      loadDespensa()
+
+      setSavedMsg(msgs.join(' · '))
+      setTimeout(() => setSavedMsg(''), msgs.length > 1 ? 6000 : 3000)
+    } catch (err) {
+      setError(compraGuardada
+        ? `La compra SÍ se registró, pero no se pudo sumar al stock (${err?.message || 'error desconocido'}). Ajusta el stock de "${stockItem?.name}" desde la pestaña Stock.${insumoItem ? ` Revisa también "${insumoItem.nombre}" en Insumos.` : ''}`
+        : (err?.message || 'No se pudo guardar la compra'))
+    } finally {
+      setSaving(false)
     }
-    setSavedMsg(msg)
-    setForm(EMPTY_FORM)
-    setTimeout(() => setSavedMsg(''), 4000)
-    setSaving(false)
+  }
+
+  function handleStockItem(id) {
+    setForm(p => {
+      const prod = stockProducts.find(x => x.id === id)
+      // Si aún no escribió el insumo, se completa con el nombre del producto.
+      const insumo = !p.insumo.trim() && prod ? prod.name : p.insumo
+      return { ...p, stockItemId: id, insumo, stockQty: id ? p.stockQty : '' }
+    })
+    setError('')
+  }
+
+  function handleInsumoItem(id) {
+    setForm(p => {
+      const ins = insumos.find(x => x.id === id)
+      const insumo = !p.insumo.trim() && ins ? ins.nombre : p.insumo
+      // Si la cantidad comprada está en la misma unidad del insumo, se propone.
+      const sugerida = ins && p.cantidad && p.unidad === ins.unidad ? p.cantidad : ''
+      return { ...p, insumoId: id, insumo, insumoQty: id ? (p.insumoQty || sugerida) : '' }
+    })
+    setError('')
   }
 
   async function handleDelete(id) {
-    if (!window.confirm('¿Eliminar esta compra? Esta acción no se puede deshacer.\n\nSi la compra sumó a la despensa de insumos o al stock de un producto, esa cantidad también se restará.')) return
+    const compra = compras.find(c => c.id === id)
+    const sumoStock  = (compra?.notas || '').includes(STOCK_MARK)
+    const sumoInsumo = (compra?.notas || '').includes(INSUMO_MARK)
+    let msg = '¿Eliminar esta compra? Esta acción no se puede deshacer.'
+    if (sumoStock)  msg += '\n\nOjo: las unidades que esta compra sumó al stock NO se restan solas — si corresponde, corrígelo en la pestaña Stock.'
+    if (sumoInsumo) msg += '\n\nLo que esta compra sumó al insumo se restará automáticamente.'
+    if (!window.confirm(msg)) return
     try {
       await deleteExpense(id)
-      setTimeout(loadDespensa, 800) // refleja la reversión en la despensa
     } catch (err) {
       alert('⚠ No se pudo eliminar: ' + (err?.message || 'error desconocido'))
     }
@@ -233,8 +230,8 @@ export default function PurchasesPanel() {
       {tableMissing && (
         <div style={{
           margin: '10px 14px 0', padding: '10px 12px', flexShrink: 0,
-          background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)',
-          borderRadius: 8, fontSize: 11, color: '#B5832A', lineHeight: 1.5,
+          background: 'rgba(183,121,31,.1)', border: '1px solid rgba(183,121,31,.3)',
+          borderRadius: 8, fontSize: 11, color: '#B7791F', lineHeight: 1.5,
           display: 'flex', gap: 6,
         }}>
           <AlertTriangle size={13} style={{flexShrink:0, marginTop: 1}}/>
@@ -300,7 +297,7 @@ export default function PurchasesPanel() {
             />
           </div>
           <div>
-            <label style={labelStyle}>{despensaItem ? `Cantidad (${despensaItem.unidad}) *` : 'Cantidad (opcional)'}</label>
+            <label style={labelStyle}>Cantidad (opcional)</label>
             <input
               type="number" min="0" step="0.01"
               value={form.cantidad}
@@ -311,87 +308,10 @@ export default function PurchasesPanel() {
           </div>
           <div>
             <label style={labelStyle}>Unidad</label>
-            {despensaItem ? (
-              <div style={{ ...inputStyle, color: 'var(--fog)' }} title="Es la unidad con la que se cuenta este insumo">{despensaItem.unidad}</div>
-            ) : (
-              <select value={form.unidad} onChange={e => setField('unidad', e.target.value)} style={inputStyle}>
-                {UNIT_OPTIONS.map(u => <option key={u} value={u}>{u}</option>)}
-              </select>
-            )}
-          </div>
-        </div>
-
-        {despensa.length > 0 && (
-          <div style={{
-            marginBottom: 8, padding: '8px 10px', borderRadius: 8,
-            background: despensaItem ? 'rgba(181,131,42,.07)' : 'transparent',
-            border: `1px dashed ${despensaItem ? 'rgba(181,131,42,.45)' : 'var(--line2)'}`,
-          }}>
-            <label style={labelStyle}>Sumar a la despensa de insumos (opcional)</label>
-            <select value={form.despensaId} onChange={e => handleDespensaChange(e.target.value)} style={inputStyle}>
-              <option value="">— No sumar a la despensa —</option>
-              {despensa.map(i => (
-                <option key={i.id} value={i.id}>{i.nombre} (hay {fmtQty(i.stock)} {i.unidad})</option>
-              ))}
-            </select>
-            {despensaItem && (() => {
-              const q = Number(String(form.cantidad).replace(',', '.'))
-              const ok = isFinite(q) && q > 0
-              const m = Number(form.monto)
-              return (
-                <div style={{ fontSize: 10, color: 'var(--fog)', lineHeight: 1.4, marginTop: 6 }}>
-                  {despensaItem.nombre}: {fmtQty(despensaItem.stock)} → <strong style={{ color: '#2E8B57' }}>{ok ? fmtQty(despensaItem.stock + q) : '…'} {despensaItem.unidad}</strong>
-                  {ok && isFinite(m) && m > 0 && <> · {formatPEN(m / q)} por {despensaItem.unidad}</>}
-                  {!ok && ' · escribe la cantidad arriba'}
-                </div>
-              )
-            })()}
-          </div>
-        )}
-
-        <div style={{
-          display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8, marginBottom: 8,
-          padding: '8px 10px', borderRadius: 8,
-          opacity: despensaItem ? .5 : 1,
-          background: stockItem ? 'rgba(46,139,87,.06)' : 'transparent',
-          border: `1px dashed ${stockItem ? 'rgba(46,139,87,.4)' : 'var(--line2)'}`,
-        }}>
-          <div>
-            <label style={labelStyle}>Sumar al stock de (opcional)</label>
-            <select value={form.stockItemId} onChange={e => handleStockItemChange(e.target.value)} style={inputStyle} disabled={!!despensaItem} title={despensaItem ? 'Esta compra ya va a la despensa de insumos' : undefined}>
-              <option value="">— No sumar al stock —</option>
-              {stockProducts.map(p => (
-                <option key={p.id} value={String(p.id)}>
-                  {p.cat} · {p.name} (actual: {p.stock === null || p.stock === undefined ? '∞' : p.stock})
-                </option>
-              ))}
+            <select value={form.unidad} onChange={e => setField('unidad', e.target.value)} style={inputStyle}>
+              {UNIT_OPTIONS.map(u => <option key={u} value={u}>{u}</option>)}
             </select>
           </div>
-          <div>
-            <label style={labelStyle}>Unidades que entran</label>
-            <input
-              type="number" min="1" step="1"
-              value={form.stockUnits}
-              onChange={e => setField('stockUnits', e.target.value)}
-              placeholder="Ej: 24"
-              disabled={!stockItem}
-              style={{ ...inputStyle, opacity: stockItem ? 1 : .5 }}
-            />
-          </div>
-          {stockItem && (
-            <div style={{ gridColumn: '1 / -1', fontSize: 10, color: 'var(--fog)', lineHeight: 1.4 }}>
-              {(() => {
-                const cur = stockItem.stock ?? null
-                const u = Number(form.stockUnits)
-                const ok = Number.isInteger(u) && u > 0
-                const desde = cur === null ? '∞ (sin límite)' : cur
-                const hasta = ok ? (cur ?? 0) + u : '…'
-                return <>Stock de <strong style={{ color: 'var(--snow)' }}>{stockItem.name}</strong>: {desde} → <strong style={{ color: '#2E8B57' }}>{hasta}</strong>
-                  {cur === null && ' · desde ahora se controlará su stock'}
-                  {cur === 0 && ' · volverá a quedar disponible'}</>
-              })()}
-            </div>
-          )}
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 8, marginBottom: 8 }}>
@@ -413,6 +333,92 @@ export default function PurchasesPanel() {
           </div>
         </div>
 
+        {/* Sumar al stock (opcional) — p. ej. 2 cajas de cerveza = 48 unidades */}
+        <div style={{
+          border: '1px dashed var(--line2)', borderRadius: 8, padding: '8px 10px', marginBottom: 8,
+          background: form.stockItemId ? 'rgba(46,133,86,.06)' : 'transparent',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, fontWeight: 800, color: '#2E8556', letterSpacing: .5, marginBottom: 6 }}>
+            <PackagePlus size={12}/> SUMAR AL STOCK (opcional)
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8 }}>
+            <div>
+              <label style={labelStyle}>Producto de Stock</label>
+              <select value={form.stockItemId} onChange={e => handleStockItem(e.target.value)} style={inputStyle}>
+                <option value="">— No sumar al stock —</option>
+                {stockProducts.map(p => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.cat}) · stock: {p.stock === null ? '∞' : p.stock}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label style={labelStyle}>Unidades a sumar</label>
+              <input
+                type="number" min="1" step="1"
+                value={form.stockQty}
+                onChange={e => setField('stockQty', e.target.value)}
+                placeholder={form.stockItemId ? 'Ej: 48' : '—'}
+                disabled={!form.stockItemId}
+                style={{ ...inputStyle, opacity: form.stockItemId ? 1 : .5 }}
+              />
+            </div>
+          </div>
+          {form.stockItemId && (
+            <div style={{ fontSize: 10, color: 'var(--fog)', marginTop: 6, lineHeight: 1.4 }}>
+              Pon las unidades que se venden sueltas (p. ej. 2 cajas de 24 cervezas = 48). Se suman al registrar la compra.
+            </div>
+          )}
+        </div>
+
+        {/* Sumar a insumos (opcional) — p. ej. 10 kg de limón para la cocina */}
+        {insumosOn && (
+          <div style={{
+            border: '1px dashed var(--line2)', borderRadius: 8, padding: '8px 10px', marginBottom: 8,
+            background: form.insumoId ? 'rgba(91,122,153,.06)' : 'transparent',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 10, fontWeight: 800, color: '#5B7A99', letterSpacing: .5, marginBottom: 6 }}>
+              <Carrot size={12}/> SUMAR A INSUMOS (opcional)
+            </div>
+            {insumos.length === 0 ? (
+              <div style={{ fontSize: 10, color: 'var(--fog)', lineHeight: 1.4 }}>
+                Aún no hay insumos creados. Créalos en la pestaña Insumos para llevar cuánto se usa y cuánto queda.
+              </div>
+            ) : (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8 }}>
+                  <div>
+                    <label style={labelStyle}>Insumo</label>
+                    <select value={form.insumoId} onChange={e => handleInsumoItem(e.target.value)} style={inputStyle}>
+                      <option value="">— No sumar a insumos —</option>
+                      {insumos.map(i => (
+                        <option key={i.id} value={i.id}>{i.nombre} · quedan {fmtNum(i.stock)} {i.unidad}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={labelStyle}>Cantidad a sumar{form.insumoId ? ` (${insumos.find(i => i.id === form.insumoId)?.unidad || ''})` : ''}</label>
+                    <input
+                      type="number" min="0" step="0.001"
+                      value={form.insumoQty}
+                      onChange={e => setField('insumoQty', e.target.value)}
+                      placeholder={form.insumoId ? 'Ej: 10' : '—'}
+                      disabled={!form.insumoId}
+                      style={{ ...inputStyle, opacity: form.insumoId ? 1 : .5 }}
+                    />
+                  </div>
+                </div>
+                {form.insumoId && (
+                  <div style={{ fontSize: 10, color: 'var(--fog)', marginTop: 6, lineHeight: 1.4 }}>
+                    Escribe la cantidad en la unidad del insumo. Se suma al registrar la compra.
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
         {error && (
           <div style={{
             background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
@@ -427,7 +433,7 @@ export default function PurchasesPanel() {
             disabled={saving}
             style={{
               padding: '9px 18px', borderRadius: 'var(--r2)', border: 'none',
-              background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #B5832A, #94681F)',
+              background: saving ? 'var(--ink3)' : '#8A6418',
               color: saving ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 12,
               cursor: saving ? 'not-allowed' : 'pointer', letterSpacing: .3,
               display: 'flex', alignItems: 'center', gap: 6,
@@ -436,7 +442,7 @@ export default function PurchasesPanel() {
             {saving ? <><Loader2 size={13} style={{animation:'spin .8s linear infinite'}}/> Guardando…</> : <><ShoppingCart size={13}/> Registrar Compra</>}
           </button>
           {savedMsg && (
-            <span style={{ fontSize: 11, fontWeight: 700, color: '#2E8B57' }}>{savedMsg}</span>
+            <span style={{ fontSize: 11, fontWeight: 700, color: '#2E8556' }}>{savedMsg}</span>
           )}
         </div>
       </div>
@@ -472,7 +478,7 @@ export default function PurchasesPanel() {
               <div key={c.id} style={{
                 display: 'flex', alignItems: 'center', gap: 8,
                 background: 'var(--ink2)', border: '1px solid var(--line)',
-                borderLeft: '3px solid #B5832A',
+                borderLeft: '3px solid #B7791F',
                 borderRadius: 'var(--r2)', padding: '8px 10px',
               }}>
                 <div style={{ flex: 1, minWidth: 0 }}>

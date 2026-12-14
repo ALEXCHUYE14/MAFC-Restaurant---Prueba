@@ -1,7 +1,8 @@
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { formatPEN } from './currency'
-import { formatFullDate, tsToDate } from './dates'
+import { formatFullDate, tsToDate, formatLimaTime, formatLimaDateKey, limaDateKey } from './dates'
+import { fromCents, metodoLabel, metodosOrdenados } from './cashReport'
 import { getBusiness } from '../services/businessConfig'
 
 // jsPDF usa fuentes estándar (Latin-1): un emoji o carácter fuera de ese rango
@@ -10,10 +11,11 @@ const pdfSafe = s => Array.from(String(s ?? '')).filter(ch => { const c = ch.cod
 const bizName = () => pdfSafe(getBusiness().nombre)
 const bizAddr = () => pdfSafe(getBusiness().direccion)
 
-// Reporte formal: franjas de las tarjetas y todos los montos en negro
-const BLACK = [0, 0, 0]
-
 // Carga el logo como DataURL para incrustar en el PDF
+// Color único para encabezados de tarjetas, montos y línea divisoria del
+// reporte del día: negro (presentación formal, sin verde/rojo/azul/ámbar).
+const REPORT_BLACK = [0, 0, 0]
+
 async function loadLogoDataUrl() {
   try {
     const resp = await fetch('/img/logo/logo.png')
@@ -30,19 +32,23 @@ async function loadLogoDataUrl() {
   }
 }
 
-// override (opcional): totales confirmados por el servidor al cerrar el turno
-// { totalRevenue, count, totalExpenses, note } — reemplazan los de las tarjetas.
-export async function generateDailySalesReport(sales, date = new Date(), expenses = [], override = null) {
+// options.cierre (opcional): resumen del cierre de turno ya CONFIRMADO por el
+// servidor (cerrar_turno_caja). Si viene, los totales, el desglose por método y
+// los envases salen de ahí (fuente de verdad) y se agrega la sección "Arqueo".
+export async function generateDailySalesReport(sales, date = new Date(), expenses = [], options = {}) {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  sales = Array.isArray(sales) ? sales : []
+  const cierre = options && options.cierre ? options.cierre : null
 
-  const ov           = override && typeof override === 'object' ? override : null
-  const totalRevenue = ov && Number.isFinite(Number(ov.totalRevenue)) ? Number(ov.totalRevenue) : sales.reduce((s, o) => s + (o.total || 0), 0)
-  const salesCount   = ov && Number.isFinite(Number(ov.count)) ? Number(ov.count) : sales.length
+  const totalRevenue = cierre ? (Number(cierre.total) || 0) : sales.reduce((s, o) => s + (o.total || 0), 0)
+  // Envases descartables cobrados (ya incluidos en el total) — desglose
+  const envasesCount = cierre?.envases ? (Number(cierre.envases.count) || 0) : sales.reduce((s, o) => s + (Math.floor(Number(o.packaging_count) || 0)), 0)
+  const envasesTotal = cierre?.envases ? (Number(cierre.envases.total) || 0) : sales.reduce((s, o) => s + (Number(o.packaging_total) || 0), 0)
   // Un pedido 'mixto' (pago dividido — ver migracion-pago-mixto.sql) reparte su
   // monto entre los métodos reales de payment_breakdown en vez de sumarlo entero
   // a un bucket genérico "mixto" — el reporte sigue mostrando cuánto entró de
   // verdad en efectivo/yape/tarjeta/plin, que es lo que le importa al dueño.
-  const byPayment = sales.reduce((acc, o) => {
+  const byPayment = cierre?.byPayment ? { ...cierre.byPayment } : sales.reduce((acc, o) => {
     const breakdown = Array.isArray(o.payment_breakdown) ? o.payment_breakdown : null
     if (breakdown && breakdown.length) {
       for (const leg of breakdown) acc[leg.metodo] = (acc[leg.metodo] || 0) + (Number(leg.monto) || 0)
@@ -60,12 +66,8 @@ export async function generateDailySalesReport(sales, date = new Date(), expense
   }).length
   // Egresos del día — protegido contra monto null/undefined/NaN
   const safeExpenses = Array.isArray(expenses) ? expenses : []
-  const totalExpenses = ov && Number.isFinite(Number(ov.totalExpenses)) ? Number(ov.totalExpenses) : safeExpenses.reduce((s, e) => s + (Number(e?.monto) || 0), 0)
+  const totalExpenses = safeExpenses.reduce((s, e) => s + (Number(e?.monto) || 0), 0)
   const netoDia       = totalRevenue - totalExpenses
-  // Envases descartables cobrados (migracion-envases.sql) — ya están dentro
-  // del total de cada pedido; aquí solo se informa cuánto corresponde a envases.
-  const packCount = sales.reduce((s, o) => s + (Number(o.packaging_count) || 0), 0)
-  const packTotal = Math.round(sales.reduce((s, o) => s + Math.round((Number(o.packaging_total) || 0) * 100), 0)) / 100
 
   const pageW    = 210
   const margin   = 16
@@ -102,8 +104,8 @@ export async function generateDailySalesReport(sales, date = new Date(), expense
   doc.text(formatFullDate(date), pageW - margin, 30, { align: 'right' })
   doc.text(`Generado: ${new Date().toLocaleString('es-PE')}`, pageW - margin, 36, { align: 'right' })
 
-  // Línea divisoria amber
-  doc.setDrawColor(217, 119, 6)
+  // Línea divisoria (negra: presentación formal)
+  doc.setDrawColor(...REPORT_BLACK)
   doc.setLineWidth(0.4)
   doc.line(margin, 47, pageW - margin, 47)
 
@@ -114,9 +116,10 @@ export async function generateDailySalesReport(sales, date = new Date(), expense
   const cardW = (contentW - gap * 2) / 3
 
   const metrics = [
-    { label: 'TOTAL RECAUDADO', value: formatPEN(totalRevenue),                                   accent: BLACK },
-    { label: 'N° PEDIDOS',      value: String(salesCount),                                        accent: BLACK },
-    { label: 'PROMEDIO/PEDIDO', value: formatPEN(salesCount ? totalRevenue / salesCount : 0),     accent: BLACK },
+    // Presentación formal: franja de encabezado y monto en NEGRO (sin colores)
+    { label: 'TOTAL RECAUDADO', value: formatPEN(totalRevenue),                                   accent: REPORT_BLACK },
+    { label: 'N° PEDIDOS',      value: String(sales.length),                                      accent: REPORT_BLACK },
+    { label: 'PROMEDIO/PEDIDO', value: formatPEN(sales.length ? totalRevenue / sales.length : 0), accent: REPORT_BLACK },
   ]
 
   metrics.forEach((m, i) => {
@@ -135,6 +138,12 @@ export async function generateDailySalesReport(sales, date = new Date(), expense
     doc.setFontSize(12)
     doc.setFont('helvetica', 'bold')
     doc.text(m.value, x + cardW / 2, cardY + 21, { align: 'center' })
+    if (i === 0 && envasesCount > 0) {
+      doc.setTextColor(100, 116, 139)
+      doc.setFontSize(5.5)
+      doc.setFont('helvetica', 'normal')
+      doc.text(`Incluye envases: ${formatPEN(envasesTotal)} (${envasesCount} und.)`, x + cardW / 2, cardY + 24.6, { align: 'center' })
+    }
   })
 
   // ── Segunda fila: Egresos y Neto del día ────────────────
@@ -143,8 +152,8 @@ export async function generateDailySalesReport(sales, date = new Date(), expense
   const card2W = (contentW - gap) / 2
 
   const metrics2 = [
-    { label: 'TOTAL EGRESOS',  value: formatPEN(totalExpenses), accent: BLACK },
-    { label: 'NETO DEL DÍA',   value: formatPEN(netoDia),       accent: BLACK },
+    { label: 'TOTAL EGRESOS',  value: formatPEN(totalExpenses), accent: REPORT_BLACK },
+    { label: 'NETO DEL DÍA',   value: formatPEN(netoDia),       accent: REPORT_BLACK },
   ]
 
   metrics2.forEach((m, i) => {
@@ -165,29 +174,8 @@ export async function generateDailySalesReport(sales, date = new Date(), expense
     doc.text(m.value, x + card2W / 2, card2Y + 19, { align: 'center' })
   })
 
-  // Línea informativa de envases (solo si hubo)
-  let afterCards = card2Y + card2H
-  if (ov && ov.note) {
-    doc.setTextColor(0, 0, 0)
-    doc.setFontSize(8)
-    doc.setFont('helvetica', 'italic')
-    const lines = doc.splitTextToSize(pdfSafe(ov.note), contentW)
-    doc.text(lines, margin, afterCards + 6)
-    afterCards += 4 + lines.length * 4
-  }
-  if (packCount > 0) {
-    doc.setTextColor(0, 0, 0)
-    doc.setFontSize(8.5)
-    doc.setFont('helvetica', 'normal')
-    doc.text(
-      `Incluye envases descartables: ${packCount} und.  ·  ${formatPEN(packTotal)}   (platos: ${formatPEN(Math.round((totalRevenue - packTotal) * 100) / 100)})`,
-      margin, afterCards + 6,
-    )
-    afterCards += 6
-  }
-
   // ── Sección: Métodos de pago ───────────────────────────
-  const pmY = afterCards + 10
+  const pmY = card2Y + card2H + 10
   doc.setTextColor(30, 41, 59)
   doc.setFontSize(10)
   doc.setFont('helvetica', 'bold')
@@ -218,9 +206,53 @@ export async function generateDailySalesReport(sales, date = new Date(), expense
     columnStyles: {
       0: { fontStyle: 'bold' },
       1: { halign: 'center' },
-      2: { halign: 'right', fontStyle: 'bold', textColor: BLACK },
+      2: { halign: 'right', fontStyle: 'bold', textColor: REPORT_BLACK },
     },
   })
+
+  // ── Sección: Arqueo de caja (solo si hay cierre confirmado) ─
+  if (cierre) {
+    const arqY = doc.lastAutoTable.finalY + 10
+    doc.setTextColor(30, 41, 59)
+    doc.setFontSize(10)
+    doc.setFont('helvetica', 'bold')
+    doc.text('Arqueo de Caja', margin, arqY)
+    doc.setDrawColor(226, 232, 240)
+    doc.setLineWidth(0.3)
+    doc.line(margin, arqY + 2, pageW - margin, arqY + 2)
+    const dif = cierre.diferencia == null ? null : Number(cierre.diferencia)
+    const turnoTxt = pdfSafe(
+      `Abierto ${cierre.openedAt ? formatLimaTime(cierre.openedAt) : '--:--'}${cierre.openedBy ? ' por ' + cierre.openedBy : ''}` +
+      ` · Cerrado ${formatLimaTime(cierre.closedAt || new Date())}${cierre.closedBy ? ' por ' + cierre.closedBy : ''}`)
+    autoTable(doc, {
+      startY: arqY + 5,
+      margin: { left: margin, right: margin },
+      head: [['Concepto', 'Monto']],
+      body: [
+        ['Turno', turnoTxt],
+        ...(cierre.id ? [['N° de cierre', pdfSafe(String(cierre.id).slice(0, 8).toUpperCase())]] : []),
+        ['Fondo inicial', formatPEN(cierre.fondoInicial)],
+        ['Ventas en efectivo', formatPEN(cierre.efectivoVentas)],
+        ['Ventas digitales (Yape/Plin/Tarjeta)', formatPEN(cierre.digitalVentas)],
+        ['Egresos pagados en efectivo', '- ' + formatPEN(cierre.totalEgresos)],
+        ['Efectivo esperado', formatPEN(cierre.efectivoEsperado)],
+        ['Efectivo contado', cierre.efectivoReal == null ? '-' : formatPEN(cierre.efectivoReal)],
+        ['Diferencia', dif == null ? '-' : `${dif > 0 ? '+' : ''}${formatPEN(dif)} ${dif === 0 ? '(cuadra)' : dif > 0 ? '(sobrante)' : '(faltante)'}`],
+      ],
+      styles: {
+        font: 'helvetica', fontSize: 9,
+        cellPadding: { top: 4, right: 8, bottom: 4, left: 8 },
+        textColor: [30, 41, 59], lineColor: [226, 232, 240], lineWidth: 0.2,
+      },
+      headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      bodyStyles: { fillColor: [255, 255, 255] },
+      columnStyles: {
+        0: { fontStyle: 'bold' },
+        1: { halign: 'right', fontStyle: 'bold', textColor: REPORT_BLACK },
+      },
+    })
+  }
 
   // ── Sección: Egresos del día ────────────────────────────
   const expY = doc.lastAutoTable.finalY + 10
@@ -254,7 +286,7 @@ export async function generateDailySalesReport(sales, date = new Date(), expense
     bodyStyles: { fillColor: [255, 255, 255] },
     columnStyles: {
       0: { fontStyle: 'bold' },
-      3: { halign: 'right', fontStyle: 'bold', textColor: BLACK },
+      3: { halign: 'right', fontStyle: 'bold', textColor: REPORT_BLACK },
     },
   })
 
@@ -307,7 +339,7 @@ export async function generateDailySalesReport(sales, date = new Date(), expense
     columnStyles: {
       0: { fontStyle: 'bold', cellWidth: 22 },
       1: { cellWidth: 26 },
-      4: { halign: 'right', fontStyle: 'bold', textColor: BLACK, cellWidth: 22 },
+      4: { halign: 'right', fontStyle: 'bold', textColor: REPORT_BLACK, cellWidth: 22 },
       5: { halign: 'center', cellWidth: 18 },
     },
   })
@@ -330,127 +362,7 @@ export async function generateDailySalesReport(sales, date = new Date(), expense
     )
   }
 
-  doc.save(`reporte-ventas-${date.toISOString().split('T')[0]}.pdf`)
-}
-
-/* Reporte del DÍA (varios turnos) — consolidado + un resumen por turno.
-   data = {
-     dateLabel, consolidated: { total, count, avg, byMethod:{}, envasesCount,
-       envasesTotal, egresos, neto, diferencias, anuladosCount, anuladosTotal },
-     shifts: [{ label, horario, abrio, cerro, count, total, efectivo, egresos,
-       esperado, contado, diferencia, envasesCount }],
-     expenses: [{ concepto, categoria, monto, hora }],
-     fileDate: 'YYYY-MM-DD',
-   } */
-export async function generateDayReport(data) {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
-  const pageW = 210, margin = 14, contentW = pageW - margin * 2
-  const c = data?.consolidated || {}
-  const money = v => formatPEN(Number(v) || 0)
-  const opt = v => (v === null || v === undefined ? '—' : money(v))
-
-  const logoDataUrl = await loadLogoDataUrl()
-  if (logoDataUrl) doc.addImage(logoDataUrl, 'PNG', margin, 12, 20, 20)
-  const tx = logoDataUrl ? margin + 24 : margin
-  doc.setTextColor(0, 0, 0); doc.setFontSize(18); doc.setFont('helvetica', 'bold')
-  doc.text(bizName().toUpperCase(), tx, 22)
-  doc.setTextColor(100, 116, 139); doc.setFontSize(8); doc.setFont('helvetica', 'normal')
-  doc.text('REPORTE DEL DIA (TODOS LOS TURNOS)' + (bizAddr() ? '  ·  ' + bizAddr() : ''), tx, 28)
-  doc.setTextColor(0, 0, 0); doc.setFont('helvetica', 'bold'); doc.setFontSize(9)
-  doc.text(pdfSafe(data?.dateLabel || ''), pageW - margin, 22, { align: 'right' })
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(100, 116, 139)
-  doc.text(`Generado: ${new Date().toLocaleString('es-PE')}`, pageW - margin, 28, { align: 'right' })
-  doc.setDrawColor(0, 0, 0); doc.setLineWidth(0.4); doc.line(margin, 36, pageW - margin, 36)
-
-  // Tarjetas del consolidado (franja y montos en negro)
-  const cards = [
-    ['TOTAL VENDIDO', money(c.total)], ['N° PEDIDOS', String(c.count || 0)], ['TICKET PROMEDIO', money(c.avg)],
-    ['EGRESOS', money(c.egresos)], ['NETO DEL DIA', money(c.neto)], ['DIFERENCIAS ARQUEO', money(c.diferencias)],
-  ]
-  const cw = (contentW - 8) / 3, ch = 20
-  cards.forEach(([label, value], i) => {
-    const x = margin + (i % 3) * (cw + 4)
-    const y = 41 + Math.floor(i / 3) * (ch + 4)
-    doc.setFillColor(248, 250, 252); doc.setDrawColor(226, 232, 240); doc.setLineWidth(0.3)
-    doc.roundedRect(x, y, cw, ch, 2, 2, 'FD')
-    doc.setFillColor(...BLACK); doc.rect(x, y, cw, 2, 'F')
-    doc.setTextColor(100, 116, 139); doc.setFontSize(6.5); doc.setFont('helvetica', 'bold')
-    doc.text(label, x + cw / 2, y + 8, { align: 'center' })
-    doc.setTextColor(...BLACK); doc.setFontSize(11.5)
-    doc.text(value, x + cw / 2, y + 16, { align: 'center' })
-  })
-  let y = 41 + 2 * (ch + 4) + 4
-  doc.setTextColor(0, 0, 0); doc.setFontSize(8.5); doc.setFont('helvetica', 'normal')
-  const extras = []
-  if (c.envasesCount > 0) extras.push(`Envases descartables: ${c.envasesCount} und. · ${money(c.envasesTotal)}`)
-  if (c.anuladosCount > 0) extras.push(`Pedidos anulados: ${c.anuladosCount} · ${money(c.anuladosTotal)}`)
-  if (c.descuentosCount > 0) extras.push(`Descuentos: ${c.descuentosCount} · ${money(c.descuentos)}`)
-  if (extras.length) { doc.text(extras.join('     '), margin, y); y += 6 }
-
-  const tableStyles = {
-    styles: { font: 'helvetica', fontSize: 8, cellPadding: 3, textColor: [30, 41, 59], lineColor: [226, 232, 240], lineWidth: 0.2 },
-    headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 7.5 },
-    alternateRowStyles: { fillColor: [248, 250, 252] },
-    margin: { left: margin, right: margin },
-  }
-  const section = title => {
-    doc.setTextColor(30, 41, 59); doc.setFontSize(10); doc.setFont('helvetica', 'bold')
-    doc.text(title, margin, y)
-    doc.setDrawColor(226, 232, 240); doc.setLineWidth(0.3); doc.line(margin, y + 2, pageW - margin, y + 2)
-  }
-
-  // Por método de pago
-  section('Ventas por Método de Pago')
-  const methods = Object.entries(c.byMethod || {})
-  autoTable(doc, {
-    ...tableStyles, startY: y + 5,
-    head: [['Método', 'Monto']],
-    body: methods.length ? methods.map(([m, v]) => [pdfSafe(m.charAt(0).toUpperCase() + m.slice(1)), money(v)]) : [['Sin ventas', money(0)]],
-    columnStyles: { 1: { halign: 'right', fontStyle: 'bold', textColor: BLACK } },
-  })
-  y = doc.lastAutoTable.finalY + 10
-
-  // Turnos
-  section(`Turnos (${(data?.shifts || []).length})`)
-  autoTable(doc, {
-    ...tableStyles, startY: y + 5,
-    head: [['Turno', 'Horario', 'Abrió / Cerró', 'Ped.', 'Ventas', 'Efectivo', 'Egresos', 'Esperado', 'Contado', 'Dif.']],
-    body: (data?.shifts || []).length ? data.shifts.map(t => [
-      pdfSafe(t.label), pdfSafe(t.horario), pdfSafe(`${t.abrio || '—'} / ${t.cerro || '—'}`), String(t.count || 0),
-      money(t.total), money(t.efectivo), opt(t.egresos), opt(t.esperado), opt(t.contado), opt(t.diferencia),
-    ]) : [['—', '—', 'Sin turnos', '0', money(0), money(0), '—', '—', '—', '—']],
-    styles: { ...tableStyles.styles, fontSize: 7, cellPadding: 2 },
-    columnStyles: {
-      3: { halign: 'center' },
-      4: { halign: 'right', fontStyle: 'bold', textColor: BLACK }, 5: { halign: 'right', textColor: BLACK },
-      6: { halign: 'right', textColor: BLACK }, 7: { halign: 'right', textColor: BLACK },
-      8: { halign: 'right', textColor: BLACK }, 9: { halign: 'right', fontStyle: 'bold', textColor: BLACK },
-    },
-  })
-  y = doc.lastAutoTable.finalY + 10
-
-  // Egresos del día
-  const exps = Array.isArray(data?.expenses) ? data.expenses : []
-  section(`Egresos del Día (${exps.length})`)
-  autoTable(doc, {
-    ...tableStyles, startY: y + 5,
-    head: [['Hora', 'Concepto', 'Categoría', 'Monto']],
-    body: exps.length ? exps.map(e => [pdfSafe(e.hora), pdfSafe(e.concepto || '—'), pdfSafe(e.categoria || 'Otros'), money(e.monto)])
-      : [['—', 'Sin egresos', '—', money(0)]],
-    columnStyles: { 3: { halign: 'right', fontStyle: 'bold', textColor: BLACK } },
-  })
-
-  const pageCount = doc.internal.getNumberOfPages()
-  for (let i = 1; i <= pageCount; i++) {
-    doc.setPage(i)
-    const pageH = doc.internal.pageSize.height
-    doc.setDrawColor(226, 232, 240); doc.setLineWidth(0.3); doc.line(margin, pageH - 14, pageW - margin, pageH - 14)
-    doc.setFontSize(7.5); doc.setFont('helvetica', 'normal'); doc.setTextColor(148, 163, 184)
-    doc.text(bizName(), margin, pageH - 9)
-    doc.text(`Página ${i} de ${pageCount}`, pageW - margin, pageH - 9, { align: 'right' })
-  }
-  const fileDate = /^\d{4}-\d{2}-\d{2}$/.test(String(data?.fileDate || '')) ? data.fileDate : new Date().toISOString().slice(0, 10)
-  doc.save(`reporte-dia-${fileDate}.pdf`)
+  doc.save(`reporte-ventas-${limaDateKey(date) || 'hoy'}.pdf`)
 }
 
 export function generateOrderTicket(order) {
@@ -508,4 +420,244 @@ export function generateOrderTicket(order) {
   doc.text('¡Gracias por su visita!', 40, y + 26, { align: 'center' })
 
   doc.save(`ticket-${order.id?.substring(0, 8)}.pdf`)
+}
+
+// ══════════════════════════════════════════════════════════════════
+// REPORTE DEL DÍA (consolidado de todos los turnos) — solo admin
+// ══════════════════════════════════════════════════════════════════
+// `report` = buildDayReport() de utils/cashReport.js (montos en céntimos).
+// Mismo estilo que el reporte de turno: tarjetas con franja y montos en
+// NEGRO, tablas con montos en negro. Todo texto variable pasa por pdfSafe.
+export async function generateDayReportPDF(report, dateKey) {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  const pageW = 210
+  const margin = 16
+  const contentW = pageW - margin * 2
+  const pageH = doc.internal.pageSize.height
+  const S = c => formatPEN(fromCents(c))
+  const C = report?.consolidado || {}
+  const turnos = Array.isArray(report?.turnos) ? report.turnos : []
+
+  // ── Encabezado ──
+  const logoDataUrl = await loadLogoDataUrl()
+  if (logoDataUrl) doc.addImage(logoDataUrl, 'PNG', margin, 14, 22, 22)
+  const textStartX = logoDataUrl ? margin + 26 : margin
+  doc.setTextColor(0, 0, 0)
+  doc.setFontSize(20)
+  doc.setFont('helvetica', 'bold')
+  doc.text(bizName().toUpperCase(), textStartX, 24)
+  doc.setTextColor(100, 116, 139)
+  doc.setFontSize(8)
+  doc.setFont('helvetica', 'normal')
+  doc.text('REPORTE DEL DÍA · TODOS LOS TURNOS' + (bizAddr() ? '  ·  ' + bizAddr() : ''), textStartX, 31)
+  doc.setTextColor(71, 85, 105)
+  doc.setFontSize(7.5)
+  doc.setFont('helvetica', 'bold')
+  doc.text('FECHA', pageW - margin, 24, { align: 'right' })
+  doc.setFont('helvetica', 'normal')
+  doc.setTextColor(100, 116, 139)
+  doc.text(pdfSafe(formatLimaDateKey(dateKey)), pageW - margin, 30, { align: 'right' })
+  doc.text(pdfSafe(`Generado: ${new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' })}`), pageW - margin, 36, { align: 'right' })
+  doc.setDrawColor(...REPORT_BLACK)
+  doc.setLineWidth(0.4)
+  doc.line(margin, 47, pageW - margin, 47)
+
+  // ── Tarjetas ──
+  const gap = 5
+  function cards(y, items) {
+    const w = (contentW - gap * (items.length - 1)) / items.length
+    const h = 24
+    items.forEach((m, i) => {
+      const x = margin + i * (w + gap)
+      doc.setFillColor(248, 250, 252)
+      doc.setDrawColor(226, 232, 240)
+      doc.setLineWidth(0.3)
+      doc.roundedRect(x, y, w, h, 2, 2, 'FD')
+      doc.setFillColor(...REPORT_BLACK)
+      doc.rect(x, y, w, 2.5, 'F')
+      doc.setTextColor(100, 116, 139)
+      doc.setFontSize(6.5)
+      doc.setFont('helvetica', 'bold')
+      doc.text(m.label, x + w / 2, y + 9, { align: 'center' })
+      doc.setTextColor(...REPORT_BLACK)
+      doc.setFontSize(12)
+      doc.text(m.value, x + w / 2, y + 18.5, { align: 'center' })
+      if (m.sub) {
+        doc.setTextColor(100, 116, 139)
+        doc.setFontSize(5.5)
+        doc.setFont('helvetica', 'normal')
+        doc.text(pdfSafe(m.sub), x + w / 2, y + 22.3, { align: 'center' })
+      }
+    })
+    return y + h
+  }
+  let y = cards(52, [
+    { label: 'TOTAL VENDIDO', value: S(C.totalCents), sub: C.envasesCount > 0 ? `Incluye envases: ${S(C.envasesCents)} (${C.envasesCount} und.)` : '' },
+    { label: 'N° PEDIDOS', value: String(C.count || 0) },
+    { label: 'TICKET PROMEDIO', value: S(C.ticketCents) },
+  ])
+  const dif = C.sumaDiferenciasCents || 0
+  y = cards(y + 5, [
+    { label: 'EGRESOS DEL DÍA', value: S(C.egresosTotalCents), sub: `En efectivo: ${S(C.egresosEfectivoCents)}` },
+    { label: 'NETO (VENTAS - EGRESOS)', value: S(C.netoCents) },
+    { label: 'DIFERENCIAS DE ARQUEO', value: `${dif > 0 ? '+' : ''}${S(dif)}`, sub: `${C.turnosConArqueo || 0} turno(s) con arqueo` },
+  ])
+
+  const tableStyle = {
+    styles: {
+      font: 'helvetica', fontSize: 9,
+      cellPadding: { top: 4, right: 8, bottom: 4, left: 8 },
+      textColor: [30, 41, 59], lineColor: [226, 232, 240], lineWidth: 0.2,
+    },
+    headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8.5 },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    bodyStyles: { fillColor: [255, 255, 255] },
+    columnStyles: { 0: { fontStyle: 'bold' }, 1: { halign: 'right', fontStyle: 'bold', textColor: REPORT_BLACK } },
+  }
+  function section(title, startY) {
+    let sy = startY
+    if (sy > pageH - 45) { doc.addPage(); sy = 20 }
+    doc.setTextColor(30, 41, 59)
+    doc.setFontSize(10)
+    doc.setFont('helvetica', 'bold')
+    doc.text(pdfSafe(title), margin, sy)
+    doc.setDrawColor(226, 232, 240)
+    doc.setLineWidth(0.3)
+    doc.line(margin, sy + 2, pageW - margin, sy + 2)
+    return sy + 5
+  }
+  const metodoRows = porMetodo => metodosOrdenados(porMetodo)
+    .filter(([k, v]) => v !== 0 || ['efectivo', 'yape', 'plin', 'tarjeta'].includes(k))
+    .map(([k, v]) => [pdfSafe(metodoLabel(k)), S(v)])
+
+  // ── Consolidado ──
+  autoTable(doc, {
+    ...tableStyle,
+    startY: section('Consolidado del día', y + 10),
+    margin: { left: margin, right: margin },
+    head: [['Concepto', 'Monto']],
+    body: [
+      ...metodoRows(C.porMetodo),
+      ['Envases' + (C.envasesCount ? ` (${C.envasesCount} und.)` : ''), S(C.envasesCents)],
+      ['Egresos (todos los métodos)' + (C.egresosCount ? ` · ${C.egresosCount}` : ''), '- ' + S(C.egresosTotalCents)],
+      ['Neto del día', S(C.netoCents)],
+      ['Suma de diferencias de arqueo', `${dif > 0 ? '+' : ''}${S(dif)}`],
+      ...(C.anuladosCount ? [[`Pedidos anulados (${C.anuladosCount}) · informativo`, S(C.anuladosCents)]] : []),
+    ],
+  })
+
+  // ── Un bloque por turno ──
+  const turnoRows = (v, extra) => [
+    ['Pedidos cobrados', String(v.count)],
+    ['Total vendido', S(v.totalCents)],
+    ...metodoRows(v.porMetodo),
+    ['Envases' + (v.envasesCount ? ` (${v.envasesCount} und.)` : ''), S(v.envasesCents)],
+    ...extra,
+  ]
+  turnos.forEach(t => {
+    const d = t.diferenciaCents
+    const title = `Turno ${t.n} · ${t.openedAt ? formatLimaTime(t.openedAt) : '--:--'} a ${formatLimaTime(t.closedAt)}` +
+      ` · Abrió: ${t.openedBy || '-'} · Cerró: ${t.closedBy || '-'}`
+    autoTable(doc, {
+      ...tableStyle,
+      startY: section(title, doc.lastAutoTable.finalY + 10),
+      margin: { left: margin, right: margin },
+      head: [['Concepto', 'Monto']],
+      body: turnoRows(t.ventas, [
+        ['Fondo inicial', S(t.fondoCents)],
+        ['Egresos pagados en efectivo', '- ' + S(t.egresosCents)],
+        ['Efectivo esperado', S(t.esperadoCents)],
+        ['Efectivo contado', t.contadoCents == null ? '-' : S(t.contadoCents)],
+        ['Diferencia', d == null ? '-' : `${d > 0 ? '+' : ''}${S(d)} ${d === 0 ? '(cuadra)' : d > 0 ? '(sobrante)' : '(faltante)'}`],
+      ]),
+    })
+  })
+
+  if (report?.sinCierre) {
+    const v = report.sinCierre.ventas
+    autoTable(doc, {
+      ...tableStyle,
+      startY: section('Turno en curso / sin cierre registrado', doc.lastAutoTable.finalY + 10),
+      margin: { left: margin, right: margin },
+      head: [['Concepto', 'Monto']],
+      body: turnoRows(v, [['Egresos en efectivo aún no cerrados', '- ' + S(report.sinCierre.egresosEfectivoCents)]]),
+    })
+  }
+
+  if (!turnos.length && !report?.sinCierre) {
+    const sy = section('Turnos', doc.lastAutoTable.finalY + 10)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(9)
+    doc.setTextColor(100, 116, 139)
+    doc.text('Sin ventas ni cierres registrados en este día.', margin, sy + 5)
+  }
+
+  // ── Pie de página ──
+  const pageCount = doc.internal.getNumberOfPages()
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i)
+    doc.setDrawColor(226, 232, 240)
+    doc.setLineWidth(0.3)
+    doc.line(margin, pageH - 14, pageW - margin, pageH - 14)
+    doc.setFontSize(7.5)
+    doc.setFont('helvetica', 'normal')
+    doc.setTextColor(148, 163, 184)
+    doc.text(bizName() + (bizAddr() ? '  ·  ' + bizAddr() : ''), margin, pageH - 9)
+    doc.text(`Página ${i} de ${pageCount}`, pageW - margin, pageH - 9, { align: 'right' })
+  }
+
+  doc.save(`reporte-del-dia-${dateKey}.pdf`)
+}
+
+// ── Reporte de ventas por rango (admin → Reportes) ───────────────────────────
+// rep = normalizeSalesReport(reporte_ventas()) — montos en céntimos del servidor.
+export async function generateSalesReportPDF(rep, sheets) {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  const pageW = 210
+  const margin = 16
+  const pageH = doc.internal.pageSize.height
+
+  doc.setTextColor(0, 0, 0)
+  doc.setFontSize(18)
+  doc.setFont('helvetica', 'bold')
+  doc.text(bizName().toUpperCase(), margin, 22)
+  doc.setFontSize(9)
+  doc.setFont('helvetica', 'normal')
+  doc.setTextColor(100, 116, 139)
+  doc.text(pdfSafe(`REPORTE DE VENTAS · ${rep.desde} al ${rep.hasta}`), margin, 29)
+  doc.text(pdfSafe(`Generado: ${new Date().toLocaleString('es-PE', { timeZone: 'America/Lima' })}`), pageW - margin, 22, { align: 'right' })
+  doc.setDrawColor(...REPORT_BLACK)
+  doc.setLineWidth(0.4)
+  doc.line(margin, 33, pageW - margin, 33)
+
+  let y = 39
+  for (const sh of sheets) {
+    const rows = (sh.rows || []).map(r => r.map(c => pdfSafe(c == null ? '' : typeof c === 'number' ? String(c) : c)))
+    if (!rows.length) continue
+    if (y > pageH - 40) { doc.addPage(); y = 20 }
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(11)
+    doc.setTextColor(0, 0, 0)
+    doc.text(pdfSafe(sh.name), margin, y)
+    const isResumen = sh.name === 'Resumen'
+    autoTable(doc, {
+      startY: y + 3,
+      margin: { left: margin, right: margin },
+      head: isResumen ? undefined : [rows[0]],
+      body: isResumen ? rows : rows.slice(1),
+      styles: { fontSize: 8, cellPadding: 1.6 },
+      headStyles: { fillColor: [30, 30, 30] },
+      theme: 'grid',
+    })
+    y = doc.lastAutoTable.finalY + 10
+  }
+
+  const pageCount = doc.internal.getNumberOfPages()
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i)
+    doc.setFontSize(7.5)
+    doc.setTextColor(148, 163, 184)
+    doc.text(`Página ${i} de ${pageCount}`, pageW - margin, pageH - 9, { align: 'right' })
+  }
+  doc.save(`reporte-ventas-${rep.desde}_${rep.hasta}.pdf`)
 }

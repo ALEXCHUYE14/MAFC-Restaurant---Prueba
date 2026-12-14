@@ -59,7 +59,21 @@ function getRangeBounds(range) {
 // `currentNames` (id → nombre vigente, de la tabla `meseros`): pedidos, sesiones y
 // evaluaciones guardan el nombre que tenía el mesero EN ESE MOMENTO; si el admin
 // le cambió el nombre después, el ranking debe mostrar el actual (se agrupa por id).
-function buildRoster(orders, sesiones, evaluaciones, currentNames = {}) {
+// ¿Pedido COBRADO? 'Pagado…'/'paid', o 'archivado' con fecha de pago (un
+// cierre de caja archiva los cobrados; los anulados archivados no tienen
+// paid_at porque un pedido cobrado no se puede anular).
+function isOrderPaid(o) {
+  const s = typeof o?.status === 'string' ? o.status : ''
+  return s.startsWith('Pagado') || s === 'paid' || (s === 'archivado' && !!o.paid_at)
+}
+
+// `orders` = pedidos CREADOS en el rango → pedidos atendidos y % ampliados.
+// `paidOrders` = pedidos COBRADOS en el rango (por paid_at) → ventas, ticket
+// promedio y tiempo de atención. Antes las ventas salían de los pedidos
+// creados en el rango y solo con estado 'Pagado…': un pedido creado antes de
+// medianoche y cobrado hoy no contaba, y tras un cierre de caja (estado
+// 'archivado') las ventas desaparecían del ranking semanal/mensual.
+function buildRoster(orders, paidOrders, sesiones, evaluaciones, currentNames = {}) {
   const roster = new Map()
   const ensure = (id, name) => {
     if (!roster.has(id)) {
@@ -82,14 +96,19 @@ function buildRoster(orders, sesiones, evaluaciones, currentNames = {}) {
     const w = ensure(wid, o.waiter_name)
     w.pedidosTotal += 1
     if (o.is_modified) w.pedidosAmpliados += 1
-    const isPaid = typeof o.status === 'string' && o.status.startsWith('Pagado')
-    if (isPaid) {
-      w.totalVentas   += Number(o.total) || 0
-      w.pedidosPagados += 1
-      if (o.paid_at && o.created_at) {
-        const mins = (new Date(o.paid_at) - new Date(o.created_at)) / 60000
-        if (isFinite(mins) && mins >= 0) { w.sumAtencionMin += mins; w.countAtencion += 1 }
-      }
+  }
+
+  const seenPaid = new Set()
+  for (const o of paidOrders) {
+    const wid = o.waiter_id
+    if (!wid || !isOrderPaid(o) || seenPaid.has(o.id)) continue
+    seenPaid.add(o.id)
+    const w = ensure(wid, o.waiter_name)
+    w.totalVentas    += Number(o.total) || 0
+    w.pedidosPagados += 1
+    if (o.paid_at && o.created_at) {
+      const mins = (new Date(o.paid_at) - new Date(o.created_at)) / 60000
+      if (isFinite(mins) && mins >= 0) { w.sumAtencionMin += mins; w.countAtencion += 1 }
     }
   }
 
@@ -119,6 +138,7 @@ function buildRoster(orders, sesiones, evaluaciones, currentNames = {}) {
   return Array.from(roster.values())
     .map(w => ({
       ...w,
+      totalVentas:         Math.round(w.totalVentas * 100) / 100,
       ticketPromedio:      w.pedidosPagados ? w.totalVentas / w.pedidosPagados : 0,
       pctAmpliados:        w.pedidosTotal   ? (w.pedidosAmpliados / w.pedidosTotal) * 100 : 0,
       atencionPromedioMin: w.countAtencion  ? w.sumAtencionMin / w.countAtencion : null,
@@ -134,6 +154,7 @@ export default function StaffPanel() {
   const [loading,     setLoading]     = useState(true)
   const [error,       setError]       = useState('')
   const [orders,      setOrders]      = useState([])
+  const [paidOrders,  setPaidOrders]  = useState([])
   const [sesiones,    setSesiones]    = useState([])
   const [evaluaciones, setEvaluaciones] = useState([])
   const [currentNames, setCurrentNames] = useState({})
@@ -144,14 +165,16 @@ export default function StaffPanel() {
     setError('')
     const { start, end } = getRangeBounds(range)
     try {
-      const [ordersData, sesionesData, evaluacionesData, meserosData] = await Promise.all([
+      const [ordersData, paidData, sesionesData, evaluacionesData, meserosData] = await Promise.all([
         DB.getOrdersInRange(start.toISOString(), end.toISOString()),
+        DB.getOrdersPaidInRange(start.toISOString(), end.toISOString()),
         DB.getMeseroSesiones(start.toISOString(), end.toISOString()),
         DB.getEvaluacionesMesero(start.toISOString(), end.toISOString()),
         DB.getMeseros(), // null si la tabla no existe (migración pendiente) → se usan los nombres de cada registro
       ])
       setCurrentNames(Object.fromEntries((meserosData || []).map(m => [m.id, m.name])))
       setOrders(ordersData)
+      setPaidOrders(paidData)
       setSesiones(sesionesData)       // ya viene en [] si la migración no está aplicada
       setEvaluaciones(evaluacionesData) // ídem
     } catch (err) {
@@ -163,7 +186,7 @@ export default function StaffPanel() {
 
   useEffect(() => { load() }, [load])
 
-  const roster = useMemo(() => buildRoster(orders, sesiones, evaluaciones, currentNames), [orders, sesiones, evaluaciones, currentNames])
+  const roster = useMemo(() => buildRoster(orders, paidOrders, sesiones, evaluaciones, currentNames), [orders, paidOrders, sesiones, evaluaciones, currentNames])
 
   const totalVentasRango = useMemo(() =>
     roster.reduce((s, w) => s + w.totalVentas, 0), [roster])
@@ -185,7 +208,7 @@ export default function StaffPanel() {
             style={{
               padding: '6px 14px', borderRadius: 20, cursor: 'pointer',
               border: `1px solid ${range === r.key ? 'var(--amber)' : 'var(--line2)'}`,
-              background: range === r.key ? 'rgba(181,131,42,.12)' : 'transparent',
+              background: range === r.key ? 'rgba(183,121,31,.12)' : 'transparent',
               color: range === r.key ? 'var(--amber)' : 'var(--fog)',
               fontSize: 12, fontWeight: 700,
             }}
@@ -199,9 +222,9 @@ export default function StaffPanel() {
         borderBottom: '1px solid var(--line)', flexShrink: 0, flexWrap: 'wrap',
       }}>
         {[
-          { label: 'Ventas del rango',  val: formatPEN(totalVentasRango), color: '#2E8B57' },
+          { label: 'Ventas del rango',  val: formatPEN(totalVentasRango), color: '#2E8556' },
           { label: 'Pedidos atendidos', val: totalPedidosRango,           color: 'var(--amber)' },
-          { label: 'Meseros con actividad', val: roster.length,          color: '#8C6D2C' },
+          { label: 'Meseros con actividad', val: roster.length,          color: '#9A6F1F' },
         ].map(s => (
           <div key={s.label} style={{
             flex: '1 1 120px', background: 'var(--ink3)', border: '1px solid var(--line)',
@@ -232,7 +255,7 @@ export default function StaffPanel() {
       {sesiones.length === 0 && !loading && !error && (
         <div style={{
           margin: '10px 14px 0', padding: '9px 12px', flexShrink: 0,
-          background: 'rgba(168,162,158,.10)', border: '1px solid var(--line2)',
+          background: 'rgba(168,161,150,.10)', border: '1px solid var(--line2)',
           borderRadius: 8, fontSize: 11, color: 'var(--fog)', lineHeight: 1.5,
           display: 'flex', gap: 6,
         }}>
@@ -278,13 +301,13 @@ export default function StaffPanel() {
 }
 
 function StaffCard({ waiter, rank, onEvaluate }) {
-  const medalColor = rank === 1 ? '#B5832A' : rank === 2 ? '#A8A29E' : rank === 3 ? '#94681F' : null
+  const medalColor = rank === 1 ? '#B7791F' : rank === 2 ? '#A8A196' : rank === 3 ? '#8A5A12' : null
   const MedalIcon = rank === 1 ? Trophy : (rank === 2 || rank === 3) ? Medal : null
 
   return (
     <div style={{
       background: 'var(--ink2)', border: '1px solid var(--line)',
-      borderLeft: `3px solid ${rank === 1 ? '#B5832A' : 'var(--line2)'}`,
+      borderLeft: `3px solid ${rank === 1 ? '#B7791F' : 'var(--line2)'}`,
       borderRadius: 'var(--r2)', padding: '12px 14px',
     }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }}>
@@ -299,13 +322,13 @@ function StaffCard({ waiter, rank, onEvaluate }) {
           </span>
           {waiter.sesionActiva && (
             <span style={{
-              fontSize: 8, fontWeight: 800, letterSpacing: .5, color: '#2E8B57',
-              background: 'rgba(46,139,87,.12)', border: '1px solid rgba(46,139,87,.3)',
+              fontSize: 8, fontWeight: 800, letterSpacing: .5, color: '#2E8556',
+              background: 'rgba(46,133,86,.12)', border: '1px solid rgba(46,133,86,.3)',
               borderRadius: 10, padding: '2px 7px', flexShrink: 0,
             }}>● EN TURNO</span>
           )}
         </div>
-        <div style={{ fontFamily: 'var(--mono)', fontSize: 16, fontWeight: 800, color: '#2E8B57', whiteSpace: 'nowrap' }}>
+        <div style={{ fontFamily: 'var(--mono)', fontSize: 16, fontWeight: 800, color: '#2E8556', whiteSpace: 'nowrap' }}>
           {formatPEN(waiter.totalVentas)}
         </div>
       </div>
@@ -329,7 +352,7 @@ function StaffCard({ waiter, rank, onEvaluate }) {
         />
         <Metric
           label={`Calificación${waiter.countRating ? ` (${waiter.countRating})` : ''}`}
-          value={waiter.ratingPromedio != null ? <span style={{display:'inline-flex',alignItems:'center',gap:3}}><Star size={12} fill="#B5832A" color="#B5832A"/> {waiter.ratingPromedio.toFixed(1)}</span> : '—'}
+          value={waiter.ratingPromedio != null ? <span style={{display:'inline-flex',alignItems:'center',gap:3}}><Star size={12} fill="#B7791F" color="#B7791F"/> {waiter.ratingPromedio.toFixed(1)}</span> : '—'}
         />
       </div>
 
@@ -363,10 +386,10 @@ function StarPicker({ value, onChange }) {
           onClick={() => onChange(n)}
           style={{
             background: 'none', border: 'none', cursor: 'pointer',
-            color: n <= value ? '#B5832A' : 'var(--line2)', padding: 0, lineHeight: 1,
+            color: n <= value ? '#B7791F' : 'var(--line2)', padding: 0, lineHeight: 1,
             display: 'flex',
           }}
-        ><Star size={24} fill={n <= value ? '#B5832A' : 'none'}/></button>
+        ><Star size={24} fill={n <= value ? '#B7791F' : 'none'}/></button>
       ))}
     </div>
   )
@@ -396,7 +419,7 @@ function EvaluationModal({ waiter, evaluadoPor, onClose, onSaved }) {
   return (
     <div
       style={{
-        position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(31,29,27,.5)',
+        position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(20,19,17,.5)',
         display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
       }}
       onClick={onClose}
@@ -404,7 +427,7 @@ function EvaluationModal({ waiter, evaluadoPor, onClose, onSaved }) {
       <div onClick={e => e.stopPropagation()} style={{
         background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16,
         padding: '22px 20px', maxWidth: 380, width: '100%',
-        boxShadow: '0 20px 60px rgba(31,29,27,.3)',
+        boxShadow: '0 20px 60px rgba(20,19,17,.3)',
       }}>
         <h2 style={{ fontFamily: 'var(--display)', fontSize: 18, color: 'var(--amber)', letterSpacing: 1, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 7 }}>
           <Star size={16}/> Evaluar turno
@@ -451,7 +474,7 @@ function EvaluationModal({ waiter, evaluadoPor, onClose, onSaved }) {
             disabled={saving}
             style={{
               flex: 2, padding: '10px 0', borderRadius: 'var(--r2)', border: 'none',
-              background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #B5832A, #94681F)',
+              background: saving ? 'var(--ink3)' : '#8A6418',
               color: saving ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 13,
               cursor: saving ? 'not-allowed' : 'pointer',
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,

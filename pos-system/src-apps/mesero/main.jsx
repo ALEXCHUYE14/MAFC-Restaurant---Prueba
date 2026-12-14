@@ -17,21 +17,19 @@
 import React from 'react'
 import * as ReactDOM from 'react-dom/client'
 import { createClient } from '@supabase/supabase-js'
-import { SUPABASE_URL, SUPABASE_KEY } from '@/config/supabaseConfig'
+import { SUPABASE_URL, SUPABASE_KEY } from '@/config/supabaseProject'
 import {
   Flame, Sandwich, CupSoda, Martini, UtensilsCrossed,
   Banknote, CreditCard, Smartphone, Printer, Trash2, Plus, PlusCircle,
   Check, CheckCircle2, X, XCircle, Zap, Lock, Star, Loader2, ShoppingCart,
   Armchair, Ruler, NotebookPen, ChefHat, AlertTriangle, Ban, Moon, Sun,
   Bike, Store, MapPin, ShoppingBag, BarChart3, RotateCw, Share2, Copy, KeyRound, Split, Bluetooth,
-  Bell, ScanLine, CameraOff, ImagePlus, Wifi, Link2, Unlink, UserRound, UserPlus, Gift,
+  Bell, ScanLine, CameraOff, ImagePlus, Settings,
 } from 'lucide-react'
 import { decodeOrderQr } from '@/utils/orderQr'
-import ComprobanteModal from '@/features/facturacion/ComprobanteModal'
-import { FACTURACION_ACTIVA } from '@/features/facturacion/facturacion'
-import { normalizeVariants, hasVariants, applyVariant, findVariant, lineIdFromLine, minVariantPrice } from '@/utils/variants'
-import { clampPackaging, packagingTotal, itemsTotal, fetchPackagingConfig, PACKAGING_MAX } from '@/utils/packaging'
-import { normalizeDoc, crmErrorMessage, isCrmMissing, discountAmount } from '@/utils/crm'
+import { normalizeVariants, hasVariants, makeVariantItem, variantLineId, priceLabel, resolveCatalogItem } from '@/utils/variants'
+import { clampPackagingCount, normalizePackagingUnit, packagingTotal, itemsTotal, packagingFields, isPackagingColumnError } from '@/utils/packaging'
+import { deviceAuthOptions, openWaiterSession, currentDeviceSession, closeDeviceSession, currentAccessToken } from '@/services/deviceSession'
 
 const { useState, useEffect, useRef, useCallback, useMemo } = React;
 
@@ -106,7 +104,12 @@ const _supabase = createClient(
     // reportado y corregido en cocina.html). Desactivar sesión/autorefresh
     // apaga ese mecanismo por completo — no hay nada que coordinar entre
     // pestañas si no hay sesión que persistir. Cero impacto funcional.
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    // ACTUALIZACIÓN (migracion-seguridad-fase-a-sesiones.sql): ahora cada
+    // equipo tiene identidad propia (anonymous sign-in) y el PIN se valida en
+    // el servidor, que ata el equipo al mesero. La sesión se guarda con su
+    // propia clave y SIN navigator.locks (lock no-op) — así no reaparece el
+    // error de "lock robado" entre pestañas descrito arriba.
+    auth: deviceAuthOptions('mafc-mesero-auth'),
   }
 );
 
@@ -126,6 +129,8 @@ const BIZ_DEFAULT = {
   nombre: 'Antojitos al Paso', tipoDocumento: 'RUC', documento: '10456789012',
   direccion: 'Jr. Zepita #349 - Catacaos', yapeNumero: '982 936 262',
   yapeTitular: 'Leonidas Juarez S.', yapeQrUrl: null,
+  envasePrecio: 1,            // precio por envase descartable (Ajustes del admin)
+  envasesDisponibles: false,  // true si la base ya tiene la columna (migración ejecutada)
 };
 let BIZ = (() => {
   try {
@@ -148,6 +153,9 @@ function applyBizRow(r) {
   if ('yape_numero'    in r) p.yapeNumero    = r.yape_numero || '';
   if ('yape_titular'   in r) p.yapeTitular   = r.yape_titular || '';
   if ('yape_qr_url'    in r) p.yapeQrUrl     = r.yape_qr_url || null;
+  if ('envase_precio'  in r) { p.envasePrecio = normalizePackagingUnit(r.envase_precio); p.envasesDisponibles = true; }
+  // Modo solo tiquetera (Ajustes): la cocina no tiene pantalla → el ticket es su único aviso
+  if ('solo_tiquetera' in r) p.soloTiquetera = r.solo_tiquetera === true;
   BIZ = { ...BIZ, ...p };
   try { localStorage.setItem(BIZ_LS_KEY, JSON.stringify(BIZ)); } catch (_) {}
   _bizListeners.forEach(fn => { try { fn(BIZ); } catch (_) {} });
@@ -204,32 +212,36 @@ const PAYMENT_METHODS_M = [
 // El campo `icon` (emoji) de arriba sigue usándose en texto plano (toasts,
 // reportes de turno, tickets impresos — una impresora térmica no entiende
 // SVG). Este mapa es SOLO para los botones/tarjetas visuales (JSX).
-const PAYMENT_ICON_SVG = { efectivo: Banknote, tarjeta: CreditCard, yape: Smartphone, plin: Smartphone };
+// Rediseño v21: Efectivo, Yape y Plin usan sus imágenes reales (img/pagos/);
+// Tarjeta sigue con el ícono de línea. Misma interfaz que un ícono de
+// lucide-react (size, style; color/strokeWidth se ignoran en las imágenes)
+// para que todos los lugares que ya lo usaban funcionen igual.
+const payImgIcon = (src, alt, kind) => function PayImgIcon({ size = 16, style }) {
+  return <img className={`pay-icon ${kind}`} src={src} alt={alt} width={size} height={size} style={style} draggable={false}/>;
+};
+const PAYMENT_ICON_SVG = {
+  efectivo: payImgIcon('img/pagos/efectivo.png', '', 'mono'),
+  tarjeta:  CreditCard,
+  yape:     payImgIcon('img/pagos/yape.png', '', 'brand'),
+  plin:     payImgIcon('img/pagos/plin.png', '', 'brand'),
+};
 
-// Logos reales de los métodos de pago (public/pagos/). Tarjeta no tiene logo
-// propio → usa el ícono SVG de siempre. Si una imagen no carga (sin conexión
-// y sin caché), se cae al SVG para no dejar un hueco roto.
-const PAYMENT_ICON_IMG = { efectivo: 'pagos/efectivo.png', yape: 'pagos/yape.png', plin: 'pagos/plin.png' };
-function PayIcon({ method, size = 36 }) {
-  const [broken, setBroken] = useState(false);
-  const src = PAYMENT_ICON_IMG[method];
-  if (!src || broken) {
-    const Icon = PAYMENT_ICON_SVG[method] || Banknote;
-    return (
-      <span style={{ width: size, height: size, flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--mist)' }}>
-        <Icon size={Math.round(size * 0.78)} strokeWidth={1.6} />
-      </span>
-    );
-  }
-  const label = (PAYMENT_METHODS_M.find(m => m.key === method) || {}).label || method;
-  return (
-    <img
-      src={src} alt={label} width={size} height={size} draggable={false}
-      className={`pay-ico ${method === 'efectivo' ? 'cash' : 'brand'}`}
-      style={{ width: size, height: size }}
-      onError={() => setBroken(true)}
-    />
-  );
+/* Resumen de las ventas del turno por método de pago — TODOS los métodos.
+   Antes las pantallas Turno/Estado solo mostraban Efectivo y Yape: lo cobrado
+   con Tarjeta o Plin sí entraba al TOTAL pero no aparecía en ningún recuadro,
+   así que el desglose nunca cuadraba con el total. Efectivo y Yape se muestran
+   siempre; Tarjeta/Plin solo si hubo ventas con ellos; un método desconocido
+   (dato antiguo) se agrupa en "Otros" para que nada quede fuera de la suma. */
+function resumenMetodosTurno(ventas) {
+  const list  = Array.isArray(ventas) ? ventas : [];
+  const sum   = arr => Math.round(arr.reduce((s, v) => s + (Number(v.total) || 0), 0) * 100) / 100;
+  const known = new Set(PAYMENT_METHODS_M.map(m => m.key));
+  const res = PAYMENT_METHODS_M
+    .map(m => { const vs = list.filter(v => v.metodo_pago === m.key); return { ...m, total: sum(vs), count: vs.length }; })
+    .filter(m => m.count > 0 || m.key === 'efectivo' || m.key === 'yape');
+  const otros = list.filter(v => !known.has(v.metodo_pago));
+  if (otros.length) res.push({ key: 'otros', icon: '💰', label: 'Otros', color: '#94a3b8', total: sum(otros), count: otros.length });
+  return res;
 }
 
 function buildPayStatusM(method) {
@@ -258,17 +270,17 @@ function validateBreakdownM(legs, total) {
   return { ok: true, message: '', legs: clean };
 }
 
-async function saveOrderToSupabase(mesa, items, waiter, zone, round1, pack = null, clienteId = null) {
-  // Envases descartables (migracion-envases.sql): la base recalcula su monto
-  // y el total; aquí se envía la cantidad y el total esperado.
-  const packCount = pack ? clampPackaging(pack.count) : 0;
-  const total = itemsTotal(items) + packagingTotal(packCount, pack && pack.unit);
+// opts.status (opcional): estado inicial del pedido. Por defecto 'pending'
+// (comanda nueva para cocina). handlePayment usa 'ready' cuando tiene que
+// registrar al cobrar un pedido cuyo guardado original nunca llegó a la base:
+// así la cocina no lo recibe como una comanda nueva por preparar.
+async function saveOrderToSupabase(mesa, items, waiter, zone, round1, pk = null, opts = {}) {
+  const pkF   = pk ? packagingFields(pk.count, pk.unit) : {};
+  const total = itemsTotal(items) + (pkF.packaging_total || 0);
   const baseItems = items.map(i => ({
     id: i.id, name: i.name, price: i.price,
     qty: i.qty, note: i.note || '', portionTag: i.portionTag,
-    lineId: lineIdFromLine(i), variantKey: i.variantKey || null, variantLabel: i.variantLabel || null,
     sentQty: i.qty, // primer envío: todo el carrito queda marcado como enviado a cocina
-    ...(i.cortesia ? { cortesia: true } : {}),
   }));
   const payload = {
     table_number:  mesa,
@@ -276,54 +288,83 @@ async function saveOrderToSupabase(mesa, items, waiter, zone, round1, pack = nul
     waiter_id:     waiter.id,
     waiter_name:   waiter.name,
     items: baseItems,
-    status:  'pending',
+    status:  opts.status === 'ready' ? 'ready' : 'pending',
     total:   parseFloat(total.toFixed(2)),
     payment_method: null,
     // rounds = historial de envíos a cocina — el primero es la RONDA 1 / NUEVA COMANDA.
     rounds: [round1],
-    created_at: new Date().toISOString(),
-    ...(packCount > 0 ? { packaging_count: packCount } : {}),
-    // Ficha del cliente (migracion-clientes-crm.sql) — solo si se identificó
-    ...(clienteId ? { cliente_id: clienteId } : {}),
+    created_at: opts.createdAt || new Date().toISOString(),
+    ...pkF, // envases descartables (la base recalcula y valida los montos)
   };
-  let { data, error } = await _supabase.from('orders').insert(payload).select().single();
+  // ID generado en el teléfono (opcional): si la respuesta se pierde y se
+  // vuelve a intentar con el MISMO id, la base lo rechaza como duplicado en
+  // vez de crear un segundo pedido para la misma mesa.
+  if (opts.id) payload.id = opts.id;
+  let { data, error, status } = await _supabase.from('orders').insert(payload).select().single();
+  if (error && isPackagingColumnError(error)) {
+    // Migración de envases aún no aplicada — se guarda el pedido sin envases.
+    const { packaging_count, packaging_unit, packaging_total, ...rest } = payload;
+    ({ data, error, status } = await _supabase.from('orders').insert({ ...rest, total: parseFloat(itemsTotal(items).toFixed(2)) }).select().single());
+  }
   if (error && /rounds/i.test(error.message || '')) {
     // Migración de la columna `rounds` aún no aplicada en Supabase —
     // reintenta sin esa columna para no romper el envío de pedidos.
     const { rounds, ...fallback } = payload;
-    ({ data, error } = await _supabase.from('orders').insert(fallback).select().single());
+    ({ data, error, status } = await _supabase.from('orders').insert(fallback).select().single());
+  }
+  // Ese mismo id ya estaba guardado (el intento anterior sí llegó): es el pedido.
+  if (error && opts.id && error.code === '23505') {
+    return opts.detailed ? { id: opts.id } : opts.id;
   }
   if (error) {
-    const msg = String(error.message || '');
-    console.warn('Supabase insert error:', msg);
-    // migracion-concurrencia-mesas.sql: la mesa ya tiene un pedido abierto
-    if (/MESA_OCUPADA/.test(msg)) throw new Error('MESA_OCUPADA');
-    // migracion-unir-mesas.sql: la mesa está unida a otra (la cuenta va en la principal)
-    const unida = /MESA_UNIDA:(\d+)/.exec(msg);
-    if (unida) { const err = new Error('MESA_UNIDA'); err.principal = Number(unida[1]); throw err; }
-    throw new Error(msg || 'SAVE_FAILED');
+    console.warn('Supabase insert error:', error.message);
+    if (opts.detailed) return isNetworkErr(error, status) ? { net: false } : { error: error.message || 'error' };
+    return null;
   }
-  return data?.id || null;
+  const newId = data?.id || null;
+  return opts.detailed ? (newId ? { id: newId } : { error: 'sin id' }) : newId;
 }
 
-/* Pedido ABIERTO de una mesa (el más reciente, últimas 18 h) — se usa cuando
-   la base de datos rechaza crear otro pedido para esa mesa (MESA_OCUPADA). */
-async function fetchOpenOrderForTable(mesa) {
-  const cutoff = new Date(Date.now() - 18 * 60 * 60 * 1000).toISOString();
-  const q = cols => _supabase.from('orders').select(cols)
-    .eq('table_number', mesa)
-    .in('status', ['pending', 'preparing', 'ready', 'in_progress'])
-    .gte('created_at', cutoff)
-    .order('created_at', { ascending: false })
-    .limit(1);
-  let { data, error } = await q('id, waiter_id, waiter_name, items, rounds, status');
-  if (error && /rounds/i.test(error.message || '')) ({ data, error } = await q('id, waiter_id, waiter_name, items, status'));
-  if (error) throw error;
-  return (data && data[0]) || null;
+/* ══════════════════════════════════════════════
+   IMPRESIÓN POR RED (Wi-Fi / LAN) — migracion-mejoras-local.sql
+   ══════════════════════════════════════════════
+   El teléfono NO habla con la tiketera: encola un trabajo en la nube con la
+   referencia al pedido real, y el agente del local (print-agent.js) lo
+   imprime. Si no hay impresoras de red activas o el agente no da señal, se
+   imprime por Bluetooth / navegador como siempre (nunca se pierde una
+   comanda por esto). */
+let _netPrintActive = false;
+let _netPrintMissing = false; // la función no existe (migración pendiente): no volver a preguntar
+async function refreshNetPrint() {
+  if (_netPrintMissing) return (_netPrintActive = false);
+  try {
+    const { data, error } = await _supabase.rpc('impresion_red_activa');
+    if (error && isMissingRpc(error)) _netPrintMissing = true;
+    _netPrintActive = !error && data === true;
+  } catch (_) { _netPrintActive = false; }
+  return _netPrintActive;
+}
+async function enqueueNetPrint(orderId, tipo, roundN = null) {
+  if (!orderId) return { ok: false, reason: 'SIN_PEDIDO' };
+  try {
+    const { data, error } = await _supabase.rpc('encolar_impresion', {
+      p_order_id: orderId, p_tipo: tipo, p_round_n: roundN,
+    });
+    if (error) return { ok: false, reason: String(error.message || '') };
+    return { ok: true, count: Number(data) || 0 };
+  } catch (e) { return { ok: false, reason: e?.message || 'error' }; }
+}
+async function netPrintStatus(orderId, tipo, roundN = null) {
+  try {
+    const { data, error } = await _supabase.rpc('estado_impresion', {
+      p_order_id: orderId, p_tipo: tipo, p_round_n: roundN,
+    });
+    return error ? null : data;
+  } catch (_) { return null; }
 }
 
 function isPaidStatus(status) {
-  return status && (status.startsWith('Pagado') || status === 'paid' || status === 'served' || status === 'archivado' || status === 'anulado');
+  return status && (status.startsWith('Pagado') || status === 'paid' || status === 'served' || status === 'archivado');
 }
 
 /* modifyOrderInSupabase — AMPLIACIÓN de un pedido ya enviado.
@@ -351,29 +392,6 @@ function isMissingRpc(error) {
    a la vez no se pisan). Nunca bloquea el envío a cocina: si falla o la
    migración aún no se ejecutó, el pedido sigue normal (como antes).
    Devuelve los nombres de productos que se agotaron con esta ronda. */
-/* Devuelve al Stock unidades YA ENVIADAS a cocina que el mesero quitó del
-   pedido (p. ej. el cliente canceló una cerveza). migracion-devoluciones-
-   stock.sql: la base de datos solo devuelve lo que realmente se descontó
-   para ese pedido y producto, una sola vez, y solo con el pedido abierto.
-   Best-effort: nunca bloquea al mesero. Devuelve las unidades devueltas. */
-async function returnItemStock(orderId, itemId, qty) {
-  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!orderId || !UUID_RE.test(String(itemId)) || !(qty > 0)) return 0;
-  try {
-    const { data, error } = await _supabase.rpc('return_order_item_stock', {
-      p_order_id: orderId, p_item_id: itemId, p_qty: Math.floor(qty),
-    });
-    if (error) {
-      if (!isMissingRpc(error)) console.warn('[Stock] devolución falló:', error.message);
-      return 0;
-    }
-    return Number(data && data.returned) || 0;
-  } catch (e) {
-    console.warn('[Stock] devolución falló:', e?.message);
-    return 0;
-  }
-}
-
 async function deductRoundStock(orderId, roundN) {
   if (!orderId || !roundN) return [];
   try {
@@ -390,14 +408,76 @@ async function deductRoundStock(orderId, roundN) {
   }
 }
 
+/* ¿El admin anuló este pedido? Se consulta justo antes de cobrar o de enviar
+   otra ronda (por si el teléfono no recibió el aviso en tiempo real, p. ej.
+   estaba sin señal). Si la consulta falla, devuelve false y todo sigue como
+   antes — nunca bloquea al mesero por un problema de red. */
+async function fetchOrderAnulado(orderId) {
+  if (!orderId) return false;
+  try {
+    const { data, error } = await _supabase.from('orders').select('status').eq('id', orderId).maybeSingle();
+    if (error || !data) return false;
+    return data.status === 'anulado';
+  } catch (_) {
+    return false;
+  }
+}
+
+/* Estado actual de un pedido, para decidir antes de cobrar.
+   { ok:true, status }       → el pedido existe
+   { ok:true, missing:true } → el pedido ya no existe en la base
+   { ok:false }              → no se pudo consultar (sin red): el cobro sigue
+                               y updateOrderPayment informará si falla. */
+async function fetchOrderStatusM(orderId) {
+  if (!orderId) return { ok: true, missing: true };
+  try {
+    const { data, error } = await _supabase.from('orders').select('status').eq('id', orderId).maybeSingle();
+    if (error) return { ok: false };
+    if (!data) return { ok: true, missing: true };
+    return { ok: true, status: data.status || '' };
+  } catch (_) {
+    return { ok: false };
+  }
+}
+
+// ¿El pedido ya está COBRADO? ('served' = servido, aún sin cobrar → no cuenta)
+function isOrderCharged(status) {
+  return typeof status === 'string' && (status.startsWith('Pagado') || status === 'paid' || status === 'archivado');
+}
+
+/* Pedido ABIERTO de esta mesa, de este mesero, creado desde que se abrió la
+   mesa. Cubre el caso en que el INSERT del pedido SÍ llegó a la base pero la
+   respuesta se perdió (señal débil): así el cobro marca ESE pedido como pagado
+   en lugar de crear uno duplicado. Devuelve el id, null si no hay ninguno,
+   o undefined si no se pudo consultar (sin red: no hay que crear otro). */
+async function findOpenOrderForTable(waiterId, mesa, openAtMs) {
+  if (!waiterId || mesa == null) return null;
+  try {
+    const base  = Number(openAtMs) > 0 ? Number(openAtMs) : Date.now() - 12 * 3_600_000;
+    const since = new Date(base - 5 * 60_000).toISOString(); // margen por reloj desfasado del teléfono
+    const { data, error } = await _supabase
+      .from('orders')
+      .select('id')
+      .eq('waiter_id', waiterId)
+      .eq('table_number', mesa)
+      .in('status', ['pending', 'preparing', 'ready', 'served'])
+      .gte('created_at', since)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (error) return undefined;
+    if (!data || !data.length) return null;
+    return data[0].id || null;
+  } catch (_) {
+    return undefined;
+  }
+}
+
 async function modifyOrderInSupabase(orderId, items, newRound) {
   // Carrito COMPLETO acumulado (histórico + nuevo), todo marcado como enviado.
   const cleanItems = items.map(i => ({
     id: i.id, name: i.name, price: i.price,
     qty: i.qty, note: i.note || '', portionTag: i.portionTag,
-    lineId: lineIdFromLine(i), variantKey: i.variantKey || null, variantLabel: i.variantLabel || null,
     sentQty: i.qty,
-    ...(i.cortesia ? { cortesia: true } : {}),
   }));
 
   // Camino principal (migracion-rondas-atomicas.sql): la base de datos agrega
@@ -414,6 +494,7 @@ async function modifyOrderInSupabase(orderId, items, newRound) {
   if (rpcError && !isMissingRpc(rpcError)) {
     const m = String(rpcError.message || '');
     if (/ORDER_PAID/.test(m))      throw new Error('El pedido ya fue PAGADO/cerrado y no puede modificarse.');
+    if (/ORDER_CANCELLED/.test(m)) throw new Error('El administrador ANULÓ este pedido. Vuelve a tomar el pedido desde una mesa libre.');
     if (/ORDER_NOT_FOUND/.test(m)) throw new Error('El pedido ya no existe en el sistema.');
     throw new Error('Error al modificar el pedido: ' + m);
   }
@@ -451,9 +532,7 @@ async function modifyOrderLegacy(orderId, items, newRound) {
     items: items.map(i => ({
       id: i.id, name: i.name, price: i.price,
       qty: i.qty, note: i.note || '', portionTag: i.portionTag,
-    lineId: lineIdFromLine(i), variantKey: i.variantKey || null, variantLabel: i.variantLabel || null,
       sentQty: i.qty, // se marca todo como ya enviado a cocina tras esta ampliación
-      ...(i.cortesia ? { cortesia: true } : {}),
     })),
     total:       parseFloat(total.toFixed(2)),
     is_modified: true,
@@ -478,294 +557,77 @@ async function modifyOrderLegacy(orderId, items, newRound) {
 // paymentBreakdown (opcional): [{metodo, monto}, ...] de un cobro dividido —
 // el trigger de la base (migracion-pago-mixto.sql) revalida la suma contra
 // `total` y, si pasa, fuerza payment_method='mixto' por su cuenta.
-// Forma en que se guardan los ítems de un pedido (misma que al crearlo).
-function orderItemsForDb(items) {
-  return (items || [])
-    .filter(i => i && i.qty > 0)
-    .map(i => ({
+// finalItems / finalTotal (opcionales): el carrito tal como se COBRÓ. Si el
+// mesero quitó platos ya enviados a cocina, el pedido guardado aún tenía la
+// cantidad vieja; al guardarlo aquí, el total del pedido coincide con lo
+// cobrado (y con el desglose del pago mixto) y la base de datos devuelve
+// los insumos de lo que se quitó (migracion-insumos-recetas.sql).
+async function updateOrderPayment(orderId, paymentMethod, paymentBreakdown = null, finalItems = null, finalTotal = null, pk = null) {
+  if (!orderId) return;
+  const statusLabel = buildPayStatusM(paymentMethod);
+  const payload = {
+    status:             statusLabel,
+    payment_method:     paymentMethod,
+    payment_breakdown:  paymentBreakdown,
+    paid_at:            new Date().toISOString(),
+    updated_at:         new Date().toISOString(),
+  };
+  if (Array.isArray(finalItems) && finalItems.length && Number.isFinite(finalTotal) && finalTotal > 0) {
+    payload.items = finalItems.map(i => ({
       id: i.id, name: i.name, price: i.price,
       qty: i.qty, note: i.note || '', portionTag: i.portionTag,
-    lineId: lineIdFromLine(i), variantKey: i.variantKey || null, variantLabel: i.variantLabel || null,
-      sentQty: Math.min(i.sentQty || 0, i.qty),
-      ...(i.cortesia ? { cortesia: true } : {}),
+      sentQty: i.qty,
     }));
-}
-function orderTotalOf(items) {
-  return Math.round((items || []).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 0), 0) * 100) / 100;
-}
-
-/* Mantiene el pedido guardado al día cuando el mesero QUITA algo que ya
-   había enviado a cocina (antes el pedido en la base seguía mostrando los
-   productos y el total viejos hasta el cobro). Guarda solo lo ENVIADO
-   (lo pendiente de enviar nunca estuvo en el pedido). Solo pedidos abiertos;
-   nunca toca uno ya cobrado. Best-effort: no bloquea al mesero. */
-async function syncSentOrderItems(orderId, localItems) {
-  if (!orderId) return;
-  const sent = (localItems || [])
-    .map(i => ({ ...i, qty: Math.min(i.sentQty || 0, i.qty) }))
-    .filter(i => i.qty > 0);
-  if (!sent.length) return; // el pedido queda como estaba; se resolverá al cobrar/cerrar
-  try {
-    const { error } = await _supabase
-      .from('orders')
-      .update({ items: orderItemsForDb(sent), total: orderTotalOf(sent), updated_at: new Date().toISOString() })
-      .eq('id', orderId)
-      .in('status', ['pending', 'preparing', 'ready']);
-    if (error) console.warn('[Pedido] no se pudo actualizar tras quitar un producto:', error.message);
-  } catch (e) {
-    console.warn('[Pedido] no se pudo actualizar tras quitar un producto:', e?.message);
+    payload.total = parseFloat(finalTotal.toFixed(2));
   }
+  // Envases: se guardan si hay, o si había y se quitaron (la base recalcula
+  // packaging_total y el total del pedido con el precio validado).
+  if (pk && (clampPackagingCount(pk.count) > 0 || clampPackagingCount(pk.saved) > 0)) {
+    payload.packaging_count = clampPackagingCount(pk.count);
+    payload.packaging_unit  = normalizePackagingUnit(pk.unit);
+  }
+  let { error } = await _supabase
+    .from('orders')
+    .update(payload)
+    .eq('id', orderId)
+    .abortSignal(timeoutSignal(PAY_TIMEOUT_MS));
+  if (error && isPackagingColumnError(error)) {
+    const { packaging_count, packaging_unit, ...rest } = payload;
+    ({ error } = await _supabase.from('orders').update(rest).eq('id', orderId));
+  }
+  if (error) console.warn('Supabase update error:', error.message);
+  return error ? (error.message || 'error') : null;
 }
 
-/* ══════════════════════════════════════════════
-   COBROS A PRUEBA DE CORTES DE INTERNET (cola local)
-   ══════════════════════════════════════════════
-   Antes el cobro iba directo a Supabase y, si fallaba (sin señal a mitad
-   del pago), solo quedaba un console.warn: el celular liberaba la mesa y
-   decía "cerrada", pero el pedido seguía "pendiente" en el sistema y la
-   venta del mesero NO se registraba — se perdía en silencio.
-
-   Ahora cada cobro (efectivo, Yape, Plin, tarjeta o dividido) se guarda
-   PRIMERO en este celular y luego se sincroniza paso a paso:
-     1. pedido → pagado          (orders)          — idempotente
-     2. mesa   → libre           (mesas)           — solo si nadie la reabrió
-     3. venta(s) del mesero      (ventas_meseros)  — idempotente (client_op_id)
-   Cada paso confirmado se marca: si la conexión se corta a mitad, al
-   reintentar solo se repite lo que faltó, sin duplicar nada. Se reintenta
-   solo al volver internet, al volver a la app y periódicamente. Un cobro
-   SOLO sale de la cola cuando todo quedó registrado en el servidor.
-   La fecha/hora registrada es la del cobro real, no la de la sincronización.
-   Esta clave NO se borra al cerrar turno (a propósito).
-══════════════════════════════════════════════ */
-const PAY_OUTBOX_KEY     = 'antojitos_cobros_pendientes_v1';
-const PAY_OUTBOX_EVT     = 'antojitos-cobros-pendientes';
-const PAY_REQ_TIMEOUT_MS = 12000;
-const OPEN_ORDER_STATUSES = ['pending', 'preparing', 'ready', 'in_progress'];
-
-function readPayOutbox() {
+/* Guarda los envases de un pedido ya enviado (cuando cambian entre rondas).
+   Devuelve true si quedó guardado. La base recalcula el total. */
+async function savePackaging(orderId, pk) {
+  if (!orderId || !pk) return false;
   try {
-    const arr = JSON.parse(localStorage.getItem(PAY_OUTBOX_KEY) || '[]');
-    return Array.isArray(arr)
-      ? arr.filter(e => e && typeof e.opId === 'string' && e.done && Array.isArray(e.ventas))
-      : [];
-  } catch (_) { return []; }
+    const { error } = await _supabase.from('orders').update({
+      packaging_count: clampPackagingCount(pk.count),
+      packaging_unit:  normalizePackagingUnit(pk.unit),
+      updated_at:      new Date().toISOString(),
+    }).eq('id', orderId);
+    if (error) { if (!isPackagingColumnError(error)) console.warn('[Envases] no se guardaron:', error.message); return false; }
+    return true;
+  } catch (e) { console.warn('[Envases] no se guardaron:', e?.message); return false; }
 }
-function writePayOutbox(list) {
-  try { localStorage.setItem(PAY_OUTBOX_KEY, JSON.stringify(list)); }
-  catch (e) { console.warn('[Cobros] no se pudo guardar la cola local:', e?.message); return false; }
-  try { window.dispatchEvent(new Event(PAY_OUTBOX_EVT)); } catch (_) {}
-  return true;
-}
-// Lee-modifica-escribe sobre la versión MÁS RECIENTE (otra pestaña pudo cambiarla).
-// fn devuelve la entrada actualizada, o null para quitarla de la cola.
-function patchPayOutbox(opId, fn) {
-  const list = readPayOutbox();
-  const idx  = list.findIndex(e => e.opId === opId);
-  if (idx < 0) return null;
-  const next = fn(list[idx]);
-  if (next) list[idx] = next; else list.splice(idx, 1);
-  writePayOutbox(list);
-  return next;
-}
-function addToPayOutbox(entry) {
-  const list = readPayOutbox();
-  list.push(entry);
-  if (!writePayOutbox(list)) return false;
-  return readPayOutbox().some(e => e.opId === entry.opId); // verificado
-}
-function newOpId() {
-  try { if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID(); } catch (_) {}
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-}
-// Mesas con un cobro cuya liberación aún no llegó al servidor
-function pendingCobroMesas() {
-  return new Set(readPayOutbox().filter(e => !e.done.mesa).map(e => e.mesa));
-}
-// Pedidos cobrados en este celular que el servidor aún ve como "abiertos"
-function pendingCobroOrderIds() {
-  return new Set(readPayOutbox().filter(e => !e.done.order && e.orderId).map(e => e.orderId));
-}
-// Ventas aún no registradas en el servidor (para mostrarlas en el turno)
-function pendingVentasFor(waiterId, since) {
-  const out = [];
-  readPayOutbox().forEach(e => {
-    if (e.waiterId !== waiterId || Date.parse(e.paidAt) < since.getTime()) return;
-    e.ventas.forEach((leg, idx) => {
-      if (e.done.ventas[idx]) return;
-      out.push({
-        id: `opq_${e.opId}_${idx}`, _opt: true, _pendiente: true,
-        client_op_id: `${e.opId}:${idx}`,
-        mesero_id: e.waiterId, mesero_nombre: e.waiterName, mesa_nro: e.mesa,
-        total: Math.round(Number(leg.monto) * 100) / 100, metodo_pago: leg.metodo,
-        zona: e.zona, fecha_hora: e.paidAt, items: e.ventaItems || [],
-      });
+
+async function saveVentaMesero(meseroId, meseroNombre, mesaNro, total, metodoPago, zona, items) {
+  try {
+    const { error } = await _supabase.from('ventas_meseros').insert({
+      mesero_id:     meseroId,
+      mesero_nombre: meseroNombre,
+      mesa_nro:      mesaNro,
+      total:         parseFloat(total.toFixed(2)),
+      metodo_pago:   metodoPago,
+      zona:          zona || 'General',
+      fecha_hora:    new Date().toISOString(), // forzado explícito — no depender del default de DB
+      items: items.map(i => ({ id: i.id, name: i.name, price: i.price, qty: i.qty })),
     });
-  });
-  return out;
-}
-
-// Ejecuta una consulta de Supabase con tiempo límite. Nunca lanza: devuelve {data, error}.
-async function sbExec(build) {
-  const ctrl  = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), PAY_REQ_TIMEOUT_MS) : null;
-  try {
-    const q   = build();
-    const res = await (ctrl && typeof q.abortSignal === 'function' ? q.abortSignal(ctrl.signal) : q);
-    return res || { data: null, error: { message: 'Sin respuesta del servidor' } };
-  } catch (e) {
-    return { data: null, error: { message: e?.message || 'Error de red' } };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-}
-const errText = err => `${err?.message || ''} ${err?.code || ''} ${err?.details || ''} ${err?.hint || ''}`;
-const isPaidLikeStatus = st => typeof st === 'string' && (st.startsWith('Pagado') || st === 'paid' || st === 'served');
-
-// Paso 1 — pedido pagado. Devuelve { conflict } si el pedido cambió por otro lado.
-async function syncCobroOrder(e) {
-  const { data: row, error: e1 } = await sbExec(() =>
-    _supabase.from('orders').select('id, status, paid_at').eq('id', e.orderId).maybeSingle());
-  if (e1) throw new Error(e1.message || 'No se pudo consultar el pedido');
-  if (!row) return { conflict: `Mesa ${e.mesa}: el pedido ya no existe en el sistema` };
-  const st = String(row.status || '');
-  if (st === 'anulado')   return { conflict: `Mesa ${e.mesa}: el pedido fue ANULADO antes de registrarse el cobro` };
-  if (st === 'archivado') return { conflict: `Mesa ${e.mesa}: la caja se cerró antes de registrarse el cobro` };
-  if (isPaidLikeStatus(st)) {
-    // ¿Es nuestro propio intento anterior (la respuesta se perdió)? → mismo paid_at
-    const mismo = row.paid_at && Math.abs(Date.parse(row.paid_at) - Date.parse(e.paidAt)) < 1000;
-    return mismo ? {} : { conflict: `Mesa ${e.mesa}: el pedido ya había sido cobrado desde otro equipo` };
-  }
-  const payload = {
-    status:            buildPayStatusM(e.method),
-    payment_method:    e.method,
-    payment_breakdown: e.breakdown,
-    paid_at:           e.paidAt,
-    updated_at:        new Date().toISOString(),
-  };
-  // Lo que realmente se cobró: el trigger del pago dividido valida contra ESE total.
-  // Nunca se sobrescribe con una lista vacía (p. ej. si el carrito local se perdió).
-  if (Array.isArray(e.items) && e.items.length) {
-    payload.items = orderItemsForDb(e.items.map(i => ({ ...i, sentQty: i.qty })));
-    payload.total = orderTotalOf(e.items);
-  }
-  // Envases: la base recalcula packaging_total y el total (platos + envases)
-  if (e.packCount !== null && e.packCount !== undefined) payload.packaging_count = clampPackaging(e.packCount);
-  const { data, error } = await sbExec(() =>
-    _supabase.from('orders').update(payload).eq('id', e.orderId).in('status', OPEN_ORDER_STATUSES).select('id'));
-  if (error) throw new Error(error.message || 'No se pudo registrar el pago del pedido');
-  if (!data || !data.length) throw new Error('El pedido cambió de estado — se reintentará');
-  return {};
-}
-
-// Paso 2 — mesa libre. Si alguien la REABRIÓ mientras el cobro esperaba, no se toca.
-async function syncCobroMesa(e) {
-  const cutoff = new Date(Date.now() - 18 * 60 * 60 * 1000).toISOString();
-  const { data: abiertos, error: e1 } = await sbExec(() => {
-    let q = _supabase.from('orders').select('id')
-      .eq('table_number', e.mesa).in('status', OPEN_ORDER_STATUSES).gte('created_at', cutoff);
-    if (e.orderId) q = q.neq('id', e.orderId);
-    return q.limit(1);
-  });
-  if (e1) throw new Error(e1.message || 'No se pudo consultar la mesa');
-  if (abiertos && abiertos.length) return; // la mesa ya tiene otro pedido: se deja como está
-  // Sincronización tardía: solo se libera si la mesa sigue a nombre de este mesero
-  const late = Date.now() - Date.parse(e.paidAt) > 60_000;
-  const { error } = await sbExec(() => {
-    let q = _supabase.from('mesas')
-      .update({ estado: 'libre', mesero_nombre: null, mesero_color: null, ultima_actualizacion: new Date().toISOString() })
-      .eq('numero_mesa', e.mesa);
-    if (late && e.waiterName) q = q.eq('mesero_nombre', e.waiterName);
-    return q;
-  });
-  if (error) throw new Error(error.message || 'No se pudo liberar la mesa');
-}
-
-// Paso 3 — venta del mesero (una fila por método si el pago fue dividido).
-// client_op_id único → reintentar nunca duplica la venta.
-async function syncCobroVenta(e, idx) {
-  const leg = e.ventas[idx];
-  const row = {
-    mesero_id:     e.waiterId,
-    mesero_nombre: e.waiterName,
-    mesa_nro:      e.mesa,
-    total:         Math.round(Number(leg.monto) * 100) / 100,
-    metodo_pago:   leg.metodo,
-    zona:          e.zona || 'General',
-    fecha_hora:    e.paidAt, // hora real del cobro
-    items:         e.ventaItems || [],
-    client_op_id:  `${e.opId}:${idx}`,
-  };
-  for (let i = 0; i < 3; i++) {
-    const { error } = await sbExec(() => row.client_op_id
-      ? _supabase.from('ventas_meseros').upsert(row, { onConflict: 'client_op_id', ignoreDuplicates: true })
-      : _supabase.from('ventas_meseros').insert(row));
-    if (!error) return;
-    const t = errText(error);
-    // Base sin migracion-cobros-offline.sql: se registra igual, sin la protección anti-duplicado
-    if (row.client_op_id && /client_op_id|42P10|ON CONFLICT/i.test(t)) { delete row.client_op_id; continue; }
-    if (row.fecha_hora && /fecha_hora/i.test(t)) { delete row.fecha_hora; continue; }
-    throw new Error(error.message || 'No se pudo registrar la venta');
-  }
-  throw new Error('No se pudo registrar la venta');
-}
-
-// Corre los pasos pendientes de UN cobro. `save(fn)` persiste cada avance.
-async function runCobroSteps(entry, save) {
-  let e = entry;
-  const errors = [];
-  let conflict = e.conflict || null;
-  const upd = fn => { e = save(fn) || fn(e); };
-  if (!e.done.order) {
-    try {
-      const r = e.orderId ? await syncCobroOrder(e) : {};
-      if (r.conflict) conflict = r.conflict;
-      upd(x => ({ ...x, conflict: conflict || x.conflict || null, done: { ...x.done, order: true } }));
-    } catch (err) { errors.push(err.message); }
-  }
-  if (e.done.order && !e.done.mesa) {
-    try { await syncCobroMesa(e); upd(x => ({ ...x, done: { ...x.done, mesa: true } })); }
-    catch (err) { errors.push(err.message); }
-  }
-  for (let idx = 0; idx < e.ventas.length; idx++) {
-    if (e.done.ventas[idx]) continue;
-    try {
-      await syncCobroVenta(e, idx);
-      upd(x => { const v = [...x.done.ventas]; v[idx] = true; return { ...x, done: { ...x.done, ventas: v } }; });
-    } catch (err) { errors.push(err.message); }
-  }
-  const complete = e.done.order && e.done.mesa && e.done.ventas.every(Boolean);
-  return { complete, conflict, error: errors[0] || null, entry: e };
-}
-
-async function runCobroEntry(opId, { force = false } = {}) {
-  const e = readPayOutbox().find(x => x.opId === opId);
-  if (!e) return { status: 'gone' };
-  if (!force && e.nextTryAt && Date.now() < e.nextTryAt) return { status: 'waiting', mesa: e.mesa };
-  const r = await runCobroSteps(e, fn => patchPayOutbox(opId, fn));
-  if (r.complete) {
-    patchPayOutbox(opId, () => null); // registrado por completo → sale de la cola
-    return { status: 'ok', mesa: e.mesa, conflict: r.conflict };
-  }
-  const attempts = (r.entry.attempts || 0) + 1;
-  const delay    = Math.min(5 * 60_000, 15_000 * 2 ** Math.min(attempts - 1, 5));
-  patchPayOutbox(opId, x => ({ ...x, attempts, lastError: r.error, nextTryAt: Date.now() + delay }));
-  return { status: 'pending', mesa: e.mesa, error: r.error };
-}
-
-// Procesa la cola en serie (nunca dos sincronizaciones a la vez en esta pestaña).
-let _payChain = Promise.resolve();
-function processPayOutbox(opts = {}) {
-  const run = _payChain.then(async () => {
-    const results = [];
-    const list = readPayOutbox().filter(e => !opts.only || e.opId === opts.only);
-    for (const e of list) {
-      try { results.push({ opId: e.opId, ...(await runCobroEntry(e.opId, opts)) }); }
-      catch (err) { results.push({ opId: e.opId, status: 'pending', error: err?.message }); }
-    }
-    return results;
-  });
-  _payChain = run.catch(() => {});
-  return run;
+    if (error) console.warn('saveVentaMesero DB error:', error.message);
+  } catch(e) { console.warn('saveVentaMesero:', e.message); }
 }
 
 async function updateMesaEstado(numeroMesa, estado, extra = {}) {
@@ -777,129 +639,207 @@ async function updateMesaEstado(numeroMesa, estado, extra = {}) {
   } catch(e) { console.warn('updateMesaEstado:', e.message); }
 }
 
-/* ── UNIR MESAS (migracion-unir-mesas.sql) ─────────────────────────────────
-   mesas.unida_a = número de la mesa PRINCIPAL. La principal tiene el pedido y
-   la cuenta; las unidas solo se ven ocupadas y llevan a la principal. */
-function applyMesaJoins(prev, rows) {
-  if (!Array.isArray(rows) || !rows.length) return prev;
-  let changed = false;
-  const next = prev.map(t => {
-    const m = rows.find(r => r.numero_mesa === t.id);
-    if (!m) return t;
-    const j = Number.isInteger(m.unida_a) && m.unida_a !== t.id ? m.unida_a : null;
-    if ((t.joinedTo ?? null) === j) return t;
-    changed = true;
-    return { ...t, joinedTo: j };
-  });
-  return changed ? next : prev;
-}
-/* ── ENVASES DESCARTABLES PARA LLEVAR (migracion-envases.sql) ──────────────
-   Precio fijo por envase (Ajustes del admin). No usa stock. La cantidad se
-   guarda en el pedido (packaging_count) y la base calcula el monto y el
-   total, así el cobro y el cierre de caja cuadran exacto. */
-let _packCfg = null;
-const _packListeners = new Set();
-async function reloadPackCfg() {
-  _packCfg = await fetchPackagingConfig(_supabase);
-  _packListeners.forEach(fn => { try { fn(_packCfg); } catch (_) {} });
-  return _packCfg;
-}
-reloadPackCfg().catch(() => {});
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') reloadPackCfg().catch(() => {});
-});
-function usePackCfg() {
-  const [cfg, setCfg] = useState(_packCfg);
-  useEffect(() => {
-    _packListeners.add(setCfg);
-    setCfg(_packCfg);
-    return () => { _packListeners.delete(setCfg); };
-  }, []);
-  return cfg;
-}
-// Envases de una mesa: sin platos no hay envases que cobrar
-function tablePack(t) {
-  const count = t && (t.items || []).length ? clampPackaging(t.packaging) : 0;
-  const unit  = Number(t && t.packagingUnit) || 0;
-  return { count, unit, total: packagingTotal(count, unit) };
-}
-// Descuento de la mesa (cupón): sobre los platos, igual que la base de datos
-function tableDiscount(t) {
-  const d = t && t.descuento;
-  if (!d || !(t.items || []).length) return { monto: 0, label: null };
-  return { monto: discountAmount(itemsTotal(t.items), d.pct, d.fijo), label: d.label || 'Descuento' };
-}
-function tableGrandTotal(t) {
-  return Math.round((itemsTotal(t && t.items) + tablePack(t).total - tableDiscount(t).monto) * 100) / 100;
-}
-// Descuentos guardados de varios pedidos (best-effort: sin migración → {})
-async function fetchOrdersDescuento(ids) {
-  if (!ids || !ids.length) return {};
-  try {
-    const { data, error } = await _supabase.from('orders').select('id, descuento_pct, descuento_fijo, cupon_codigo, descuento_motivo').in('id', ids);
-    if (error || !data) return {};
-    const map = {};
-    data.forEach(o => {
-      const pct = Number(o.descuento_pct) || 0, fijo = Number(o.descuento_fijo) || 0;
-      map[o.id] = pct > 0 || fijo > 0 ? { pct, fijo, label: o.cupon_codigo ? `Cupón ${o.cupon_codigo}` : (o.descuento_motivo || 'Descuento') } : null;
-    });
-    return map;
-  } catch (_) { return {}; }
-}
-const sameDesc = (a, b) => (!a && !b) || (!!a && !!b && a.pct === b.pct && a.fijo === b.fijo && a.label === b.label);
-// Guarda la cantidad de envases de un pedido abierto. Devuelve lo guardado.
-async function setOrderPackaging(orderId, count) {
-  const { data, error } = await _supabase.from('orders')
-    .update({ packaging_count: clampPackaging(count), updated_at: new Date().toISOString() })
-    .eq('id', orderId)
-    .in('status', ['pending', 'preparing', 'ready', 'in_progress'])
-    .select('packaging_count, packaging_unit');
-  if (error) throw error;
-  if (!data || !data.length) throw new Error('El pedido ya fue cobrado o cerrado');
-  return data[0];
-}
-// Envases guardados de varios pedidos (best-effort: sin migración → {})
-async function fetchOrdersPackaging(ids) {
-  if (!ids || !ids.length) return {};
-  try {
-    const { data, error } = await _supabase.from('orders').select('id, packaging_count, packaging_unit').in('id', ids);
-    if (error || !data) return {};
-    const map = {};
-    data.forEach(o => { map[o.id] = { count: clampPackaging(o.packaging_count), unit: o.packaging_unit != null ? Number(o.packaging_unit) : null }; });
-    return map;
-  } catch (_) { return {}; }
+/* ══════════════════════════════════════════════
+   COBROS SIN SEÑAL — cola local + cobro idempotente (migracion-cobro-offline.sql)
+   ══════════════════════════════════════════════
+   Si la señal falla EN PLENO COBRO (efectivo, Yape, Plin, tarjeta o pago
+   dividido), el cobro ya no se pierde ni obliga al mesero a "volver a
+   cobrar": se guarda en el teléfono (localStorage, sobrevive a recargas y
+   a cerrar la app) y se envía solo cuando vuelve la conexión.
+
+   Cada cobro lleva un ID único generado aquí. La función de la base
+   registrar_cobro_mesero() lo procesa en UNA transacción (pedido pagado +
+   venta del mesero + mesa libre) y, si recibe el mismo ID otra vez, no lo
+   duplica. Por eso es seguro reintentar cuantas veces haga falta, aunque
+   el primer intento sí hubiera llegado y solo se perdiera la respuesta. */
+const COBROS_KEY      = 'mafc_cobros_pendientes_v1';
+const PAY_TIMEOUT_MS  = 15000; // espera máxima por respuesta en el cobro (señal débil)
+
+function newUUID() {
+  try { if (crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID(); } catch (_) {}
+  // Respaldo RFC 4122 v4 (navegadores antiguos / contexto no seguro)
+  const b = new Uint8Array(16);
+  try { crypto.getRandomValues(b); } catch (_) { for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256); }
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
 }
 
-/* ── CLIENTES (CRM) — migracion-clientes-crm.sql ───────────────────────────
-   El mesero NUNCA lee la lista de clientes: solo funciones del servidor que
-   devuelven el primer nombre y la fidelidad. Identificar al cliente es
-   opcional y no frena la venta. */
-let _crmAvailable = true;   // false si la migración no está ejecutada
-async function crmRpc(fn, args) {
-  const { data, error } = await _supabase.rpc(fn, args);
-  if (error) {
-    if (isCrmMissing(error)) _crmAvailable = false;
-    throw error;
+function timeoutSignal(ms) {
+  try { if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms); } catch (_) {}
+  if (typeof AbortController === 'undefined') return undefined;
+  const c = new AbortController();
+  setTimeout(() => { try { c.abort(); } catch (_) {} }, ms);
+  return c.signal;
+}
+
+/* ¿El error es de CONEXIÓN (sin señal, tiempo agotado, servidor caído)?
+   Esos se reintentan. Un rechazo real de la base (dato inválido, pedido
+   anulado…) NO es de conexión: reintentarlo daría el mismo error. */
+function isNetworkErr(error, status) {
+  if (!error) return false;
+  if (status === 0) return true;
+  if (typeof status === 'number' && status >= 500 && !error.code) return true;
+  if (error.code) return false;
+  const msg = `${error.name || ''} ${error.message || ''}`;
+  return /AbortError|TimeoutError|FetchError|Failed to fetch|NetworkError|Load failed|network|timed? ?out/i.test(msg);
+}
+
+function loadCobrosPendientes() {
+  try {
+    const raw = localStorage.getItem(COBROS_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter(c => c && c.id && c.waiterId) : [];
+  } catch (_) { return []; }
+}
+function saveCobrosPendientes(list) {
+  try { localStorage.setItem(COBROS_KEY, JSON.stringify(list || [])); return true; }
+  catch (e) { console.warn('[Cobros] no se pudo guardar la cola local:', e?.message); return false; }
+}
+function upsertCobroPendiente(cobro) {
+  const list = loadCobrosPendientes().filter(c => c.id !== cobro.id);
+  list.push(cobro);
+  return saveCobrosPendientes(list);
+}
+function patchCobroPendiente(id, patch) {
+  saveCobrosPendientes(loadCobrosPendientes().map(c => c.id === id ? { ...c, ...patch } : c));
+}
+function removeCobroPendiente(id) {
+  saveCobrosPendientes(loadCobrosPendientes().filter(c => c.id !== id));
+}
+/* ¿Hay un cobro guardado sin señal para ESTA mesa/pedido? Evita cobrar dos
+   veces la misma cuenta y que la recarga de mesas "reabra" una mesa ya
+   cobrada mientras su cobro espera señal. Con orderId se compara el pedido;
+   sin él (pedido aún sin id), la misma mesa abierta a la misma hora. */
+function mesaConCobroPendiente(mesa) {
+  return loadCobrosPendientes().some(c => c.mesa === mesa);
+}
+function cobroPendienteDeMesa(mesa, orderId, openAt) {
+  return loadCobrosPendientes().find(c => {
+    if (c.mesa !== mesa) return false;
+    if (orderId && (c.orderId === orderId || c.candidateOrderId === orderId)) return true;
+    if (openAt && c.openAt === openAt) return true;
+    return false;
+  }) || null;
+}
+
+/* Traduce el error de la base a un mensaje para el mesero. */
+function cobroErrorMsg(error) {
+  const m = String(error?.message || error || '');
+  if (/ORDER_CANCELLED/.test(m))   return 'el administrador ANULÓ este pedido';
+  if (/ORDER_NOT_FOUND/.test(m))   return 'el pedido ya no existe en el sistema';
+  if (/DESGLOSE_INVALIDO|desglose de pago/i.test(m)) return 'el desglose del pago dividido no coincide con el total';
+  if (/TOTAL_INVALIDO/.test(m))    return 'el total del cobro no es válido';
+  if (/METODO_INVALIDO/.test(m))   return 'método de pago no válido';
+  return m || 'error desconocido';
+}
+
+/* Envía UN cobro a la base. Devuelve:
+   { ok:true, resultado:'ok'|'ya_cobrado', repetido }
+   { ok:false, network:true }            → sin señal: reintentar luego
+   { ok:false, missing:true }            → falta la migración: usar método anterior
+   { ok:false, error:'mensaje' }         → rechazo real de la base */
+async function registrarCobroRPC(c, liberarMesa = true) {
+  try {
+    const { data, error, status } = await _supabase.rpc('registrar_cobro_mesero', {
+      p_cobro_id:        c.id,
+      p_order_id:        c.orderId,
+      p_waiter_id:       String(c.waiterId),
+      p_waiter_name:     c.waiterName || '',
+      p_mesa:            c.mesa,
+      p_zona:            c.zona || 'General',
+      p_metodo:          c.method,
+      p_breakdown:       c.method === 'mixto' ? c.legs : null,
+      p_items:           c.items,
+      p_total:           c.total,
+      p_packaging_count: c.pk ? c.pk.count : null,
+      p_packaging_unit:  c.pk ? c.pk.unit  : null,
+      p_paid_at:         c.paidAt,
+      p_liberar_mesa:    !!liberarMesa,
+    }).abortSignal(timeoutSignal(PAY_TIMEOUT_MS));
+    if (error) {
+      if (isMissingRpc(error))           return { ok: false, missing: true };
+      if (isNetworkErr(error, status))   return { ok: false, network: true };
+      return { ok: false, error: cobroErrorMsg(error), raw: String(error.message || '') };
+    }
+    return { ok: true, resultado: data?.resultado || 'ok', repetido: !!data?.repetido };
+  } catch (e) {
+    return { ok: false, network: true };
   }
-  return data;
-}
-// Productos que se pueden dar como premio (categoría configurada, sin tamaños)
-function premioProductsM(catalog, categoria) {
-  const cat = String(categoria || '').trim().toLowerCase();
-  if (!cat) return [];
-  return (catalog || []).filter(m =>
-    String(m?.cat || '').trim().toLowerCase() === cat && m.available !== false && !hasVariants(m) &&
-    (m.stock === null || m.stock === undefined || Number(m.stock) > 0));
 }
 
-function joinErrorMessage(error) {
-  const m = String(error?.message || '');
-  const n = /MESA_NO_LIBRE:(\d+)/.exec(m);
-  if (n) return `La Mesa ${n[1]} ya no está libre (alguien la tomó). Actualiza y elige otra.`;
-  if (/UNION_PRINCIPAL/.test(m)) return 'Primero envía el pedido de esta mesa a cocina; luego podrás unirle otras mesas.';
-  if (/UNION_INVALID/.test(m)) return 'Selección no válida.';
-  if (/unir_mesas|separar_mesas|PGRST202|does not exist/i.test(m)) return 'Falta activar "Unir mesas" (migracion-unir-mesas.sql).';
-  return 'No se pudo completar (revisa la conexión).';
+/* Reenvío de un cobro guardado cuando la base aún NO tiene
+   registrar_cobro_mesero() (migración pendiente): pasos separados, como antes. */
+async function reenviarCobroLegacy(c, liberar) {
+  const st = await fetchOrderStatusNet(c.orderId);
+  if (st.net === false) return { ok: false, network: true };
+  if (!st.exists) return { ok: false, error: 'el pedido ya no existe en el sistema' };
+  if (/^(anulad|cancel)/i.test(st.status || '')) return { ok: false, error: cobroErrorMsg('ORDER_CANCELLED') };
+  if (isOrderCharged(st.status)) return { ok: true, resultado: 'ya_cobrado' };
+  const err = await updateOrderPayment(c.orderId, c.method, c.method === 'mixto' ? c.legs : null, c.items, c.total, c.pk)
+    .catch(e => e?.message || 'error');
+  if (err) {
+    return /fetch|network|abort|load failed|timeout/i.test(String(err))
+      ? { ok: false, network: true }
+      : { ok: false, error: cobroErrorMsg(err) };
+  }
+  if (liberar) await updateMesaEstado(c.mesa, 'libre', { mesero_nombre: null, mesero_color: null });
+  const legs = c.method === 'mixto' ? (c.legs || []) : [{ metodo: c.method, monto: c.total }];
+  await Promise.all(legs.map(l =>
+    saveVentaMesero(c.waiterId, c.waiterName, c.mesa, Number(l.monto), l.metodo, c.zona, c.items).catch(() => {})));
+  return { ok: true, resultado: 'ok' };
+}
+
+/* Estado de un pedido con detección de "sin señal".
+   { net:false } sin conexión · { exists:false } · { exists:true, status } */
+async function fetchOrderStatusNet(orderId) {
+  if (!orderId) return { exists: false };
+  try {
+    const { data, error, status } = await _supabase.from('orders').select('status')
+      .eq('id', orderId).maybeSingle().abortSignal(timeoutSignal(PAY_TIMEOUT_MS));
+    if (error) return isNetworkErr(error, status) ? { net: false } : { net: false, error: true };
+    if (!data) return { exists: false };
+    return { exists: true, status: data.status || '' };
+  } catch (_) { return { net: false }; }
+}
+
+/* Resuelve el pedido de un cobro guardado sin señal (al reenviarlo):
+   1) el id conocido · 2) el id que el teléfono intentó crear · 3) el pedido
+   abierto de esa mesa/mesero en la ventana de tiempo del cobro · 4) si nunca
+   llegó a la base, lo crea con el id ya reservado (si el guardado original
+   llegara tarde, choca con ese mismo id y no se duplica).
+   Devuelve { orderId } | { net:false } | { error } */
+async function resolverPedidoCobro(c) {
+  for (const id of [c.orderId, c.candidateOrderId]) {
+    if (!id) continue;
+    const st = await fetchOrderStatusNet(id);
+    if (st.net === false) return { net: false };
+    if (st.exists) return { orderId: id };
+  }
+  // Pedido abierto de la mesa, entre la apertura y el momento del cobro
+  try {
+    const base  = Number(c.openAt) > 0 ? Number(c.openAt) : (Date.parse(c.paidAt) || Date.now()) - 12 * 3_600_000;
+    const since = new Date(base - 5 * 60_000).toISOString();
+    const until = new Date((Date.parse(c.paidAt) || Date.now()) + 2 * 60_000).toISOString();
+    const { data, error, status } = await _supabase.from('orders').select('id')
+      .eq('waiter_id', c.waiterId).eq('table_number', c.mesa)
+      .in('status', ['pending', 'preparing', 'ready', 'served'])
+      .gte('created_at', since).lte('created_at', until)
+      .order('created_at', { ascending: false }).limit(1)
+      .abortSignal(timeoutSignal(PAY_TIMEOUT_MS));
+    if (error) return isNetworkErr(error, status) ? { net: false } : { error: error.message || 'error' };
+    if (data && data.length && data[0].id) return { orderId: data[0].id };
+  } catch (_) { return { net: false }; }
+  // Nunca llegó: se crea ya servido (cocina no lo recibe como comanda nueva)
+  const id = c.candidateOrderId || newUUID();
+  const nowISO = c.paidAt || new Date().toISOString();
+  const round = { n: 1, items: c.roundItems || [], status: 'listo', sentAt: nowISO, startedAt: nowISO, readyAt: nowISO };
+  const r = await saveOrderToSupabase(c.mesa, c.items, { id: c.waiterId, name: c.waiterName }, c.zona, round,
+    c.pk, { status: 'ready', id, createdAt: c.openAt ? new Date(Number(c.openAt)).toISOString() : undefined, detailed: true })
+    .catch(() => ({ net: false }));
+  if (r && r.id) return { orderId: r.id, created: true };
+  if (r && r.net === false) return { net: false };
+  return { error: (r && r.error) || 'no se pudo crear el pedido' };
 }
 
 /* ══════════════════════════════════════════════
@@ -917,6 +857,44 @@ function joinErrorMessage(error) {
    función RPC no existe todavía en Supabase), verifyMeseroPinOrFallback
    nunca bloquea el acceso — cae de vuelta al PIN compartido histórico
    para que ningún mesero se quede afuera por una migración pendiente. */
+/* Inicio de sesión del mesero: valida el PIN EN EL SERVIDOR y ata este
+   equipo al mesero (sesión de dispositivo). Si el proyecto aún no tiene la
+   migración o no activó "anonymous sign-ins", usa el método anterior.
+   Devuelve true / false / null (null = no se pudo verificar; ver pinErrorMessage). */
+let _deviceSessionMode = false; // true = este equipo opera con sesión de dispositivo
+let _avisoEstrictoMostrado = false;
+async function loginMeseroConSesion(waiterId, pin) {
+  const r = await openWaiterSession(_supabase, waiterId, pin);
+  if (r.status === 'ok')  { _deviceSessionMode = true; return true; }
+  if (r.status === 'bad') return false;
+  if (r.status === 'blocked' || r.status === 'error') { _lastPinErrorMsg = r.message || ''; return null; }
+  _deviceSessionMode = false;
+  const okLegacy = await verifyMeseroPinOrFallback(waiterId, pin); // 'legacy'
+  // Modo estricto (fase B) activo pero este equipo no pudo crear su sesión
+  // (p.ej. "Allow anonymous sign-ins" apagado): con el método anterior la base
+  // rechazaría TODO pedido y cobro. Se avisa aquí en vez de dejar entrar.
+  if (okLegacy === true && await anonBloqueadoPorModoEstricto()) {
+    _lastPinErrorMsg = MSG_MODO_ESTRICTO_SIN_SESION;
+    return null;
+  }
+  return okLegacy;
+}
+
+const MSG_MODO_ESTRICTO_SIN_SESION =
+  'Este equipo no pudo abrir su sesión segura y el sistema está en modo estricto: ' +
+  'no se podrían guardar pedidos. El administrador debe activar "Allow anonymous sign-ins" ' +
+  'en Supabase (Authentication → Sign In / Providers).';
+
+// true SOLO si el servidor confirma que la clave pública ya no puede operar
+// (modo estricto). Ante error o sin conexión devuelve false: nunca bloquea
+// por una duda.
+async function anonBloqueadoPorModoEstricto() {
+  try {
+    const { data, error } = await _supabase.rpc('_puede_operar');
+    return !error && data === false;
+  } catch (_) { return false; }
+}
+
 async function verifyMeseroPinOrFallback(waiterId, pin) {
   try {
     // Paso 1 — ¿este mesero YA tiene un PIN individual asignado? Permite un
@@ -933,21 +911,31 @@ async function verifyMeseroPinOrFallback(waiterId, pin) {
     if (error) throw error;
     return !!data;
   } catch(e) {
-    // SOLO si la migración no se aplicó (las funciones RPC no existen) se cae
-    // al PIN compartido. Antes cualquier error (sin internet, error del
-    // servidor) también aceptaba "1414" para CUALQUIER mesero — incluso para
-    // los que ya tenían PIN propio. Ahora un error de conexión rechaza el
-    // ingreso con un mensaje claro (nunca deja pasar por falla).
-    // Demasiados intentos fallidos: el servidor bloqueó este perfil 5 minutos
-    if (/PIN_LOCKED/.test(String(e?.message || ''))) throw new Error('PIN_LOCKED');
-    // Solo si falta una función en la base de datos (migración pendiente)
+    // SOLO si la migración no está aplicada (las funciones RPC no existen)
+    // se usa el PIN compartido de respaldo. Ante cualquier otro error (red
+    // caída, timeout…) se RECHAZA: antes, un corte de red dejaba entrar con
+    // "1414" incluso a un mesero que ya tenía su PIN propio.
     if (isMissingRpc(e)) {
-      console.warn('[PIN] Funciones de PIN aún no instaladas — usando PIN compartido de respaldo');
+      console.warn('[PIN] Funciones de PIN no instaladas — usando PIN compartido de respaldo.');
       return pin === '1414';
     }
+    _setPinError(e);
     console.warn('[PIN] No se pudo verificar el PIN:', e?.message);
-    throw new Error('PIN_CHECK_FAILED');
+    return null; // null = no se pudo verificar (falsy: nunca deja pasar)
   }
+}
+
+/* Mensaje para el mesero cuando verifyMeseroPinOrFallback devuelve null:
+   bloqueo temporal por demasiados intentos (migracion-seguridad-auditoria.sql)
+   o falta de conexión. */
+let _lastPinErrorMsg = '';
+function pinErrorMessage() {
+  return _lastPinErrorMsg || 'Sin conexión — no se pudo verificar el PIN. Intenta de nuevo.';
+}
+function _setPinError(e) {
+  _lastPinErrorMsg = /PIN_BLOQUEADO/.test(String(e?.message || ''))
+    ? 'Demasiados intentos fallidos. Espera 5 minutos o pide al administrador que restablezca tu PIN.'
+    : '';
 }
 
 // Registra el inicio de turno en la bitácora — no bloquea el login si falla
@@ -1226,8 +1214,12 @@ function useMesasLayoutVersion() {
 
 const mkTable = n => ({
   id: n, occupied: false, items: [], waiterId: null,
-  waiterName: null, waiterColor: null, openAt: null, supabaseOrderId: null,
+  waiterName: null, waiterColor: null, openAt: null, supabaseOrderId: null, candidateOrderId: null,
   rounds: [], // historial de rondas enviadas a cocina — [{n,status,items,sentAt,readyAt}]
+  unidaA: null, // número de la mesa PRINCIPAL si esta mesa está unida a otra (familias grandes)
+  // Envases descartables (utils/packaging.js): cantidad, precio por envase
+  // congelado al agregar el primero, y cantidad ya guardada en el pedido.
+  pkCount: 0, pkUnit: null, pkSaved: 0,
 });
 const mkTables = () => TABLE_LAYOUT.map(x => mkTable(x.n));
 
@@ -1265,7 +1257,7 @@ const toThermal = s => String(s||'')
 
 /* COMANDA WEB PRINT — fallback cuando no hay impresora física disponible.
    Usa UTF-8 completo (tildes y fracciones se renderizan bien en HTML). */
-const printComandaWeb = (mesa, items, waiter, zone, isModification = false, roundN = null, stationLabel = null, packCount = 0, aviso = null) => {
+const printComandaWeb = (mesa, items, waiter, zone, isModification = false, roundN = null, stationLabel = null, packagingCount = 0) => {
   const esc = s => String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
   const up  = s => String(s||'').toUpperCase();
   const now = new Date();
@@ -1279,7 +1271,7 @@ const printComandaWeb = (mesa, items, waiter, zone, isModification = false, roun
       : '';
     return `<div class="item-row">
       <div class="item-line">
-        <span class="qty-badge">${esc(it.qty||1)}&times;</span>
+        <span class="qty-badge">${it.qty||1}&times;</span>
         ${tag}
         <span class="name">${esc(up(it.name||'?'))}</span>
       </div>
@@ -1328,8 +1320,7 @@ const printComandaWeb = (mesa, items, waiter, zone, isModification = false, roun
     ${isModification ? '<div style="font-weight:900;">⚠ SOLO ÍTEMS NUEVOS DE ESTA RONDA</div>' : ''}
   </div>
   <div class="items-section">${rows}</div>
-  ${aviso ? `<div style="text-align:center;font-weight:900;font-size:15px;padding:5px 4px;border-bottom:2px solid #000;background:#000;color:#fff;">&#9888; CLIENTE: ${esc(up(aviso))}</div>` : ''}
-  ${packCount > 0 ? `<div style="text-align:center;font-weight:900;font-size:15px;padding:5px 4px;border-bottom:2px solid #000;">PARA LLEVAR: ${esc(packCount)} ENVASE${packCount !== 1 ? 'S' : ''} (TOTAL DEL PEDIDO)</div>` : ''}
+  ${clampPackagingCount(packagingCount) > 0 ? `<div style="text-align:center;font-weight:900;font-size:15px;padding:5px;border-bottom:2px solid #000;background:#000;color:#fff;">PARA LLEVAR: ${clampPackagingCount(packagingCount)} ENVASE${clampPackagingCount(packagingCount)!==1?'S':''}</div>` : ''}
   <div class="ftr">TOTAL: ${totalItems} ITEM${totalItems!==1?'S':''}</div>
   <script>
     (function(){
@@ -1352,73 +1343,25 @@ const printComandaWeb = (mesa, items, waiter, zone, isModification = false, roun
   else { alert('⚠ El navegador bloqueó la ventana de impresión.\nPor favor permite ventanas emergentes (pop-ups) para este sitio e intenta de nuevo.'); }
 };
 
-/* ESC/POS → texto plano. Los tickets (pre-cuenta/comanda) llevan comandos
-   ESC/POS para la térmica (ESC E n = negrita, GS ! n = tamaño, ESC @ = reset).
-   Una impresora vía navegador/driver NO los entiende y los imprime como
-   basura ("!", "E", cuadritos). Esto los quita, sin tocar el texto. */
-const stripEscPos = text => String(text ?? '')
-  .replace(/\x1b@/g, '')
-  .replace(/[\x1b\x1d][\x20-\x7e][\x00-\xff]/g, '')   // ESC/GS + comando + 1 parámetro
-  .replace(/[\x00-\x09\x0b-\x1f\x7f]/g, '');           // cualquier control suelto (menos \n)
-
-/* ESC/POS → HTML: conserva la negrita y el alto doble como estilos, en vez
-   de imprimir los bytes de control. Todo el texto se escapa (sin XSS). */
-const escPosToHtml = text => {
-  const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  let bold = false, tall = false, out = '', buf = '';
-  const flush = () => {
-    if (!buf) return;
-    const cls = [bold && 'b', tall && 't'].filter(Boolean).join(' ');
-    // Los saltos de línea quedan fuera del span (el alto doble no los afecta)
-    out += buf.split('\n').map(seg => seg ? (cls ? `<span class="${cls}">${esc(seg)}</span>` : esc(seg)) : '').join('\n');
-    buf = '';
-  };
-  const s = String(text ?? '');
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i];
-    if (c === '\x1b' && s[i+1] === '@') { flush(); bold = false; tall = false; i += 1; continue; }
-    if (c === '\x1b' && s[i+1] === 'E' && i + 2 < s.length) { flush(); bold = s.charCodeAt(i+2) % 2 === 1; i += 2; continue; }
-    if (c === '\x1d' && s[i+1] === '!' && i + 2 < s.length) { flush(); tall = (s.charCodeAt(i+2) & 0x0f) > 0; i += 2; continue; }
-    if ((c === '\x1b' || c === '\x1d') && i + 2 < s.length) { flush(); i += 2; continue; } // otro comando: se descarta
-    if (c !== '\n' && /[\x00-\x1f\x7f]/.test(c)) continue;
-    buf += c;
-  }
-  flush();
-  return out;
-};
-
-/* TICKET TEXT WEB PRINT — para texto preformateado (ticket de pre-cuenta).
-   El tamaño de letra se calcula para que el renglón más largo ocupe EXACTO
-   el ancho del papel (58 u 80 mm): nunca se parte una línea ni se amontona. */
+/* TICKET TEXT WEB PRINT — para texto preformateado (ticket de pre-cuenta) */
 const printTextWeb = (text, title = 'Ticket') => {
   const esc = s => String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  const plain = stripEscPos(text).replace(/\s+$/, '');
-  const cols  = Math.max(24, Math.min(64, ...plain.split('\n').map(l => l.length)));
-  // Monoespaciada: 1 carácter ≈ 0.6em (+ margen de seguridad de 4%)
-  const ratio = (cols * 0.6 * 1.04).toFixed(2);
   const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${esc(title)}</title>
   <style>
     @page { size: auto; margin: 2mm 1mm; }
     * { margin:0; padding:0; box-sizing:border-box; }
-    html, body { background:#fff; }
-    body { width:100%; color:#000; }
-    pre { font-family:'Courier New',Courier,'Liberation Mono',monospace; font-weight:600;
-          font-size:min(calc(100vw / ${ratio}), 15px); line-height:1.35;
-          white-space:pre; overflow:hidden; margin:0; }
-    pre .b { font-weight:900; }
-    pre .t { display:inline-block; transform:scaleY(1.45); transform-origin:center; margin:0.25em 0; font-weight:900; }
-    @media print { * { -webkit-print-color-adjust:exact !important; print-color-adjust:exact !important; } }
-  </style></head><body><pre>${escPosToHtml(text).replace(/\s+$/, '')}</pre>
+    body { font-family:'Courier New',monospace; font-size:14px; font-weight:600; width:100%; max-width:80mm; color:#000; white-space:pre-wrap; word-break:break-word; }
+    @media print { button { display:none; } * { -webkit-print-color-adjust:exact !important; print-color-adjust:exact !important; } }
+  </style></head><body>${esc(text)}
   <script>window.onload=()=>{window.print();window.onafterprint=()=>window.close();}<\/script>
   </body></html>`;
   const win = window.open('','_blank','width=380,height=500,toolbar=0');
   if(win){ win.document.write(html); win.document.close(); }
-  else { alert('⚠ El navegador bloqueó la ventana de impresión.\nPor favor permite ventanas emergentes (pop-ups) para este sitio e intenta de nuevo.'); }
 };
 
 /* COMANDA STRING — formato 58mm (32 ch) / 80mm (48 ch) para impresora térmica.
    Usa toThermal() para ASCII puro. Incluye portionTag para que cocina sepa la porción. */
-const buildComandaStr = (mesa, items, waiter, zone, cols = 32, isModification = false, roundN = null, stationLabel = null, packCount = 0, aviso = null) => {
+const buildComandaStr = (mesa, items, waiter, zone, cols = 32, isModification = false, roundN = null, stationLabel = null, packagingCount = 0) => {
   const W    = Math.max(32, cols); // mínimo 32 columnas para evitar líneas vacías
   const line = '='.repeat(W);
   const sep  = '-'.repeat(W);
@@ -1454,110 +1397,139 @@ const buildComandaStr = (mesa, items, waiter, zone, cols = 32, isModification = 
   }
 
   s += sep + '\n';
-  if (aviso) {
-    s += `\x1b\x45\x01!! CLIENTE: ${up(aviso).substring(0, W - 13)}\x1b\x45\x00\n`;
-    s += sep + '\n';
-  }
-  if (packCount > 0) {
-    s += `\x1b\x45\x01PARA LLEVAR: ${packCount} ENVASE${packCount !== 1 ? 'S' : ''}\x1b\x45\x00\n`;
-    s += `(total del pedido)\n`;
-    s += sep + '\n';
-  }
+  const pkc = clampPackagingCount(packagingCount);
+  if (pkc > 0) s += `\x1b\x45\x01*** PARA LLEVAR: ${pkc} ENVASE${pkc !== 1 ? 'S' : ''} ***\x1b\x45\x00\n`;
   s += `TOTAL ITEMS: ${(items||[]).reduce((a,i) => a + (i.qty||1), 0)}\n`;
   s += line + '\n';
   return s;
 };
 
-const buildTicketStr = (mesa, items, waiter, zone, cols = 32, pack = null, desc = null) => {
-  const platos   = itemsTotal(items);
-  const pk       = pack && pack.count > 0 ? pack : null;
-  const dsc      = desc && desc.monto > 0 ? desc : null;
-  const total    = Math.round((platos + (pk ? pk.total : 0) - (dsc ? dsc.monto : 0)) * 100) / 100;
+/* Quita los comandos ESC/POS (negrita, tamaño) de un texto de ticket, para
+   mostrarlo en pantalla o imprimirlo por el navegador, donde esos códigos
+   aparecerían como letras sueltas ("!E"). Todos los que usa este ticket
+   miden 3 bytes: ESC E n y GS ! n. */
+const stripEscPos = str => String(str || '').replace(/[\x1b\x1d][\x20-\x7e][\x00-\xff]/g, '');
+
+/* Nombre del ítem para el ticket del cliente: quita lo que va entre
+   paréntesis (porciones/gramos) PERO conserva el tamaño de los platos con
+   tamaños ('<id>~m'): "Jalea (Fuente M.)" → "Jalea Fuente M.". */
+const ticketItemName = it => {
+  const raw = String((it && it.name) || '?');
+  if (it && typeof it.id === 'string' && it.id.includes('~')) {
+    const m = /^(.*)\(([^()]*)\)\s*$/.exec(raw);
+    if (m) {
+      const base = m[1].replace(/\s*\(.*?\)/g, '').trim();
+      return `${base} ${m[2].trim()}`.trim() || '?';
+    }
+  }
+  return raw.replace(/\s*\(.*?\)/g, '').trim() || '?';
+};
+
+/* opts.plain = true → mismo ticket SIN comandos de impresora y con el
+   título centrado en letra normal (vista previa / impresión por navegador). */
+const buildTicketStr = (mesa, items, waiter, zone, cols = 32, opts = {}) => {
+  const plain = !!(opts && opts.plain);
+  const pkC   = opts && opts.packaging ? clampPackagingCount(opts.packaging.count) : 0;
+  const pkU   = opts && opts.packaging ? normalizePackagingUnit(opts.packaging.unit) : 0;
+  const pkT   = packagingTotal(pkC, pkU);
+  const platosT = items.reduce((a,i) => a + (i.price||0)*(i.qty||1), 0);
+  const total   = Math.round((platosT + pkT) * 100) / 100;
   const subtotal = total / 1.18;
-  const igv      = total - subtotal;
+  const igv     = total - subtotal;
   const W = cols;
   const line  = '='.repeat(W);
   const dline = '-'.repeat(W);
-  // toThermal quita tildes/no-ASCII: la impresora nunca recibe UTF-8 multibyte
-  const clean = str => toThermal(String(str ?? '')).replace(/\s+/g, ' ').trim();
-  // Parte un texto en líneas de hasta `width` caracteres, por palabras
-  const wrap = (str, width) => {
+  // toThermal strips accents/non-ASCII so the printer never sees multi-byte UTF-8
+  const trunc = (str, max) => toThermal(String(str||'')).substring(0, max);
+  // Centra y ajusta a varias líneas si el texto no cabe en el ancho del papel
+  // (un nombre/dirección más largos que antes ya no se cortan a media palabra).
+  const centerLines = str => {
     const out = []; let cur = '';
-    for (const word of clean(str).split(' ').filter(Boolean)) {
-      let w = word;
-      while (w.length > width) {                      // palabra más larga que el renglón
-        if (cur) { out.push(cur); cur = ''; }
-        out.push(w.slice(0, width)); w = w.slice(width);
-      }
-      if (!w) continue;
+    for (const word of toThermal(String(str||'')).split(/\s+/).filter(Boolean)) {
+      const w = word.slice(0, W);
       if (!cur) cur = w;
-      else if ((cur + ' ' + w).length <= width) cur += ' ' + w;
+      else if ((cur + ' ' + w).length <= W) cur += ' ' + w;
       else { out.push(cur); cur = w; }
     }
     if (cur) out.push(cur);
-    return out.length ? out : [''];
+    return out.map(l => ' '.repeat(Math.max(0, Math.floor((W - l.length) / 2))) + l + '\n').join('');
   };
-  const center = str => wrap(str, W)
-    .map(l => ' '.repeat(Math.max(0, Math.floor((W - l.length) / 2))) + l + '\n').join('');
-  // izquierda ……… derecha, exactamente al ancho del papel
-  const lr = (left, right) => {
-    const r = clean(right).slice(0, W - 2);
-    const l = clean(left).slice(0, Math.max(0, W - r.length - 1));
-    return l + ' '.repeat(Math.max(1, W - l.length - r.length)) + r + '\n';
+  // GS ! n — tamaño de letra. Bits 4-6 = ANCHO, bits 0-2 = ALTO:
+  //   0x11 = doble ancho + doble alto (nombre del negocio y TOTAL), 0x00 = normal.
+  // Antes se usaba 0x10 creyendo que era "solo alto", pero 0x10 es DOBLE
+  // ANCHO: el nombre se centraba contando columnas normales y, al imprimirse
+  // al doble de ancho, salía corrido a la derecha. En letra doble cada
+  // carácter (también los espacios) ocupa 2 columnas, así que el centrado
+  // se calcula sobre la MITAD del ancho del papel.
+  const SIZE_BIG = '\x1d\x21\x11', SIZE_NORMAL = '\x1d\x21\x00';
+  const BOLD_ON  = '\x1b\x45\x01', BOLD_OFF    = '\x1b\x45\x00';
+  const HALF = Math.floor(W / 2);
+  const centerBig = str => {
+    const out = []; let cur = '';
+    for (const word of toThermal(String(str||'')).split(/\s+/).filter(Boolean)) {
+      const w = word.slice(0, HALF);
+      if (!cur) cur = w;
+      else if ((cur + ' ' + w).length <= HALF) cur += ' ' + w;
+      else { out.push(cur); cur = w; }
+    }
+    if (cur) out.push(cur);
+    return out.map(l => ' '.repeat(Math.max(0, Math.floor((HALF - l.length) / 2))) + l + '\n').join('');
   };
-  // GS ! n — ESC/POS: bits 0-3 = ALTO, bits 4-7 = ANCHO. Se usa SOLO doble
-  // ALTO (0x01). Antes se enviaba 0x10, que es doble ANCHO: el título se
-  // centraba contando letras normales pero se imprimía al doble de ancho y
-  // quedaba corrido a la derecha (igual que la línea del TOTAL).
-  const SIZE_TALL = '\x1d\x21\x01', SIZE_NORMAL = '\x1d\x21\x00';
-  const BOLD_ON = '\x1b\x45\x01', BOLD_OFF = '\x1b\x45\x00';
-
+  // Etiqueta a la izquierda y monto pegado a la derecha, en `width` columnas.
+  const lr = (label, value, width = W) => `${label}${' '.repeat(Math.max(1, width - label.length - value.length))}${value}`;
   let s = line + '\n';
-  // Datos del negocio: salen de Ajustes del admin (BIZ)
-  s += `${SIZE_TALL}${BOLD_ON}${center((BIZ.nombre || '').toUpperCase())}${BOLD_OFF}${SIZE_NORMAL}`;
-  if (BIZ.direccion) s += center(BIZ.direccion);
-  if (bizDocLine())  s += center(bizDocLine());
+  // Datos del negocio: salen de Ajustes del admin (BIZ) — ver "DATOS DEL NEGOCIO" arriba
+  const bizName = (BIZ.nombre || '').toUpperCase();
+  s += plain
+    ? centerLines(bizName)
+    : `${SIZE_BIG}${BOLD_ON}${centerBig(bizName)}${BOLD_OFF}${SIZE_NORMAL}`;
+  s += centerLines(BIZ.direccion);
+  s += centerLines(bizDocLine());
   s += line + '\n';
-  s += center('PRE-CUENTA');
-  s += lr(`Mesa: ${mesa}`, zone || 'Salon');
-  if (waiter) s += lr('Mesero:', waiter);
-  s += lr('Fecha:', `${new Date().toLocaleDateString('es-PE')} ${nowT()}`);
+  s += `${trunc(zone||'Salon',12)}  Mesa:${mesa}  ${trunc(waiter,8)}\n`;
+  s += `${new Date().toLocaleDateString('es-PE')}  ${nowT()}\n`;
   s += dline + '\n';
-
   items.forEach(it => {
-    const qty = it.qty || 1;
-    const pr  = `S/${((it.price||0)*qty).toFixed(2)}`;
-    // Nombre limpio: se quitan las porciones entre paréntesis (ej. "(250g)"),
-    // pero el TAMAÑO del plato se conserva: "Jalea Fuente M."
-    const base = String(it.baseName || it.name || '?').replace(/\s*\(.*?\)/g, '').trim() || '?';
-    const name = it.variantLabel ? `${base} ${it.variantLabel}` : base;
-    const prefix = `${qty} UNI. `;
-    // 1ª línea: cantidad + nombre … precio. Si el nombre no cabe, sigue en
-    // las líneas de abajo (alineado bajo el nombre), nunca se corta.
-    const firstW = Math.max(4, W - prefix.length - pr.length - 1);
-    const restW  = Math.max(4, W - prefix.length);
-    const firstLines = wrap(name, firstW);
-    const first = firstLines[0];
-    const rest  = firstLines.length > 1 ? wrap(firstLines.slice(1).join(' '), restW) : [];
-    s += BOLD_ON + prefix + first + ' '.repeat(Math.max(1, W - prefix.length - first.length - pr.length)) + pr + BOLD_OFF + '\n';
-    rest.forEach(l => { s += BOLD_ON + ' '.repeat(prefix.length) + l + BOLD_OFF + '\n'; });
+    const pr  = `S/${((it.price||0)*(it.qty||1)).toFixed(2)}`;
+    // Nombre limpio: sin porciones/gramos entre paréntesis, pero CON el
+    // tamaño si el plato lo tiene. "Mollejitas (250g)" → "Mollejitas";
+    // "Jalea (Fuente M.)" → "Jalea Fuente M."
+    const cleanName = ticketItemName(it);
+    // Formato: [CANTIDAD] UNI. [NOMBRE] ... S/[PRECIO]
+    // El presupuesto de truncado se calcula a partir del largo REAL del
+    // prefijo "N UNI. " (antes era un -7 fijo, que asumía cantidades de 1
+    // dígito — con 10+ unidades de un plato el prefijo mide más y la línea
+    // se pasaba del ancho del papel) y reserva 1 carácter para el espacio
+    // mínimo garantizado de abajo, para que la línea nunca supere W.
+    const qtyPrefix = `${it.qty||1} UNI. `;
+    const lbl = `${qtyPrefix}${trunc(cleanName, W - pr.length - qtyPrefix.length - 1)}`;
+    const sp  = Math.max(1, W - lbl.length - pr.length);
+    const row = `${lbl}${' '.repeat(sp)}${pr}`;
+    s += plain ? `${row}\n` : `${BOLD_ON}${row}${BOLD_OFF}\n`;
     // Nota del ítem (si existe) — las porciones/portionTag NO se muestran al cliente
-    if (it.note) wrap(`* ${it.note}`, W - 3).forEach(l => { s += '   ' + l + '\n'; });
+    if(it.note) s += `   *${trunc(it.note, W-4)}\n`;
   });
-
-  s += dline + '\n';
-  if (pk || dsc) {
-    s += lr('Total platos:', `S/${platos.toFixed(2)}`);
-    if (pk) s += lr(`Envases ${pk.count} x S/${pk.unit.toFixed(2)}:`, `S/${pk.total.toFixed(2)}`);
-    if (dsc) s += lr(`${dsc.label || 'Descuento'}:`, `-S/${dsc.monto.toFixed(2)}`);
+  // Envases descartables (para llevar): línea propia + desglose platos/envases
+  if (pkC > 0) {
+    const pr = `S/${pkT.toFixed(2)}`;
+    s += lr(`${pkC} ENVASE${pkC !== 1 ? 'S' : ''} x S/${pkU.toFixed(2)}`, pr) + '\n';
     s += dline + '\n';
+    s += lr('Platos:', `S/${platosT.toFixed(2)}`) + '\n';
+    s += lr(`Envases (${pkC}):`, pr) + '\n';
   }
-  s += lr('Subtotal:', `S/${subtotal.toFixed(2)}`);
-  s += lr('IGV 18%:',  `S/${igv.toFixed(2)}`);
+  s += dline + '\n';
+  s += lr('Subtotal:', `S/${subtotal.toFixed(2)}`) + '\n';
+  s += lr('IGV 18%:',  `S/${igv.toFixed(2)}`) + '\n';
   s += line + '\n';
-  s += `${SIZE_TALL}${BOLD_ON}${lr('TOTAL:', `S/${total.toFixed(2)}`)}${BOLD_OFF}${SIZE_NORMAL}`;
+  // TOTAL: en letra doble si entra en media línea (ancho doble); si el monto
+  // es muy largo, en letra normal para que nunca se corte ni se descuadre.
+  const totStr = `S/${total.toFixed(2)}`;
+  if (plain)                                  s += lr('TOTAL:', totStr) + '\n';
+  else if ('TOTAL:'.length + 1 + totStr.length <= HALF)
+                                              s += `${SIZE_BIG}${BOLD_ON}${lr('TOTAL:', totStr, HALF)}${BOLD_OFF}${SIZE_NORMAL}\n`;
+  else                                        s += `${BOLD_ON}${lr('TOTAL:', totStr)}${BOLD_OFF}\n`;
   s += line + '\n';
-  s += center('Gracias! Vuelva pronto!');
+  s += centerLines('Gracias! Vuelva pronto!');
   return s;
 };
 
@@ -1581,9 +1553,46 @@ const buildTicketStr = (mesa, items, waiter, zone, cols = 32, pack = null, desc 
    recuerda entre sesiones es la configuración (nombre, categorías
    asignadas, cuál es la predeterminada) — localStorage.
 ══════════════════════════════════════════════ */
+/* ── Alertas "pedido listo" ya aceptadas (una sola vez por pedido/ronda) ──
+   Se guardan en este dispositivo para que, al salir y volver a entrar al
+   perfil, NO reaparezcan avisos ya confirmados. La clave incluye el número
+   de rondas: si el mismo pedido recibe una ronda nueva y cocina la marca
+   lista, ESA sí vuelve a avisar (es un aviso nuevo). */
+const READY_ACK_LS_KEY = 'mesero_alertas_listas_vistas_v1';
+const READY_ACK_TTL_MS = 48 * 60 * 60 * 1000; // se olvidan solas a las 48 h
+function readyAckKey(ord) {
+  const n = Array.isArray(ord?.rounds) ? ord.rounds.length : 0;
+  return `${ord?.id}:${n}`;
+}
+function loadReadyAcks() {
+  try {
+    const o = JSON.parse(localStorage.getItem(READY_ACK_LS_KEY) || '{}');
+    return o && typeof o === 'object' ? o : {};
+  } catch (_) { return {}; }
+}
+function isReadyAcked(key) { return !!loadReadyAcks()[key]; }
+function markReadyAcked(key) {
+  if (!key) return;
+  try {
+    const now = Date.now();
+    const acks = loadReadyAcks();
+    acks[key] = now;
+    const fresh = Object.entries(acks)
+      .filter(([, ts]) => typeof ts === 'number' && now - ts < READY_ACK_TTL_MS)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 400);
+    localStorage.setItem(READY_ACK_LS_KEY, JSON.stringify(Object.fromEntries(fresh)));
+  } catch (_) { /* almacenamiento bloqueado — no es crítico */ }
+}
+function ackedReadyOrderIds() {
+  return [...new Set(Object.keys(loadReadyAcks()).map(k => k.split(':')[0]).filter(Boolean))];
+}
+
 const PRINTERS_LS_KEY = 'antojitos_impresoras_v1';
 const BT_SERVICES = ['000018f0-0000-1000-8000-00805f9b34fb','00001101-0000-1000-8000-00805f9b34fb'];
 
+// Ancho del papel por impresora: 'auto' (se deduce del nombre), '58' (32 col) o '80' (48 col)
+function normPaper(v) { return v === '58' || v === '80' ? v : 'auto'; }
 function loadPrinterConfigs() {
   try {
     const arr = JSON.parse(localStorage.getItem(PRINTERS_LS_KEY) || 'null');
@@ -1592,14 +1601,10 @@ function loadPrinterConfigs() {
         id: p.id, label: p.label || 'Impresora',
         categories: Array.isArray(p.categories) ? p.categories : [],
         isDefault: !!p.isDefault,
-        // Dispositivo Bluetooth recordado (para reconectar solo, sin buscar)
+        // Impresora Bluetooth elegida para esta ranura (para reconectar sola)
         deviceId:   typeof p.deviceId === 'string' ? p.deviceId : null,
         deviceName: typeof p.deviceName === 'string' ? p.deviceName : '',
-        // Tipo: 'bt' (Bluetooth, de siempre) | 'red' (tiketera de red vía agente)
-        kind:    p.kind === 'red' ? 'red' : 'bt',
-        netId:   typeof p.netId === 'string' ? p.netId : null,
-        netName: typeof p.netName === 'string' ? p.netName : '',
-        netCols: [32, 42, 48].includes(p.netCols) ? p.netCols : 48,
+        paper:      normPaper(p.paper),
       }));
     }
   } catch (_) { /* localStorage bloqueado — se usa la impresora única de siempre */ }
@@ -1608,119 +1613,28 @@ function loadPrinterConfigs() {
 function savePrinterConfigs() {
   try {
     localStorage.setItem(PRINTERS_LS_KEY, JSON.stringify(
-      _printers.map(p => ({
-        id: p.id, label: p.label, categories: p.categories, isDefault: p.isDefault,
-        deviceId: p.deviceId || null, deviceName: p.deviceName || '',
-        kind: p.kind === 'red' ? 'red' : 'bt',
-        netId: p.netId || null, netName: p.netName || '', netCols: p.netCols || 48,
-      }))
+      _printers.map(p => ({ id: p.id, label: p.label, categories: p.categories, isDefault: p.isDefault, deviceId: p.deviceId || null, deviceName: p.deviceName || '', paper: normPaper(p.paper) }))
     ));
   } catch (_) { /* no es crítico */ }
 }
 
-/* ── Reconexión automática (sin volver a buscar la impresora) ──────────────
-   Misma técnica que el panel admin (src/services/btPrinter.js): se recuerda
-   el dispositivo elegido y, al abrir la app (o al volver a ella, o si la
-   impresora se apagó un momento), se reconecta en silencio con
-   navigator.bluetooth.getDevices(). Si el navegador no lo permite, en
-   Ajustes basta tocar "Reconectar" (el selector muestra solo esa impresora).
-   Preferencia por dispositivo (localStorage) — activada por defecto. */
-const BT_AUTO_LS_KEY = 'antojitos_bt_auto_v1';
-function btAutoReconnectEnabled() {
-  try { return localStorage.getItem(BT_AUTO_LS_KEY) !== 'off'; } catch (_) { return true; }
-}
-function setBtAutoReconnect(on) {
-  try { localStorage.setItem(BT_AUTO_LS_KEY, on ? 'on' : 'off'); } catch (_) {}
-}
-function btCanSilentReconnect() {
-  return !!(navigator.bluetooth && typeof navigator.bluetooth.getDevices === 'function');
-}
-const _btBoundDevices = new WeakSet(); // evita registrar 2 veces el aviso de desconexión
-
-/* Texto apto para la tiketera: sin caracteres multibyte (se translitera
-   á→a, ñ→n…; lo demás → '?'). Lo usan la impresión Bluetooth y la de red. */
-const PRINTER_LATIN = {'á':'a','à':'a','â':'a','ä':'a','ã':'a','å':'a',
-                       'é':'e','è':'e','ê':'e','ë':'e',
-                       'í':'i','ì':'i','î':'i','ï':'i',
-                       'ó':'o','ò':'o','ô':'o','ö':'o','õ':'o',
-                       'ú':'u','ù':'u','û':'u','ü':'u',
-                       'ñ':'n','ç':'c','ý':'y',
-                       'Á':'A','À':'A','Â':'A','Ä':'A','Ã':'A',
-                       'É':'E','È':'E','Ê':'E','Ë':'E',
-                       'Í':'I','Ì':'I','Î':'I','Ï':'I',
-                       'Ó':'O','Ò':'O','Ô':'O','Ö':'O','Õ':'O',
-                       'Ú':'U','Ù':'U','Û':'U','Ü':'U',
-                       'Ñ':'N','Ç':'C'};
-function toPrinterAscii(text) {
-  return String(text ?? '').replace(/[^\x00-\x7F]/g, c => PRINTER_LATIN[c] ?? '?');
-}
-
-/* ── IMPRESORAS DE RED (Wi-Fi / LAN) — migracion-impresion-red.sql ─────────
-   El navegador (página HTTPS) no puede hablar directo con una tiketera de la
-   red local, así que el ticket se ENCOLA en Supabase y el agente de
-   impresión (agente-impresion.js, en una PC del local) lo imprime. */
-async function enqueueNetPrint(netId, text, tipo, origen) {
-  if (!netId) throw new Error('Elige la impresora de red');
-  const b64 = btoa(toPrinterAscii(text));        // solo ASCII → btoa es seguro
-  if (b64.length > 16000) throw new Error('Ticket demasiado largo para la impresora de red');
-  let timer;
-  try {
-    const { error } = await Promise.race([
-      _supabase.rpc('encolar_impresion', {
-        p_impresora: netId, p_tipo: tipo, p_contenido: b64, p_origen: origen || null,
-      }),
-      new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('Sin respuesta del sistema (revisa internet)')), 12000); }),
-    ]);
-    if (error) {
-      const m = String(error.message || '');
-      if (/PRINTER_NOT_FOUND/.test(m)) throw new Error('La impresora de red ya no existe o está desactivada');
-      if (/PRINT_RATE_LIMIT/.test(m)) throw new Error('Demasiadas impresiones seguidas: espera un momento');
-      if (/encolar_impresion|PGRST202|does not exist/i.test(m)) throw new Error('Falta activar la impresión por red (migracion-impresion-red.sql)');
-      throw new Error(m || 'No se pudo enviar a la impresora de red');
-    }
-  } finally {
-    clearTimeout(timer);
-  }
-  return true;
-}
-async function fetchNetPrinters() {
-  const { data, error } = await _supabase.from('impresoras_red')
-    .select('id, nombre, ancho_cols, activa').eq('activa', true).order('nombre');
-  if (error) throw error;
-  return data || [];
-}
-async function fetchAgentOnline() {
-  const { data, error } = await _supabase.rpc('agente_impresion_activo');
-  if (error) return null;           // sin migración / sin internet: estado desconocido
-  return data === true;
-}
-
 // Una impresora = una conexión GATT independiente (mismo protocolo ESC/POS
 // que el BTService original, ahora instanciado una vez por impresora).
-function createPrinterSlot(id, label, categories, isDefault, deviceId = null, deviceName = '', net = null) {
+function createPrinterSlot(id, label, categories, isDefault, deviceId = null, deviceName = '', paper = 'auto') {
   return {
     id, label, categories, isDefault,
-    deviceId, deviceName,          // impresora recordada (persistida)
-    kind:    net?.kind === 'red' ? 'red' : 'bt',
-    netId:   net?.netId || null,   // impresora de red elegida (tabla impresoras_red)
-    netName: net?.netName || '',
-    netCols: net?.netCols || 48,
+    deviceId, deviceName, // impresora recordada en este dispositivo
+    paper: normPaper(paper), // ancho elegido a mano (si 'auto', se deduce del nombre)
     device: null, server: null, _char: null, _canAck: false,
-    _lastDevice: null,             // último BluetoothDevice usado (para reconectar)
-    _manualOff: false,             // true = el mesero la desconectó a propósito
-    _reconnecting: null,           // promesa en curso (evita reconexiones simultáneas)
-    _retryTimer: null,
-    status: deviceId ? 'disconnected' : 'idle', // idle | searching | connected | disconnected | error
-    message: '',
+    _discDev: null, _onDisc: null,
 
     get cols() {
-      if (this.kind === 'red') return this.netCols || 48;
-      const n = this.device?.name || '';
+      if (this.paper === '58') return 32;
+      if (this.paper === '80') return 48;
+      const n = this.device?.name || this.deviceName || '';
       return /80\s*mm|76\s*mm|\b80\b|PT-280|GP-80|XP-80|BTP-80|PRT-80/i.test(n) ? 48 : 32;
     },
-    // Red: "conectada" = tiene una impresora de red elegida (el envío real lo
-    // hace el agente; si falla el encolado, se usa la ventana del navegador).
-    get connected() { return this.kind === 'red' ? !!this.netId : !!this.server?.connected; },
+    get connected() { return !!this.server?.connected; },
 
     async _acquireChar() {
       const svcs = await this.server.getPrimaryServices();
@@ -1738,142 +1652,93 @@ function createPrinterSlot(id, label, categories, isDefault, deviceId = null, de
       throw new Error('Sin característica de escritura en impresora');
     },
 
-    _setStatus(status, message) {
-      this.status = status; this.message = message || '';
-      _notifyPrinters();
-    },
-
-    // Conecta GATT a un dispositivo ya elegido (con tope de tiempo: si la
-    // impresora está apagada, gatt.connect() puede quedarse esperando).
-    async _connectDevice(dev) {
-      if (!_btBoundDevices.has(dev)) {
-        _btBoundDevices.add(dev);
-        dev.addEventListener('gattserverdisconnected', () => this._onDisconnected(dev));
-      }
-      this._lastDevice = dev;
-      let timer;
+    async connect(cb) {
+      if (!navigator.bluetooth) { cb('error','BT no disponible en este browser'); return false; }
       try {
-        const srv = await Promise.race([
-          dev.gatt.connect(),
-          new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('La impresora no respondió (¿está encendida y cerca?)')), 9000); }),
-        ]);
-        this.device = dev; this.server = srv; this._char = null;
-      } catch (e) {
-        try { dev.gatt.disconnect(); } catch (_) {}
-        throw e;
-      } finally {
-        clearTimeout(timer);
-      }
-      // Recordar la impresora para reconectar sola la próxima vez
-      if (this.deviceId !== dev.id || this.deviceName !== (dev.name || '')) {
-        this.deviceId = dev.id; this.deviceName = dev.name || '';
-        savePrinterConfigs();
-      }
-      /* Cache characteristic immediately so first print is instant */
-      try { await this._acquireChar(); } catch { /* will retry on first print */ }
-      this._setStatus('connected', `✓ ${dev.name || 'Impresora'}`);
-    },
-
-    _onDisconnected(dev) {
-      if (this._lastDevice && this._lastDevice !== dev) return; // evento de un dispositivo viejo
-      const wasConnected = !!this.server;
-      this.device = null; this.server = null; this._char = null;
-      if (!wasConnected) return; // ya se manejó (desconexión manual o intento fallido)
-      this._setStatus('disconnected', 'Desconectada');
-      // Si se cortó sola (apagada, fuera de alcance), reintentar en silencio
-      if (!this._manualOff && btAutoReconnectEnabled()) this._scheduleRetry(0);
-    },
-
-    _scheduleRetry(attempt) {
-      clearTimeout(this._retryTimer);
-      const delays = [3000, 8000, 20000];
-      if (attempt >= delays.length) return;
-      this._retryTimer = setTimeout(async () => {
-        if (this.connected || this._manualOff) return;
-        const ok = await this.reconnect({ silent: true });
-        if (!ok) this._scheduleRetry(attempt + 1);
-      }, delays[attempt]);
-    },
-
-    // Elegir impresora con el selector del navegador (requiere un toque).
-    // preferRemembered: el selector muestra solo la impresora recordada.
-    async connect(cb, { preferRemembered = false } = {}) {
-      cb = typeof cb === 'function' ? cb : () => {};
-      if (!navigator.bluetooth) {
-        this._setStatus('error', 'BT no disponible en este navegador');
-        cb('error','BT no disponible en este browser');
-        return false;
-      }
-      try {
-        this._manualOff = false;
-        clearTimeout(this._retryTimer);
-        this._setStatus('searching', 'Buscando impresora...');
         cb('searching','Buscando impresora...');
-        const opts = preferRemembered && this.deviceName
-          ? { filters: [{ name: this.deviceName }], optionalServices: BT_SERVICES }
-          : { acceptAllDevices: true, optionalServices: BT_SERVICES };
-        const dev = await navigator.bluetooth.requestDevice(opts);
-        this._setStatus('searching', `Conectando a ${dev.name||'Impresora'}...`);
+        const dev = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: BT_SERVICES,
+        });
         cb('searching',`Conectando a ${dev.name||'Impresora'}...`);
-        await this._connectDevice(dev);
-        cb('connected',`✓ ${dev.name||'Impresora'}`);
+        const srv = await dev.gatt.connect();
+        await this._bind(dev, srv, cb);
         return true;
       } catch(e) {
-        const cancelled = /cancel/i.test(e?.message || '') || e?.name === 'NotFoundError';
-        const msg = cancelled ? 'Cancelado' : (e?.message || 'Error de conexión');
-        this._setStatus(this.deviceId ? 'disconnected' : (cancelled ? 'idle' : 'error'), msg);
-        cb('error', msg);
+        cb('error', e.message?.includes('cancel')?'Cancelado':e.message||'Error de conexión');
         return false;
       }
     },
 
-    // Reconexión SIN selector a la impresora recordada. Best-effort: nunca
-    // lanza error; devuelve true/false.
-    async reconnect({ silent = false } = {}) {
-      if (this.connected) return true;
-      if (this.kind === 'red') return false;
-      if (!this.deviceId || !navigator.bluetooth) return false;
-      if (this._reconnecting) return this._reconnecting;
-      this._reconnecting = (async () => {
-        try {
-          let dev = this._lastDevice && this._lastDevice.id === this.deviceId ? this._lastDevice : null;
-          if (!dev) {
-            if (!btCanSilentReconnect()) {
-              if (!silent) this._setStatus('disconnected', 'Este navegador no reconecta solo: toca "Reconectar"');
-              return false;
-            }
-            const list = await navigator.bluetooth.getDevices();
-            dev = list.find(d => d.id === this.deviceId) || null;
-            if (!dev) {
-              this._setStatus('disconnected', 'Toca "Reconectar" para autorizar la impresora otra vez');
-              return false;
-            }
-          }
-          this._setStatus('searching', `Reconectando ${this.deviceName || 'impresora'}...`);
-          await this._connectDevice(dev);
-          return true;
-        } catch (e) {
-          this._setStatus('disconnected', e?.message || 'No se pudo reconectar');
-          return false;
-        } finally {
-          this._reconnecting = null;
-        }
-      })();
-      return this._reconnecting;
+    // Deja la ranura conectada a `dev` y RECUERDA la impresora en este
+    // dispositivo, para reconectarla sola al volver a entrar a la app.
+    async _bind(dev, srv, cb) {
+      // Un solo listener de desconexión por dispositivo (evita duplicados al reconectar)
+      if (this._discDev && this._onDisc) {
+        try { this._discDev.removeEventListener('gattserverdisconnected', this._onDisc); } catch (_) {}
+      }
+      this._onDisc = () => {
+        this.device = null; this.server = null; this._char = null;
+        cb('disconnected','Desconectada');
+      };
+      this._discDev = dev;
+      dev.addEventListener('gattserverdisconnected', this._onDisc);
+      this.device = dev; this.server = srv; this._char = null;
+      this.deviceId = dev.id || null;
+      this.deviceName = dev.name || '';
+      savePrinterConfigs();
+      /* Cache characteristic immediately so first print is instant */
+      try { await this._acquireChar(); } catch { /* will retry on first print */ }
+      cb('connected',`✓ ${dev.name||'Impresora'}`);
     },
 
-    async print(text, tipo = 'comanda', origen = null) {
-      if (this.kind === 'red') {
-        // Error → lo atrapa quien imprime y usa la ventana del navegador
-        return enqueueNetPrint(this.netId, text, tipo, origen || this.label);
+    // Reconexión SIN abrir el selector, a la impresora ya autorizada (misma
+    // técnica que el panel admin: navigator.bluetooth.getDevices()). No
+    // necesita un toque del usuario. Best-effort: si falla, devuelve false y
+    // todo sigue como antes (botón "Conectar" / ventana de impresión).
+    async reconnect(cb) {
+      if (this.connected) return true;
+      if (!this.deviceId || !navigator.bluetooth || typeof navigator.bluetooth.getDevices !== 'function') return false;
+      let dev = null;
+      try {
+        const devices = await navigator.bluetooth.getDevices();
+        dev = devices.find(d => d.id === this.deviceId) || null;
+        if (!dev) return false; // el navegador ya no la tiene autorizada
+        cb('searching',`Reconectando a ${dev.name||'Impresora'}...`);
+        // gatt.connect() puede quedarse esperando si la impresora está apagada
+        const srv = await Promise.race([
+          dev.gatt.connect(),
+          new Promise((_, rej) => setTimeout(() => rej(new Error('La impresora no respondió')), 8000)),
+        ]);
+        await this._bind(dev, srv, cb);
+        return true;
+      } catch (e) {
+        try { if (dev && dev.gatt && dev.gatt.connected && dev !== this.device) dev.gatt.disconnect(); } catch (_) {}
+        cb('disconnected', e?.message || 'No se pudo reconectar');
+        return false;
       }
+    },
+
+    async print(text) {
       if (!this.server?.connected) throw new Error('Impresora no conectada');
       /* Re-acquire characteristic if not cached (e.g. first print after error) */
       if (!this._char) await this._acquireChar();
 
       /* Strip non-ASCII so printer never sees multi-byte UTF-8 sequences.
          Transliterate common Latin chars rather than dropping them entirely. */
-      const safe = toPrinterAscii(text);
+      const LATIN = {'á':'a','à':'a','â':'a','ä':'a','ã':'a','å':'a',
+                     'é':'e','è':'e','ê':'e','ë':'e',
+                     'í':'i','ì':'i','î':'i','ï':'i',
+                     'ó':'o','ò':'o','ô':'o','ö':'o','õ':'o',
+                     'ú':'u','ù':'u','û':'u','ü':'u',
+                     'ñ':'n','ç':'c','ý':'y',
+                     'Á':'A','À':'A','Â':'A','Ä':'A','Ã':'A',
+                     'É':'E','È':'E','Ê':'E','Ë':'E',
+                     'Í':'I','Ì':'I','Î':'I','Ï':'I',
+                     'Ó':'O','Ò':'O','Ô':'O','Ö':'O','Õ':'O',
+                     'Ú':'U','Ù':'U','Û':'U','Ü':'U',
+                     'Ñ':'N','Ç':'C'};
+      const safe = text.replace(/[^\x00-\x7F]/g, c => LATIN[c] ?? '?');
 
       /* Build full ESC/POS frame:
          ESC @ = printer init | 0x00 = warm-up NUL | ESC a 0 = left-align
@@ -1926,27 +1791,14 @@ function createPrinterSlot(id, label, categories, isDefault, deviceId = null, de
     },
 
     disconnect() {
-      this._manualOff = true;       // no reintentar: fue a propósito
-      clearTimeout(this._retryTimer);
-      const dev = this.device;
-      this._char = null; this.device = null; this.server = null;
-      try { dev?.gatt?.disconnect(); } catch (_) {}
-      this._setStatus(this.deviceId ? 'disconnected' : 'idle', 'Desconectada');
-    },
-
-    // Olvidar la impresora recordada (deja de reconectarse sola)
-    forget() {
-      this.disconnect();
-      this.deviceId = null; this.deviceName = ''; this._lastDevice = null;
-      savePrinterConfigs();
-      this._setStatus('idle', '');
+      this._char = null;
+      this.device?.gatt?.disconnect();
     },
   };
 }
 
 let _printers = (loadPrinterConfigs() || [{ id: 'p1', label: 'Impresora', categories: [], isDefault: true }])
-  .map(c => createPrinterSlot(c.id, c.label, c.categories, c.isDefault, c.deviceId || null, c.deviceName || '',
-    { kind: c.kind, netId: c.netId, netName: c.netName, netCols: c.netCols }));
+  .map(c => createPrinterSlot(c.id, c.label, c.categories, c.isDefault, c.deviceId || null, c.deviceName || '', c.paper));
 if (_printers.length && !_printers.some(p => p.isDefault)) _printers[0].isDefault = true;
 
 let _printersVersion = 0;
@@ -2004,83 +1856,67 @@ const PrinterRegistry = {
     savePrinterConfigs();
     _notifyPrinters();
   },
+  setPaper(id, paper) {
+    const target = _printers.find(p => p.id === id);
+    if (!target) return;
+    target.paper = normPaper(paper);
+    savePrinterConfigs();
+    _notifyPrinters();
+  },
   setDefault(id) {
     _printers.forEach(p => { p.isDefault = p.id === id; });
     savePrinterConfigs();
     _notifyPrinters();
   },
-  // Bluetooth ⇄ Red. Al pasar a Red se suelta y olvida el Bluetooth (si no,
-  // la reconexión automática lo volvería a tomar).
-  setKind(id, kind) {
-    const target = _printers.find(p => p.id === id);
-    if (!target || (kind !== 'bt' && kind !== 'red') || target.kind === kind) return;
-    if (kind === 'red') {
-      if (target.server || target.deviceId) target.forget();
-      target.kind = 'red';
-      target.status = 'idle'; target.message = '';
-    } else {
-      target.kind = 'bt';
-      target.netId = null; target.netName = '';
-      target._manualOff = false;
-      target.status = 'idle'; target.message = '';
-    }
-    savePrinterConfigs();
-    _notifyPrinters();
-  },
-  setNet(id, net) {
-    const target = _printers.find(p => p.id === id);
-    if (!target || target.kind !== 'red') return;
-    target.netId   = net?.id || null;
-    target.netName = net?.nombre || '';
-    target.netCols = [32, 42, 48].includes(Number(net?.ancho_cols)) ? Number(net.ancho_cols) : 48;
-    savePrinterConfigs();
-    _notifyPrinters();
-  },
-  async connectSlot(id, cb, opts) {
+  async connectSlot(id, cb) {
     const target = _printers.find(p => p.id === id);
     if (!target) return false;
-    if (target.kind === 'red') return target.connected;
-    const ok = await target.connect((status, msg) => { _notifyPrinters(); cb?.(status, msg); }, opts);
+    target._manualOff = false;
+    const ok = await target.connect((status, msg) => { _notifyPrinters(); cb?.(status, msg); });
     _notifyPrinters();
     return ok;
   },
   disconnectSlot(id) {
     const target = _printers.find(p => p.id === id);
+    if (target) target._manualOff = true; // la desconectó a propósito: no reconectar sola en esta sesión
     target?.disconnect();
     _notifyPrinters();
   },
-  forgetSlot(id) {
-    const target = _printers.find(p => p.id === id);
-    target?.forget();
-    _notifyPrinters();
+
+  // ¿Este navegador permite reconectar sin abrir el selector?
+  supportsAutoReconnect() {
+    return !!(navigator.bluetooth && typeof navigator.bluetooth.getDevices === 'function');
   },
-  // Reconexión con un toque: primero en silencio; si el navegador no lo
-  // permite, abre el selector mostrando solo la impresora recordada.
-  async reconnectSlot(id) {
+  // Conectar: si la ranura ya tiene una impresora recordada, primero intenta
+  // reconectarla en silencio; si no se puede, abre el selector como siempre.
+  async connectOrReconnectSlot(id, cb) {
     const target = _printers.find(p => p.id === id);
     if (!target) return false;
-    if (target.kind === 'red') return target.connected;
     target._manualOff = false;
-    if (await target.reconnect()) return true;
-    return target.connect(null, { preferRemembered: true });
+    const notify = (status, msg) => { _notifyPrinters(); cb?.(status, msg); };
+    if (target.deviceId && await target.reconnect(notify)) { _notifyPrinters(); return true; }
+    const ok = await target.connect(notify);
+    _notifyPrinters();
+    return ok;
   },
-  // Reconecta en silencio todas las impresoras recordadas que no estén
-  // conectadas (respetando las que el mesero desconectó a propósito).
-  async reconnectAllSilent() {
-    if (!btAutoReconnectEnabled() || !btCanSilentReconnect()) return;
-    await Promise.all(_printers
-      .filter(p => p.kind !== 'red' && p.deviceId && !p.connected && !p._manualOff)
-      .map(p => p.reconnect({ silent: true })));
+  // Reconecta en silencio TODAS las impresoras recordadas que estén
+  // desconectadas (al entrar a la app y al volver a ella). Una sola pasada a
+  // la vez; nunca lanza error.
+  async autoReconnectAll() {
+    if (_autoReconnecting || !this.supportsAutoReconnect()) return;
+    _autoReconnecting = true;
+    try {
+      for (const p of _printers) {
+        if (p.connected || !p.deviceId || p._manualOff) continue;
+        try { await p.reconnect(() => _notifyPrinters()); } catch (_) {}
+        _notifyPrinters();
+      }
+    } finally {
+      _autoReconnecting = false;
+    }
   },
 };
-
-// Al abrir la app y cada vez que se vuelve a ella: reconectar en silencio
-// las impresoras recordadas (sin abrir el selector). Así, salir del perfil
-// o cerrar turno (que recarga la página) no obliga a buscarla de nuevo.
-setTimeout(() => { PrinterRegistry.reconnectAllSilent().catch(() => {}); }, 1200);
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') PrinterRegistry.reconnectAllSilent().catch(() => {});
-});
+let _autoReconnecting = false;
 
 // Reparte los ítems de una comanda entre las impresoras configuradas según
 // categoría — ej. los ítems de categoría "Tragos" van a la impresora que
@@ -2105,18 +1941,18 @@ function splitItemsForStations(items) {
 // imprime nada). Si una impresora no está conectada, o falla al imprimir,
 // esos ítems caen a la ventana de impresión del navegador — el mismo
 // respaldo de siempre, ahora aplicado por estación.
-function printComandaToStations({ mesa, items, waiter, zone, isModification, roundN, packaging = 0, aviso = null }) {
+function printComandaToStations({ mesa, items, waiter, zone, isModification, roundN, packagingCount = 0 }) {
   const groups = splitItemsForStations(items);
   const multi = groups.length > 1;
   for (const { printer, items: groupItems } of groups) {
     const stationLabel = multi ? printer.label : null;
     if (printer.connected) {
-      const cmd = buildComandaStr(mesa, groupItems, waiter.name, zone, printer.cols, isModification, roundN, stationLabel, packaging, aviso);
-      printer.print(cmd, 'comanda', waiter?.name).catch(() => {
-        printComandaWeb(mesa, groupItems, waiter, zone, isModification, roundN, stationLabel, packaging, aviso);
+      const cmd = buildComandaStr(mesa, groupItems, waiter.name, zone, printer.cols, isModification, roundN, stationLabel, packagingCount);
+      printer.print(cmd).catch(() => {
+        printComandaWeb(mesa, groupItems, waiter, zone, isModification, roundN, stationLabel, packagingCount);
       });
     } else {
-      printComandaWeb(mesa, groupItems, waiter, zone, isModification, roundN, stationLabel, packaging, aviso);
+      printComandaWeb(mesa, groupItems, waiter, zone, isModification, roundN, stationLabel, packagingCount);
     }
   }
 }
@@ -2237,12 +2073,12 @@ function PrinterConfigModal({ onClose }) {
   return (
     <div style={overlay} onClick={()=>onClose(NetPrinterService.isConfigured)}>
       <div style={box} onClick={e=>e.stopPropagation()}>
-        <div style={{fontSize:18,fontWeight:900,color:'#f5a623',marginBottom:4,fontFamily:'var(--display)'}}>
+        <div style={{fontSize:18,fontWeight:900,color:'var(--amber)',marginBottom:4,fontFamily:'var(--display)'}}>
           🖨️ Impresora de Red (Wi-Fi)
         </div>
         <div style={{fontSize:11,color:'var(--mist)',marginBottom:18,lineHeight:1.5}}>
           Introduce la URL del <strong style={{color:'var(--snow)'}}>gateway local</strong>{' '}
-          (ejecuta <code style={{color:'#f5a623'}}>print-gateway.js</code> en la PC de cocina).
+          (ejecuta <code style={{color:'var(--amber)'}}>print-gateway.js</code> en la PC de cocina).
           Ejemplo: <code style={{color:'#3b9eff'}}>http://192.168.1.100:8008/print</code>
         </div>
 
@@ -2278,8 +2114,8 @@ function PrinterConfigModal({ onClose }) {
             onClick={handleSave}
             style={{
               flex:2,padding:'10px 0',borderRadius:8,border:'none',
-              background:'linear-gradient(135deg,#f5a623,#e67e22)',
-              color:'#000',fontSize:13,fontWeight:900,cursor:'pointer',
+              background:'var(--brand-ink)',
+              color:'var(--on-brand)',fontSize:13,fontWeight:600,cursor:'pointer',
             }}
           >Guardar</button>
         </div>
@@ -2298,10 +2134,10 @@ function PrinterConfigModal({ onClose }) {
 /* ══════════════════════════════════════════════
    CLOCK
 ══════════════════════════════════════════════ */
-function Clock({ plain = false }) {
+function Clock() {
   const [t,setT] = useState(nowT());
   useEffect(()=>{ const i=setInterval(()=>setT(nowT()),1000); return()=>clearInterval(i); },[]);
-  return plain ? <>{t}</> : <span className="clock-chip">{t}</span>;
+  return <span className="clock-chip">{t}</span>;
 }
 
 /* ══════════════════════════════════════════════
@@ -2343,7 +2179,7 @@ function Splash({onDone}) {
   },[]);
   return (
     <div className="splash">
-      <div className="splash-orb"><img src="img/logo/logo.png" alt={bizName(biz)}/></div>
+      <div className="splash-orb"><img src="img/logo/la-previa.png" alt={bizName(biz)}/></div>
       <div className="splash-name">{bizName(biz).toUpperCase()}</div>
       <div className="splash-tagline">{['APP MESERO PRO', bizCity(biz).toUpperCase()].filter(Boolean).join(' · ')}</div>
       <div className="splash-bar-wrap">
@@ -2369,17 +2205,9 @@ function Login({onLogin}) {
     if(!sel) { setErr('Selecciona tu perfil'); return; }
     if(checking) return;
     setChecking(true);
-    let ok = false;
-    try {
-      ok = await verifyMeseroPinOrFallback(sel.id, pin);
-    } catch (e) {
-      setChecking(false);
-      setErr(e?.message === 'PIN_LOCKED'
-        ? 'Demasiados intentos fallidos. Espera 5 minutos e inténtalo de nuevo.'
-        : 'No se pudo verificar el PIN. Revisa tu conexión e inténtalo de nuevo.');
-      return;
-    }
+    const ok = await loginMeseroConSesion(sel.id, pin);
     setChecking(false);
+    if(ok === null) { setErr(pinErrorMessage()); return; }
     if(!ok) { setErr('PIN incorrecto'); return; }
     // Solicitar permiso de notificaciones al iniciar sesión (gesto de usuario)
     if('Notification' in window && Notification.permission === 'default') {
@@ -2400,29 +2228,33 @@ function Login({onLogin}) {
 
           {/* Logo compacto — solo móvil */}
           <div className="login-mobile-brand">
-            <img src="img/logo/logo.png" alt="RESTAURANTE POS"/>
-            <div className="login-title" style={{textAlign:'center'}}>RESTAURANTE POS</div>
+            <img src="img/logo/la-previa.png" alt={bizName(biz)}/>
+            <div style={{fontSize:13,fontWeight:500,color:'var(--mist)',textAlign:'center'}}>
+              {[bizName(biz), bizCity(biz)].filter(Boolean).join(' · ')}
+            </div>
           </div>
 
           <div className="login-card">
-            <div className="login-title">Iniciar Turno</div>
-            <div className="login-sub">Selecciona tu perfil e ingresa tu PIN</div>
+            <div className="login-title">Iniciar turno</div>
+            <div className="login-sub">Elige tu perfil e ingresa tu PIN.</div>
 
-            <div className="login-label">Tu perfil</div>
-            <div className="login-waiter-grid">
+            <div className="login-label" id="lbl-perfil">Tu perfil</div>
+            <div className="login-waiter-grid" role="group" aria-labelledby="lbl-perfil">
               {(WAITERS.some(w => w.active) ? WAITERS.filter(w => w.active) : WAITERS).map(w => (
-                <div key={w.id}
+                <button type="button" key={w.id}
                   className={`waiter-option ${sel?.id===w.id?'selected':''}`}
+                  aria-pressed={sel?.id===w.id}
                   onClick={()=>{setSel(w);setErr('');}}>
                   <div className="waiter-avatar-sm" style={{background:w.bg,color:w.color}}>{w.initial}</div>
                   <div className="waiter-name-sm">{w.name}</div>
-                </div>
+                </button>
               ))}
             </div>
 
             <form autoComplete="off" onSubmit={e=>{e.preventDefault();handleLogin();}}>
-              <div className="login-label">PIN de acceso</div>
+              <label className="login-label" htmlFor="pin-mesero">PIN de acceso</label>
               <input
+                id="pin-mesero"
                 className="login-input" type="password" maxLength={4}
                 placeholder="• • • •" value={pin} inputMode="numeric"
                 autoComplete="new-password"
@@ -2431,14 +2263,14 @@ function Login({onLogin}) {
                 onChange={e=>{ setPin(e.target.value); setErr(''); }}
               />
               {err && (
-                <div style={{fontSize:11,color:'var(--crimson)',marginBottom:10,
-                  background:'rgba(230,57,70,0.1)',border:'1px solid rgba(230,57,70,0.2)',
-                  borderRadius:6,padding:'7px 10px',display:'flex',alignItems:'center',gap:4}}>
-                  <AlertTriangle size={12}/> {err}
+                <div role="alert" style={{fontSize:13,color:'var(--crimson2)',marginBottom:10,
+                  background:'var(--err-soft)',
+                  borderRadius:10,padding:'9px 12px',display:'flex',alignItems:'center',gap:6}}>
+                  <AlertTriangle size={14}/> {err}
                 </div>
               )}
               <button type="submit" className="login-btn" disabled={checking} style={checking?{opacity:.7,cursor:'wait'}:undefined}>
-                {checking ? 'Verificando…' : 'Iniciar Turno →'}
+                {checking ? 'Verificando…' : 'Iniciar turno →'}
               </button>
             </form>
             {bizAddress(biz) && <div className="login-footer">{bizAddress(biz)}</div>}
@@ -2514,9 +2346,9 @@ function ComandaModal({mesa,items,waiter,zone,btConnected,onSend,onClose,isModif
         <div className="comanda-sub">Mesa {mesa} · {waiter.name} · {zone}</div>
         {isModification && (
           <div style={{
-            background:'rgba(245,166,35,0.14)', border:'1px solid rgba(245,166,35,0.5)',
+            background:'rgba(184,137,46,0.14)', border:'1px solid rgba(184,137,46,0.5)',
             borderRadius:8, padding:'9px 13px', marginBottom:8,
-            fontSize:12, color:'#f5a623', fontWeight:700,
+            fontSize:12, color:'var(--amber)', fontWeight:700,
             display:'flex', alignItems:'center', gap:8,
           }}>
             <PlusCircle size={16} style={{flexShrink:0}} />
@@ -2532,10 +2364,13 @@ function ComandaModal({mesa,items,waiter,zone,btConnected,onSend,onClose,isModif
             <div className="comanda-meta">
               <div><strong>Mesa:</strong> {String(mesa).padStart(2,'0')} &nbsp;|&nbsp; <strong>Zona:</strong> {zone}</div>
               <div><strong>Mesero:</strong> {waiter.name} &nbsp;|&nbsp; <strong>Hora:</strong> {nowT()}</div>
+              {clampPackagingCount(packagingCount) > 0 && (
+                <div style={{marginTop:4,fontWeight:900,color:'#7C3AED'}}>🥡 PARA LLEVAR: {clampPackagingCount(packagingCount)} envase(s)</div>
+              )}
             </div>
 
             {items.map((it,idx) => (
-              <div key={lineIdFromLine(it)} className="comanda-line">
+              <div key={it.id} className="comanda-line">
                 <div className="comanda-product-row">
                   <div className="comanda-qty">{it.qty}</div>
                   <div style={{flex:1}}>
@@ -2579,11 +2414,6 @@ function ComandaModal({mesa,items,waiter,zone,btConnected,onSend,onClose,isModif
               </div>
             ))}
           </div>
-          {packagingCount > 0 && (
-            <div style={{textAlign:'center',fontWeight:800,fontSize:12,padding:'6px 0',borderTop:'1px dashed currentColor'}}>
-              Para llevar: {packagingCount} envase{packagingCount !== 1 ? 's' : ''} (total del pedido)
-            </div>
-          )}
           <div className="comanda-ticket-ftr">
             <span>{items.reduce((s,i)=>s+i.qty,0)} ítems</span>
             <span className="comanda-total">S/ {total.toFixed(2)}</span>
@@ -2605,160 +2435,12 @@ function ComandaModal({mesa,items,waiter,zone,btConnected,onSend,onClose,isModif
 /* ══════════════════════════════════════════════
    CART SHEET
 ══════════════════════════════════════════════ */
-/* ══════════════════════════════════════════════
-   CLIENTE DE LA MESA — celular o DNI (opcional)
-══════════════════════════════════════════════ */
-const MESES_CORTOS = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Set','Oct','Nov','Dic'];
-function ClienteModal({ cliente, hasOrder, catalog, waiterName, onSet, onCanjear, onClose }) {
-  const [doc, setDoc]     = useState('');
-  const [busy, setBusy]   = useState(false);
-  const [err, setErr]     = useState('');
-  const [reg, setReg]     = useState(null);
-  const [form, setForm]   = useState({ nombre: '', dia: '', mes: '', acepta: false, celular: '' });
-  const [pickPremio, setPickPremio] = useState(false);
-
-  // Refresca la fidelidad del cliente ya ligado a la mesa
-  useEffect(() => {
-    if (!cliente?.id) return;
-    let alive = true;
-    crmRpc('crm_estado_cliente', { p_cliente: cliente.id })
-      .then(st => { if (alive && st) onSet({ ...cliente, stats: st }, { silent: true }); })
-      .catch(() => {});
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cliente?.id]);
-
-  const toCliente = r => ({ id: r.id, nombre: r.nombre, cumple_hoy: !!r.cumple_hoy, stats: r.stats || null, nuevo: !!r.nuevo });
-
-  async function buscar() {
-    if (busy) return;
-    setErr('');
-    const d = normalizeDoc(doc);
-    if (!d) { setErr('Escribe un celular (9 dígitos, empieza con 9) o un DNI (8 dígitos).'); return; }
-    setBusy(true);
-    try {
-      const r = await crmRpc('crm_identificar', { p_doc: d.valor });
-      if (r?.encontrado) { onSet(toCliente(r)); setDoc(''); setReg(null); }
-      else { setReg(d); setForm({ nombre: '', dia: '', mes: '', acepta: false, celular: '' }); }
-    } catch (e) { setErr(crmErrorMessage(e)); }
-    finally { setBusy(false); }
-  }
-
-  async function registrar() {
-    if (busy || !reg) return;
-    const nombre = form.nombre.trim().replace(/\s+/g, ' ');
-    if (!nombre) { setErr('Escribe el nombre del cliente.'); return; }
-    if (nombre.length > 80) { setErr('El nombre es demasiado largo.'); return; }
-    const dia = form.dia ? Number(form.dia) : null, mes = form.mes ? Number(form.mes) : null;
-    if ((dia && !mes) || (!dia && mes)) { setErr('Completa día y mes del cumpleaños (o deja ambos vacíos).'); return; }
-    setBusy(true); setErr('');
-    try {
-      const r = await crmRpc('crm_identificar', {
-        p_doc: reg.valor, p_nombre: nombre, p_acepta: !!form.acepta, p_cumple_dia: dia, p_cumple_mes: mes,
-        p_celular_extra: reg.tipo === 'dni' ? (form.celular || null) : null, p_creado_por: waiterName || null,
-      });
-      if (r?.encontrado) { onSet(toCliente(r)); setReg(null); setDoc(''); }
-    } catch (e) { setErr(crmErrorMessage(e)); }
-    finally { setBusy(false); }
-  }
-
-  const st = cliente?.stats || null;
-  const productos = st ? premioProductsM(catalog, st.premio_categoria) : [];
-  const inp = { width:'100%', boxSizing:'border-box', background:'var(--ink3)', border:'1px solid var(--line2)', borderRadius:10, padding:'11px 12px', color:'var(--snow)', fontSize:15, outline:'none' };
-  const btnS = { padding:'11px 12px', borderRadius:10, border:'1px solid var(--line2)', background:'var(--ink3)', color:'var(--mist)', fontSize:13, fontWeight:800, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', gap:6 };
-
-  return (
-    <div className="ticket-modal" onClick={onClose} style={{ zIndex: 950 }}>
-      <div className="ticket-box" onClick={e=>e.stopPropagation()} style={{ maxHeight:'calc(100vh - 32px)', overflowY:'auto' }}>
-        <div style={{fontFamily:'var(--display)',fontSize:20,color:'var(--amber)',marginBottom:4,display:'flex',alignItems:'center',gap:7}}>
-          <UserRound size={18}/> Cliente
-        </div>
-        <div style={{fontSize:11,color:'var(--mist)',marginBottom:12}}>Opcional: suma visitas para su premio de fidelidad.</div>
-
-        {cliente ? (
-          <div style={{ background:'var(--ink3)', border:'1px solid var(--line2)', borderRadius:12, padding:'12px 14px', marginBottom:12 }}>
-            <div style={{ fontSize:17, fontWeight:800, color:'var(--snow)' }}>
-              ¡Hola, {cliente.nombre}! {cliente.cumple_hoy && <span style={{color:'#DB2777'}}>🎂 ¡Feliz cumpleaños!</span>}
-            </div>
-            {st && (
-              <div style={{ fontSize:13, color:'var(--mist)', marginTop:4 }}>
-                {cliente.nuevo ? 'Cliente nuevo · ' : ''}Visita {st.visita_actual} de {st.meta}
-                {st.premio_disponible && <div style={{ marginTop:6, fontWeight:800, color:'#16A34A' }}><Gift size={13} style={{verticalAlign:-2}}/> ¡Hoy le toca: {st.premio_texto}!</div>}
-                {st.aviso && <div style={{ marginTop:6, fontWeight:800, color:'#DC2626' }}><AlertTriangle size={13} style={{verticalAlign:-2}}/> {st.aviso}</div>}
-              </div>
-            )}
-            {st?.premio_disponible && (
-              hasOrder ? (
-                <button onClick={() => setPickPremio(v => !v)} style={{ ...btnS, width:'100%', marginTop:10, background:'#16A34A', color:'#fff', border:'none' }}>
-                  <Gift size={14}/> Canjear {st.premio_texto}
-                </button>
-              ) : (
-                <div style={{ fontSize:11.5, color:'#D97706', marginTop:8 }}>Envía primero el pedido a cocina; luego canjea el premio aquí.</div>
-              )
-            )}
-            {pickPremio && (
-              <div style={{ marginTop:8 }}>
-                {productos.length === 0
-                  ? <div style={{ fontSize:12, color:'#D97706' }}>No hay productos disponibles en “{st.premio_categoria}”.</div>
-                  : productos.map(pr => (
-                    <button key={pr.id} disabled={busy} onClick={async () => { setBusy(true); try { await onCanjear(pr); setPickPremio(false); } finally { setBusy(false); } }}
-                      style={{ ...btnS, width:'100%', marginBottom:6, justifyContent:'flex-start', color:'var(--snow)' }}>{pr.name}</button>
-                  ))}
-              </div>
-            )}
-            <button onClick={() => onSet(null)} style={{ ...btnS, width:'100%', marginTop:10, color:'#DC2626' }}><X size={14}/> Quitar cliente de la mesa</button>
-          </div>
-        ) : (
-          <>
-            <div style={{ display:'flex', gap:8, marginBottom:8 }}>
-              <input value={doc} onChange={e => { setDoc(e.target.value); setErr(''); setReg(null); }}
-                onKeyDown={e => { if (e.key === 'Enter') buscar(); }}
-                inputMode="numeric" maxLength={15} placeholder="Celular o DNI" style={{ ...inp, flex:1 }} autoFocus />
-              <button onClick={buscar} disabled={busy || !doc.trim()} style={{ ...btnS, background:'var(--amber)', color:'#fff', border:'none' }}>
-                {busy && !reg ? <Loader2 size={14} style={{animation:'spin .8s linear infinite'}}/> : 'Buscar'}
-              </button>
-            </div>
-            {reg && (
-              <div style={{ border:'1px dashed var(--line2)', borderRadius:12, padding:'10px 12px', marginBottom:8, display:'flex', flexDirection:'column', gap:8 }}>
-                <div style={{ fontSize:12, color:'var(--mist)' }}>No está registrado. Registro rápido ({reg.tipo === 'dni' ? 'DNI' : 'celular'} {reg.valor}):</div>
-                <input value={form.nombre} maxLength={80} placeholder="Nombre" onChange={e => setForm(f => ({ ...f, nombre: e.target.value }))} style={inp} />
-                {reg.tipo === 'dni' && <input value={form.celular} maxLength={15} inputMode="numeric" placeholder="Celular (opcional)" onChange={e => setForm(f => ({ ...f, celular: e.target.value }))} style={inp} />}
-                <div style={{ display:'flex', gap:6, alignItems:'center' }}>
-                  <span style={{ fontSize:12, color:'var(--fog)' }}>Cumpleaños:</span>
-                  <select value={form.dia} onChange={e => setForm(f => ({ ...f, dia: e.target.value }))} style={{ ...inp, width:80, padding:'8px' }}>
-                    <option value="">Día</option>{Array.from({length:31},(_,i)=>i+1).map(n => <option key={n} value={n}>{n}</option>)}
-                  </select>
-                  <select value={form.mes} onChange={e => setForm(f => ({ ...f, mes: e.target.value }))} style={{ ...inp, width:96, padding:'8px' }}>
-                    <option value="">Mes</option>{MESES_CORTOS.map((m,i) => <option key={m} value={i+1}>{m}</option>)}
-                  </select>
-                </div>
-                <label style={{ display:'flex', gap:8, alignItems:'flex-start', fontSize:12, color:'var(--mist)', lineHeight:1.4 }}>
-                  <input type="checkbox" checked={form.acepta} onChange={e => setForm(f => ({ ...f, acepta: e.target.checked }))} style={{ marginTop:3 }} />
-                  Acepta recibir promociones y saludos por WhatsApp.
-                </label>
-                <button onClick={registrar} disabled={busy} style={{ ...btnS, background:'var(--amber)', color:'#fff', border:'none' }}>
-                  {busy ? <Loader2 size={14} style={{animation:'spin .8s linear infinite'}}/> : <UserPlus size={14}/>} Registrar y ligar a la mesa
-                </button>
-              </div>
-            )}
-          </>
-        )}
-        {err && <div style={{ fontSize:12, color:'#DC2626', marginBottom:8 }}>{err}</div>}
-        <button className="cm-btn secondary" onClick={onClose}>Cerrar</button>
-      </div>
-    </div>
-  );
-}
-
-function CartSheet({mesa,items,waiter,zone,btConnected,onClose,onQty,onNote,onSendKitchen,onPrintTicket,onCloseTable,existingOrderId,cajaAbierta=true,rounds=[],joinedTables=[],freeTables=[],onJoin,onUnjoin,packaging=null,cliente=null,onOpenCliente=null,descuento=null,onCupon=null,onQuitarCupon=null}) {
+function CartSheet({mesa,items,waiter,zone,btConnected,onClose,onQty,onNote,onSendKitchen,onPrintTicket,onCloseTable,existingOrderId,cajaAbierta=true,rounds=[],packaging=null,onPackaging}) {
   const [noteTarget,setNoteTarget] = useState(null);
-  const [showJoin,setShowJoin] = useState(false);
-  const [joinSel,setJoinSel] = useState([]);
-  const [joinBusy,setJoinBusy] = useState(false);
   const [showComanda,setShowComanda] = useState(false);
-  const packTotal = packaging && items.length ? packaging.total : 0;
-  const descTotal = descuento && items.length ? descuento.monto : 0;
-  const total = Math.round((itemsTotal(items) + packTotal - descTotal) * 100) / 100;
+  const platos  = itemsTotal(items);
+  const pkTot   = packaging ? packagingTotal(packaging.count, packaging.unit) : 0;
+  const total   = Math.round((platos + pkTot) * 100) / 100;
   const cartCount = items.reduce((s,i)=>s+i.qty,0);
   // Ítems (o cantidades) que aún no se han enviado a cocina — solo estos
   // viajan en la próxima comanda/ampliación.
@@ -2785,40 +2467,6 @@ function CartSheet({mesa,items,waiter,zone,btConnected,onClose,onQty,onNote,onSe
           <div className="sheet-waiter">
             <span style={{color:waiter.color}}>●</span> {waiter.name} · {zone} · {cartCount} ítem{cartCount!==1?'s':''}
           </div>
-          {onOpenCliente && (
-            <button onClick={onOpenCliente} style={{
-              marginTop:8, display:'inline-flex', alignItems:'center', gap:5, padding:'5px 11px', borderRadius:20,
-              border:`1px ${cliente ? 'solid' : 'dashed'} ${cliente?.stats?.premio_disponible ? '#16A34A' : 'var(--line2)'}`,
-              background: cliente ? 'rgba(217,119,6,.08)' : 'transparent', color: cliente ? 'var(--snow)' : 'var(--mist)',
-              fontSize:11.5, fontWeight:800, cursor:'pointer', maxWidth:'100%',
-            }}>
-              <UserRound size={12}/>
-              <span style={{ overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
-                {cliente ? `${cliente.nombre}${cliente.stats ? ` · visita ${cliente.stats.visita_actual}/${cliente.stats.meta}` : ''}` : 'Cliente (celular o DNI)'}
-              </span>
-              {cliente?.stats?.premio_disponible && <Gift size={12} style={{ color:'#16A34A' }}/>}
-              {cliente?.cumple_hoy && <span>🎂</span>}
-              {cliente?.stats?.aviso && <AlertTriangle size={12} style={{ color:'#DC2626' }}/>}
-            </button>
-          )}
-          {cliente?.stats?.aviso && (
-            <div style={{ marginTop:6, fontSize:11.5, fontWeight:800, color:'#DC2626', display:'flex', alignItems:'center', gap:5 }}>
-              <AlertTriangle size={12}/> {cliente.stats.aviso}
-            </div>
-          )}
-          {/* Cupón de descuento — con el pedido ya enviado a cocina */}
-          {onCupon && existingOrderId && (
-            descuento && descuento.monto > 0 ? (
-              <div style={{ marginTop:8, display:'inline-flex', alignItems:'center', gap:6, padding:'4px 6px 4px 10px', borderRadius:20, border:'1px solid #16A34A', color:'#16A34A', fontSize:11.5, fontWeight:800 }}>
-                🎟 {descuento.label}: −{fmtS(descuento.monto)}
-                <span onClick={onQuitarCupon} title="Quitar descuento" style={{ cursor:'pointer', display:'inline-flex', padding:2 }}><X size={12}/></span>
-              </div>
-            ) : (
-              <button onClick={onCupon} style={{ marginTop:8, marginLeft:6, display:'inline-flex', alignItems:'center', gap:5, padding:'5px 11px', borderRadius:20, border:'1px dashed var(--line2)', background:'transparent', color:'var(--mist)', fontSize:11.5, fontWeight:800, cursor:'pointer' }}>
-                🎟 Cupón
-              </button>
-            )
-          )}
           {/* Indicativo de rondas — permite ver de un vistazo qué ya está
               Listo y qué sigue en cocina, sin perder el historial. */}
           {rounds.length > 0 && (
@@ -2827,89 +2475,14 @@ function CartSheet({mesa,items,waiter,zone,btConnected,onClose,onQty,onNote,onSe
                 <div key={r.n} style={{
                   fontSize:10, fontWeight:800, padding:'3px 9px', borderRadius:20,
                   color:ROUND_COLOR[r.status]||'#666',
-                  background:'var(--ink2)', border:`1px solid ${ROUND_COLOR[r.status]||'#ccc'}55`,
+                  background:'#fff', border:`1px solid ${ROUND_COLOR[r.status]||'#ccc'}55`,
                 }}>
                   Ronda {r.n} · {ROUND_LABEL[r.status]||r.status}
                 </div>
               ))}
             </div>
           )}
-          {/* Unir mesas — solo cuando el pedido ya existe (mesa ocupada) */}
-          {onJoin && (existingOrderId || joinedTables.length > 0) && (
-            <div style={{display:'flex', flexWrap:'wrap', alignItems:'center', gap:6, marginTop:8}}>
-              {joinedTables.map(n => (
-                <span key={n} style={{
-                  fontSize:10, fontWeight:800, padding:'3px 6px 3px 9px', borderRadius:20,
-                  color:'var(--amber)', border:'1px solid rgba(217,119,6,.4)', background:'rgba(217,119,6,.08)',
-                  display:'inline-flex', alignItems:'center', gap:4,
-                }}>
-                  <Link2 size={11}/> Mesa {n}
-                  <span title={`Separar Mesa ${n}`} onClick={() => { if (window.confirm(`¿Separar la Mesa ${n}? Quedará libre.`)) onUnjoin(n); }}
-                    style={{cursor:'pointer', display:'inline-flex', padding:2}}><X size={11}/></span>
-                </span>
-              ))}
-              <button onClick={() => { setJoinSel([]); setShowJoin(true); }} style={{
-                fontSize:10.5, fontWeight:800, padding:'4px 10px', borderRadius:20, cursor:'pointer',
-                border:'1px dashed var(--line2)', background:'transparent', color:'var(--mist)',
-                display:'inline-flex', alignItems:'center', gap:4,
-              }}><Link2 size={11}/> Unir mesas</button>
-              {joinedTables.length > 1 && (
-                <button onClick={() => { if (window.confirm('¿Separar todas las mesas unidas? Quedarán libres.')) onUnjoin(null); }} style={{
-                  fontSize:10.5, fontWeight:800, padding:'4px 10px', borderRadius:20, cursor:'pointer',
-                  border:'1px solid var(--line2)', background:'transparent', color:'#DC2626',
-                  display:'inline-flex', alignItems:'center', gap:4,
-                }}><Unlink size={11}/> Separar todas</button>
-              )}
-            </div>
-          )}
         </div>
-
-        {showJoin && (
-          <div style={{padding:'10px 16px', borderBottom:'1px solid var(--line2)', background:'var(--ink3)'}}>
-            <div style={{fontSize:12, fontWeight:800, color:'var(--snow)', marginBottom:4}}>Unir a la Mesa {mesa}</div>
-            <div style={{fontSize:10.5, color:'var(--fog)', marginBottom:8, lineHeight:1.4}}>
-              Elige mesas LIBRES. Quedarán ocupadas y su consumo va en la cuenta de la Mesa {mesa}. Al cobrar, se liberan todas.
-            </div>
-            {freeTables.length === 0
-              ? <div style={{fontSize:11, color:'var(--fog)', marginBottom:8}}>No hay mesas libres.</div>
-              : (
-                <div style={{display:'flex', flexWrap:'wrap', gap:6, marginBottom:10, maxHeight:120, overflowY:'auto'}}>
-                  {freeTables.map(n => {
-                    const on = joinSel.includes(n);
-                    return (
-                      <span key={n} onClick={() => setJoinSel(sel => on ? sel.filter(x => x !== n) : (sel.length >= 10 ? sel : [...sel, n]))} style={{
-                        minWidth:38, textAlign:'center', fontSize:12, fontWeight:800, padding:'6px 8px', borderRadius:8, cursor:'pointer',
-                        border:`1px solid ${on ? 'var(--amber)' : 'var(--line2)'}`,
-                        background: on ? 'rgba(217,119,6,.16)' : 'var(--ink2)', color: on ? 'var(--amber)' : 'var(--mist)',
-                      }}>{n}</span>
-                    );
-                  })}
-                </div>
-              )}
-            <div style={{display:'flex', gap:8}}>
-              <button onClick={() => setShowJoin(false)} disabled={joinBusy} style={{
-                flex:1, padding:'8px', borderRadius:8, border:'1px solid var(--line2)', background:'var(--ink2)',
-                color:'var(--mist)', fontSize:12, fontWeight:800, cursor:'pointer',
-              }}>Cancelar</button>
-              <button
-                disabled={joinBusy || joinSel.length === 0}
-                onClick={async () => {
-                  setJoinBusy(true);
-                  const ok = await onJoin(joinSel);
-                  setJoinBusy(false);
-                  if (ok) setShowJoin(false);
-                }}
-                style={{
-                  flex:2, padding:'8px', borderRadius:8, border:'none', fontSize:12, fontWeight:800,
-                  background:'linear-gradient(135deg, #D97706, #B45309)', color:'#fff',
-                  cursor: (joinBusy || joinSel.length === 0) ? 'not-allowed' : 'pointer',
-                  opacity: (joinBusy || joinSel.length === 0) ? .6 : 1,
-                  display:'flex', alignItems:'center', justifyContent:'center', gap:6,
-                }}
-              >{joinBusy ? <Loader2 size={13} style={{animation:'spin .8s linear infinite'}}/> : <Link2 size={13}/>} Unir {joinSel.length ? `(${joinSel.length})` : ''}</button>
-            </div>
-          </div>
-        )}
 
         <div className="sheet-body">
           {items.length === 0 ? (
@@ -2918,12 +2491,12 @@ function CartSheet({mesa,items,waiter,zone,btConnected,onClose,onQty,onNote,onSe
               <p>Agrega productos desde el menú</p>
             </div>
           ) : items.map(it => (
-            <div key={lineIdFromLine(it)} className="cart-item">
+            <div key={it.id} className="cart-item">
               <div className="ci-left">
                 <div className="ci-qty-controls">
-                  <div className="ci-btn minus" onClick={()=>onQty(lineIdFromLine(it),-1)}>−</div>
+                  <div className="ci-btn minus" onClick={()=>onQty(it.id,-1)}>−</div>
                   <div className="ci-qty">{it.qty}</div>
-                  <div className="ci-btn plus"  onClick={()=>onQty(lineIdFromLine(it),+1)}>+</div>
+                  <div className="ci-btn plus"  onClick={()=>onQty(it.id,+1)}>+</div>
                 </div>
               </div>
               <div className="ci-info">
@@ -2931,8 +2504,8 @@ function CartSheet({mesa,items,waiter,zone,btConnected,onClose,onQty,onNote,onSe
                   {it.name}
                   {isModification && (it.qty - (it.sentQty||0)) > 0 && (
                     <span style={{
-                      marginLeft:6, fontSize:9, fontWeight:800, color:'#f5a623',
-                      border:'1px solid rgba(245,166,35,0.5)', borderRadius:20,
+                      marginLeft:6, fontSize:9, fontWeight:800, color:'var(--amber)',
+                      border:'1px solid rgba(184,137,46,0.5)', borderRadius:20,
                       padding:'1px 6px', verticalAlign:'middle',
                     }}>
                       +{it.qty - (it.sentQty||0)} NUEVO
@@ -2963,34 +2536,30 @@ function CartSheet({mesa,items,waiter,zone,btConnected,onClose,onQty,onNote,onSe
         </div>
 
         <div className="sheet-foot">
-          {/* Envases descartables para llevar (precio fijo; no usan stock) */}
-          {packaging && items.length > 0 && (packaging.enabled || packaging.count > 0) && (
-            <div className="pack-box" style={{display:'flex',alignItems:'center',gap:10,padding:'8px 2px 10px',marginBottom:6,borderBottom:'1px dashed var(--line2)'}}>
-              <ShoppingBag size={18} style={{color:'var(--amber)',flexShrink:0}}/>
+          {packaging && items.length > 0 && (
+            <div style={{display:'flex',alignItems:'center',gap:8,padding:'8px 10px',marginBottom:8,borderRadius:10,
+              border:`1px dashed ${packaging.count > 0 ? '#7C3AED' : 'var(--line2)'}`,
+              background: packaging.count > 0 ? 'rgba(124,58,237,.08)' : 'transparent'}}>
               <div style={{flex:1,minWidth:0}}>
-                <div style={{fontSize:12.5,fontWeight:800,color:'var(--snow)'}}>Envases para llevar</div>
-                <div style={{fontSize:10.5,color:'var(--fog)'}}>
-                  {fmtS(packaging.unit)} c/u{packaging.count > 0 ? ` · ${fmtS(packaging.total)}` : ''}
-                </div>
+                <div style={{fontSize:13,fontWeight:800,color:'var(--snow)'}}>🥡 Envases para llevar</div>
+                <div style={{fontSize:11,color:'var(--fog)'}}>{packaging.count} × {fmt(packaging.unit)} = <strong style={{color: packaging.count > 0 ? '#7C3AED' : 'var(--fog)'}}>{fmt(pkTot)}</strong></div>
               </div>
-              <div className="ci-qty-controls">
-                <div className="ci-btn minus" onClick={()=>{ if (packaging.count > 0) packaging.onChange(-1); }}
-                  style={packaging.count <= 0 ? {opacity:.4,pointerEvents:'none'} : undefined}>−</div>
-                <div className="ci-qty">{packaging.count}</div>
-                <div className="ci-btn plus" onClick={()=>{ if (packaging.enabled && packaging.count < PACKAGING_MAX) packaging.onChange(1); }}
-                  style={(!packaging.enabled || packaging.count >= PACKAGING_MAX) ? {opacity:.4,pointerEvents:'none'} : undefined}>+</div>
-              </div>
-            </div>
-          )}
-          {descTotal > 0 && (
-            <div style={{ display:'flex', justifyContent:'space-between', fontSize:12, fontWeight:800, color:'#16A34A', marginBottom:6 }}>
-              <span>{descuento.label}</span><span>−{fmtS(descTotal)}</span>
+              <button aria-label="Quitar un envase" disabled={packaging.count <= 0}
+                onClick={()=>onPackaging && onPackaging(packaging.count - 1)}
+                style={{width:36,height:36,borderRadius:10,border:'1px solid var(--line2)',background:'var(--ink2)',color:'#DC2626',fontSize:20,fontWeight:900,cursor:'pointer',opacity: packaging.count <= 0 ? .4 : 1}}>−</button>
+              <span style={{minWidth:22,textAlign:'center',fontSize:16,fontWeight:900,color:'var(--amber)'}}>{packaging.count}</span>
+              <button aria-label="Agregar un envase"
+                onClick={()=>onPackaging && onPackaging(packaging.count + 1)}
+                style={{width:36,height:36,borderRadius:10,border:'1px solid var(--line2)',background:'var(--ink2)',color:'#16A34A',fontSize:20,fontWeight:900,cursor:'pointer'}}>+</button>
             </div>
           )}
           <div className="total-row">
             <div>
               <div className="total-label">Total</div>
-              <div className="total-items">{items.reduce((s,i)=>s+i.qty,0)} ítems{packaging && packaging.count > 0 && items.length ? ` + ${packaging.count} envase${packaging.count !== 1 ? 's' : ''}` : ''} · IGV incl.</div>
+              <div className="total-items">
+                {items.reduce((s,i)=>s+i.qty,0)} ítems · IGV incl.
+                {pkTot > 0 && <> · platos {fmt(platos)} + envases {fmt(pkTot)}</>}
+              </div>
             </div>
             <div className="total-amount">{fmt(total)}</div>
           </div>
@@ -3030,7 +2599,7 @@ function CartSheet({mesa,items,waiter,zone,btConnected,onClose,onQty,onNote,onSe
       {noteTarget && (
         <NoteModal
           item={noteTarget}
-          onSave={note=>{ onNote(lineIdFromLine(noteTarget), note); setNoteTarget(null); }}
+          onSave={note=>{ onNote(noteTarget.id, note); setNoteTarget(null); }}
           onClose={()=>setNoteTarget(null)}
         />
       )}
@@ -3076,7 +2645,7 @@ function MesasScreen({tables,waiter,onSelectTable,selectedTable,orderStatuses}) 
     <div className="screen anim-fadeUp">
       {/* Waiter stats bar */}
       <div className="waiter-bar">
-        <div className="waiter-bar-avatar av-adapt" style={{background:waiter.bg,color:waiter.color}}>
+        <div className="waiter-bar-avatar" style={{background:waiter.bg,color:waiter.color}}>
           {waiter.initial}
         </div>
         <div className="waiter-bar-info">
@@ -3104,23 +2673,8 @@ function MesasScreen({tables,waiter,onSelectTable,selectedTable,orderStatuses}) 
               if (!t) return null;
               const isSelected = selectedTable===tid;
               const isMine = t.waiterId===waiter.id;
-              // Unir mesas: esta mesa está unida a otra / o tiene mesas unidas
-              const joinedChildren = tables.filter(x => x.joinedTo === tid).map(x => x.id);
-              if (t.joinedTo) {
-                const pt = tables.find(x => x.id === t.joinedTo);
-                const pMine = pt && pt.waiterId === waiter.id;
-                return (
-                  <div key={tid} className={`tbl ${pMine ? 'mine' : 'occupied'}`} onClick={()=>onSelectTable(tid)} style={{borderStyle:'dashed'}}>
-                    <div className="tbl-num">{tid}</div>
-                    <div className={`tbl-status ${pMine ? 'mine' : 'busy'}`} style={{display:'flex',alignItems:'center',gap:3}}>
-                      <Link2 size={11}/> Con Mesa {t.joinedTo}
-                    </div>
-                    <div className="tbl-detail" style={{color:'var(--mist)'}}>Cuenta en Mesa {t.joinedTo}</div>
-                  </div>
-                );
-              }
               const tw = waiterInfoOf(t);
-              const tTotal = tableGrandTotal(t);
+              const tTotal = t.items.reduce((s,i)=>s+i.price*i.qty,0);
               const tItems = t.items.reduce((s,i)=>s+i.qty,0);
               // Urgencia por tiempo: warn ≥25min, alert ≥45min (solo mis mesas)
               const elMin = isMine && t.occupied && t.openAt ? Math.floor((Date.now()-t.openAt)/60000) : 0;
@@ -3139,13 +2693,8 @@ function MesasScreen({tables,waiter,onSelectTable,selectedTable,orderStatuses}) 
                   )}
                   <div className="tbl-num">{tid}</div>
                   <div className={`tbl-status ${t.occupied?(isMine?'mine':'busy'):'free'}`}>
-                    {t.occupied ? (isMine ? '● Mía' : `● ${tw?.name || 'Ocupada'}`) : '○ Libre'}
+                    {t.unidaA ? `↪ Unida a ${t.unidaA}` : t.occupied ? (isMine ? '● Mía' : `● ${tw?.name || 'Ocupada'}`) : '○ Libre'}
                   </div>
-                  {joinedChildren.length > 0 && (
-                    <div className="tbl-detail" style={{display:'flex',alignItems:'center',gap:3,fontWeight:800}}>
-                      <Link2 size={11}/> + Mesa {joinedChildren.join(', ')}
-                    </div>
-                  )}
                   {t.occupied && (
                     <>
                       {isMine
@@ -3156,9 +2705,9 @@ function MesasScreen({tables,waiter,onSelectTable,selectedTable,orderStatuses}) 
                       {/* Badge de estado del pedido en cocina */}
                       {isMine && ordSt && (ordSt==='preparing'||ordSt==='ready') && (
                         <div className="ord-status-badge" style={{
-                          background: ordSt==='ready'?'rgba(46,204,113,0.2)':'rgba(255,107,53,0.2)',
+                          background: ordSt==='ready'?'rgba(46,204,113,0.2)':'rgba(184,137,46,0.2)',
                           color:      ordSt==='ready'?'var(--emerald)':'var(--flame)',
-                          border:     `1px solid ${ordSt==='ready'?'rgba(46,204,113,0.3)':'rgba(255,107,53,0.3)'}`,
+                          border:     `1px solid ${ordSt==='ready'?'rgba(46,204,113,0.3)':'rgba(184,137,46,0.3)'}`,
                           display:'flex', alignItems:'center', gap:3,
                         }}>
                           {ordSt==='ready' ? <><CheckCircle2 size={11}/> LISTO</> : <><Flame size={11}/> PREP.</>}
@@ -3193,8 +2742,8 @@ function combineMenu(invMap, customItems) {
       const ov = im[m.id];
       if (ov && ov.hidden) return null; // "eliminado" desde Stock
       return ov
-        ? { ...m, price: ov.price ?? m.price, img: ov.img || m.img, available: ov.available !== false, stock: ov.stock ?? null }
-        : { ...m, available: true, stock: null };
+        ? { ...m, price: ov.price ?? m.price, img: ov.img || m.img, available: ov.available !== false }
+        : { ...m, available: true };
     })
     .filter(Boolean);
 
@@ -3202,17 +2751,17 @@ function combineMenu(invMap, customItems) {
     id: ci.id, cat: ci.cat, name: ci.name, price: ci.price,
     img: ci.img || IMG_PLACEHOLDER, portionTag: null, portionDesc: ci.description || '',
     available: ci.available !== false,
-    stock: ci.stock ?? null,
-    variants: Array.isArray(ci.variants) ? ci.variants : [],
+    variants: ci.variants || null, // tamaños (Fuente P./M./G.) — ver src/utils/variants.js
   }));
 
   return [...staticItems, ...custom];
 }
 
-function MenuScreen({selectedTable,tables,waiter,onAddItem,invMap,customItems,onScanOrder}) {
+function MenuScreen({selectedTable,tables,waiter,onAddItem,invMap,customItems,onScanOrder,onJoinTables}) {
   const [cat,setCat] = useState('Todos');
   const [q,setQ] = useState('');
-  const [sizeFor,setSizeFor] = useState(null); // plato con tamaños esperando que se elija uno
+  // Plato con tamaños (Fuente P./M./G.) cuyo selector está abierto
+  const [sizeFor,setSizeFor] = useState(null);
 
   const allItems = useMemo(()=>combineMenu(invMap, customItems),[invMap,customItems]);
 
@@ -3238,20 +2787,43 @@ function MenuScreen({selectedTable,tables,waiter,onAddItem,invMap,customItems,on
   return (
     <div className="screen anim-fadeUp" style={{display:'flex',flexDirection:'column',overflow:'hidden'}}>
       {/* Selected table bar */}
-      <div className="menu-tablebar">
-        <div className="menu-tablebar-info">
-          <div className="menu-tablebar-mesa">Mesa {selectedTable}</div>
-          <div className="menu-tablebar-sub">{zone} · {waiter.name}</div>
+      <div style={{
+        background:'var(--ink2)',borderBottom:'1px solid var(--line)',
+        padding:'10px 12px 10px 14px',display:'flex',alignItems:'center',gap:8,flexShrink:0
+      }}>
+        <div style={{display:'flex',flexDirection:'column',flex:1,minWidth:0}}>
+          <div style={{fontSize:16,fontWeight:600,color:'var(--snow)',whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>
+            Mesa {selectedTable}{(() => { const u = tables.filter(t => t.unidaA === selectedTable).map(t => t.id); return u.length ? ` +${u.join(' +')}` : ''; })()}
+          </div>
+          <div style={{fontSize:12,color:'var(--mist)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{zone} · {waiter.name}</div>
         </div>
+        {onJoinTables && (
+          <button
+            type="button"
+            onClick={onJoinTables}
+            title="Unir mesas para un grupo grande (una sola cuenta)"
+            style={{
+              display:'inline-flex',alignItems:'center',gap:4,flexShrink:0,
+              minHeight:38,padding:'0 11px',borderRadius:10,cursor:'pointer',
+              border:'1px solid var(--line2)',background:'var(--ink2)',
+              color:'var(--snow)',fontSize:13,fontWeight:500,
+            }}
+          >Unir</button>
+        )}
         {onScanOrder && (
           <button
             type="button"
-            className="btn-outline"
             onClick={onScanOrder}
             title="Escanear el QR del pedido del cliente (carta digital)"
-          ><ScanLine size={16} strokeWidth={1.8}/> Escanear</button>
+            style={{
+              display:'inline-flex',alignItems:'center',gap:5,flexShrink:0,
+              minHeight:38,padding:'0 11px',borderRadius:10,cursor:'pointer',
+              border:'1px solid var(--line2)',background:'var(--ink2)',
+              color:'var(--snow)',fontSize:13,fontWeight:500,
+            }}
+          ><ScanLine size={15}/> Escanear</button>
         )}
-        <div className="menu-tablebar-total">
+        <div style={{fontSize:14,color:'var(--snow)',fontWeight:600,flexShrink:0}}>
           {fmt((tables.find(t=>t.id===selectedTable)?.items||[]).reduce((s,i)=>s+i.price*i.qty,0))}
         </div>
       </div>
@@ -3297,11 +2869,7 @@ function MenuScreen({selectedTable,tables,waiter,onAddItem,invMap,customItems,on
               <div
                 key={item.id}
                 className={`menu-item${disabled ? ' menu-item-disabled' : ''}`}
-                onClick={()=>{
-                  if (disabled) return;
-                  if (hasVariants(item)) setSizeFor(item);        // elegir Fuente P./M./G.
-                  else onAddItem(applyVariant(item, null));
-                }}
+                onClick={()=>{ if(disabled) return; if(hasVariants(item)) setSizeFor(item.id); else onAddItem(item); }}
               >
                 <div className="mi-emoji-wrap">
                   <img
@@ -3318,16 +2886,7 @@ function MenuScreen({selectedTable,tables,waiter,onAddItem,invMap,customItems,on
                   <div className="mi-cat">{item.cat}</div>
                 </div>
                 <div className="mi-right">
-                  <div className="mi-price">
-                    {(() => {
-                      if (!hasVariants(item)) return fmt(item.price);
-                      // Rango de precios por tamaño: "S/ 25.00 – S/ 35.00"
-                      const vs = normalizeVariants(item.variants);
-                      const lo = minVariantPrice(item.variants, item.price);
-                      const hi = vs.length ? Math.max(...vs.map(v => v.price)) : lo;
-                      return hi > lo ? <>{fmt(lo)} – {fmt(hi)}</> : fmt(lo);
-                    })()}
-                  </div>
+                  <div className="mi-price" style={hasVariants(item) ? {fontSize:12} : undefined}>{priceLabel(item, fmt)}</div>
                   <div className="mi-add">{disabled ? <X size={16} strokeWidth={3}/> : <Plus size={18} strokeWidth={3}/>}</div>
                 </div>
               </div>
@@ -3337,56 +2896,40 @@ function MenuScreen({selectedTable,tables,waiter,onAddItem,invMap,customItems,on
         </div>
         )}
       </div>
-
-      {sizeFor && (
-        <SizePickerSheet
-          item={sizeFor}
-          onClose={()=>setSizeFor(null)}
-          onPick={v=>{ onAddItem(applyVariant(sizeFor, v)); setSizeFor(null); }}
-        />
-      )}
-    </div>
-  );
-}
-
-/* ══════════════════════════════════════════════
-   SELECTOR DE TAMAÑO (Fuente P. / M. / G.)
-══════════════════════════════════════════════ */
-function SizePickerSheet({ item, onPick, onClose }) {
-  useEffect(() => {
-    const onKey = e => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
-  return (
-    <div onClick={onClose} style={{
-      position:'fixed', inset:0, zIndex:930, display:'flex', alignItems:'flex-end', justifyContent:'center',
-      background:'rgba(0,0,0,.6)', animation:'fadeIn .15s ease',
-    }}>
-      <div onClick={e=>e.stopPropagation()} role="dialog" aria-modal="true" aria-label={`Tamaño de ${item.name}`} style={{
-        width:'100%', maxWidth:480, background:'var(--ink2)', borderTop:'1px solid var(--line2)',
-        borderRadius:'18px 18px 0 0', padding:'16px 16px calc(16px + env(safe-area-inset-bottom))',
-      }}>
-        <div style={{fontSize:16,fontWeight:800,color:'var(--snow)'}}>{item.name}</div>
-        <div style={{fontSize:12,color:'var(--fog)',margin:'2px 0 12px'}}>Elige el tamaño</div>
-        <div style={{display:'flex',flexDirection:'column',gap:8}}>
-          {item.variants.map(v => (
-            <button key={v.key} onClick={()=>onPick(v)} style={{
-              display:'flex', alignItems:'center', justifyContent:'space-between', gap:10,
-              padding:'14px 16px', borderRadius:12, cursor:'pointer',
-              border:'1px solid var(--line2)', background:'var(--ink3)', color:'var(--snow)',
-              fontSize:15, fontWeight:700,
-            }}>
-              <span>{v.label}</span>
-              <span style={{color:'var(--amber)'}}>{fmt(v.price)}</span>
-            </button>
-          ))}
-        </div>
-        <button onClick={onClose} style={{
-          marginTop:10, width:'100%', padding:'12px', borderRadius:12, cursor:'pointer',
-          border:'1px solid var(--line2)', background:'transparent', color:'var(--fog)', fontSize:13, fontWeight:700,
-        }}>Cancelar</button>
-      </div>
+      {(() => {
+        const it = sizeFor ? allItems.find(x => x.id === sizeFor) : null;
+        if (!it || !hasVariants(it)) return null;
+        const tItems = tables.find(t=>t.id===selectedTable)?.items || [];
+        return (
+          <>
+            <div className="sheet-backdrop" onClick={()=>setSizeFor(null)}/>
+            <div className="cart-sheet" role="dialog" aria-modal="true" aria-label={`Tamaño de ${it.name}`}>
+              <div className="sheet-handle"/>
+              <div style={{padding:'14px 16px 6px'}}>
+                <div style={{fontSize:16,fontWeight:800,color:'var(--snow)'}}>{it.name}</div>
+                <div style={{fontSize:12,color:'var(--fog)',marginTop:2}}>Elige el tamaño</div>
+              </div>
+              <div style={{padding:'8px 16px 22px',display:'flex',flexDirection:'column',gap:8}}>
+                {it.variants.map(v => {
+                  const inCart = tItems.find(i => i.id === variantLineId(it.id, v.k))?.qty || 0;
+                  return (
+                    <button key={v.k}
+                      onClick={()=>{ onAddItem(makeVariantItem(it, v)); setSizeFor(null); }}
+                      style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,
+                        padding:'14px 14px',borderRadius:12,cursor:'pointer',textAlign:'left',
+                        border:`1px solid ${inCart ? 'var(--amber)' : 'var(--line2)'}`,
+                        background:'var(--ink2)',color:'var(--snow)',fontSize:15,fontWeight:700}}>
+                      <span>{v.label}{inCart>0 && <span style={{fontSize:11,color:'var(--amber)',marginLeft:6}}>×{inCart} en la mesa</span>}</span>
+                      <span style={{color:'var(--amber)',fontWeight:800}}>{fmt(v.price)}</span>
+                    </button>
+                  );
+                })}
+                <button onClick={()=>setSizeFor(null)} style={{marginTop:4,padding:'12px',borderRadius:12,border:'1px solid var(--line2)',background:'transparent',color:'var(--fog)',fontSize:14,fontWeight:700,cursor:'pointer'}}>Cancelar</button>
+              </div>
+            </div>
+          </>
+        );
+      })()}
     </div>
   );
 }
@@ -3394,8 +2937,115 @@ function SizePickerSheet({ item, onPick, onClose }) {
 /* ══════════════════════════════════════════════
    SCREEN: STATUS (mis mesas activas)
 ══════════════════════════════════════════════ */
+/* ══════════════════════════════════════════════
+   MODAL: UNIR MESAS (familias grandes)
+   ══════════════════════════════════════════════
+   La mesa seleccionada es la PRINCIPAL: ahí vive el pedido y la cuenta.
+   Las mesas unidas quedan ocupadas ("Unida a 5") para todos los meseros y
+   se liberan solas al cobrar la principal (migracion-mejoras-local.sql). */
+function JoinTablesModal({ principal, tables, waiter, onJoin, onSeparate, onClose }) {
+  const [sel, setSel]   = useState([]);
+  const [busy, setBusy] = useState(false);
+  const p = tables.find(t => t.id === principal);
+  const unidas = tables.filter(t => t.unidaA === principal).map(t => t.id).sort((a, b) => a - b);
+  const deOtro = p && p.occupied && p.waiterId && p.waiterId !== waiter.id;
+  const esUnida = !!(p && p.unidaA);
+  const libres = id => {
+    const t = tables.find(x => x.id === id);
+    return t && t.id !== principal && !t.occupied && !t.unidaA;
+  };
+  const toggle = id => setSel(prev => prev.includes(id) ? prev.filter(x => x !== id) : (prev.length >= 6 ? prev : [...prev, id]));
+  const confirmar = async () => {
+    if (busy || !sel.length) return;
+    setBusy(true);
+    const ok = await onJoin(sel);
+    setBusy(false);
+    if (ok) onClose();
+  };
+  const separar = async id => {
+    if (busy) return;
+    setBusy(true);
+    await onSeparate(id);
+    setBusy(false);
+  };
+  return (
+    <>
+      <div className="sheet-backdrop" onClick={() => !busy && onClose()}/>
+      <div className="cart-sheet" role="dialog" aria-modal="true" aria-label="Unir mesas">
+        <div className="sheet-handle"/>
+        <div style={{padding:'14px 16px 6px'}}>
+          <div style={{fontSize:16,fontWeight:800,color:'var(--snow)'}}>Unir mesas a la Mesa {principal}</div>
+          <div style={{fontSize:12,color:'var(--fog)',marginTop:2,lineHeight:1.5}}>
+            Una sola cuenta en la Mesa {principal}. Las mesas unidas se ven ocupadas para todos y se liberan solas al cobrar.
+          </div>
+        </div>
+        <div style={{padding:'6px 16px 18px',overflowY:'auto'}}>
+          {esUnida ? (
+            <div style={{fontSize:13,color:'#DC2626',fontWeight:700}}>Esta mesa ya está unida a la Mesa {p.unidaA}. Ábrela desde allí.</div>
+          ) : deOtro ? (
+            <div style={{fontSize:13,color:'#DC2626',fontWeight:700}}>Esta mesa la atiende otro mesero.</div>
+          ) : (
+            <>
+              {unidas.length > 0 && (
+                <div style={{marginBottom:12}}>
+                  <div style={{fontSize:11,fontWeight:800,color:'var(--fog)',letterSpacing:1,marginBottom:6}}>UNIDAS AHORA</div>
+                  <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
+                    {unidas.map(id => (
+                      <button key={id} disabled={busy} onClick={() => separar(id)}
+                        style={{padding:'8px 12px',borderRadius:10,border:'1px solid var(--line2)',background:'var(--ink2)',color:'var(--snow)',fontSize:13,fontWeight:700,cursor:'pointer'}}>
+                        Mesa {id} · <span style={{color:'#DC2626'}}>Separar</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div style={{fontSize:11,fontWeight:800,color:'var(--fog)',letterSpacing:1,marginBottom:6}}>MESAS LIBRES PARA UNIR (máx. 6)</div>
+              {ZONES.map(z => {
+                const ids = z.tables.filter(libres);
+                if (!ids.length) return null;
+                return (
+                  <div key={z.name} style={{marginBottom:10}}>
+                    <div style={{fontSize:11,color:'var(--mist)',marginBottom:4}}>{z.name}</div>
+                    <div style={{display:'flex',flexWrap:'wrap',gap:6}}>
+                      {ids.map(id => {
+                        const on = sel.includes(id);
+                        return (
+                          <button key={id} onClick={() => toggle(id)}
+                            style={{minWidth:52,padding:'10px 12px',borderRadius:10,cursor:'pointer',fontSize:14,fontWeight:800,
+                              border:`2px solid ${on ? 'var(--amber)' : 'var(--line2)'}`,
+                              background: on ? 'rgba(184,137,46,.15)' : 'var(--ink2)', color:'var(--snow)'}}>
+                            {on ? '✓ ' : ''}{id}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+              {!ZONES.some(z => z.tables.some(libres)) && (
+                <div style={{fontSize:13,color:'var(--fog)'}}>No hay mesas libres para unir.</div>
+              )}
+            </>
+          )}
+          <div style={{display:'flex',gap:8,marginTop:14}}>
+            <button onClick={onClose} disabled={busy}
+              style={{flex:1,padding:12,borderRadius:12,border:'1px solid var(--line2)',background:'transparent',color:'var(--fog)',fontSize:14,fontWeight:700,cursor:'pointer'}}>Cerrar</button>
+            {!esUnida && !deOtro && (
+              <button onClick={confirmar} disabled={busy || !sel.length}
+                style={{flex:2,padding:12,borderRadius:12,border:'none',fontSize:14,fontWeight:800,cursor: sel.length ? 'pointer' : 'not-allowed',
+                  background: sel.length ? 'var(--brand-ink)' : 'var(--ink3)', color: sel.length ? 'var(--on-brand)' : 'var(--fog)'}}>
+                {busy ? 'Uniendo…' : sel.length ? `Unir ${sel.length} mesa${sel.length > 1 ? 's' : ''}` : 'Elige mesas'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function StatusScreen({tables, waiter, ventasTurno, onGoToTable}) {
-  const allOcc = tables.filter(t=>t.occupied);
+  const allOcc = tables.filter(t=>t.occupied && !t.unidaA); // las mesas unidas van con su principal
   const mine   = allOcc.filter(t=>t.waiterId===waiter.id);
   const others = allOcc.filter(t=>t.waiterId!==waiter.id);
   const myTotal= mine.reduce((s,t)=>s+t.items.reduce((ss,i)=>ss+i.price*i.qty,0),0);
@@ -3406,43 +3056,67 @@ function StatusScreen({tables, waiter, ventasTurno, onGoToTable}) {
   // Métricas del turno — derivadas del estado elevado en App (sin fetch propio)
   const turnoTotalVentas    = (ventasTurno||[]).reduce((s,v) => s + (v.total||0), 0);
   const turnoMesasAtendidas = new Set((ventasTurno||[]).map(v => v.mesa_nro)).size;
-  // Totales por método — Efectivo y Yape siempre; Plin/Tarjeta solo si hubo cobros
-  const turnoPorMetodo      = PAYMENT_METHODS_M
-    .map(m => ({ ...m, total: (ventasTurno||[]).filter(v=>v.metodo_pago===m.key).reduce((s,v)=>s+(v.total||0),0) }))
-    .filter(m => m.total > 0 || m.key === 'efectivo' || m.key === 'yape');
+  const turnoMetodos        = resumenMetodosTurno(ventasTurno);
 
   return (
     <div className="screen anim-fadeUp">
       <div className="status-screen">
 
         {/* ── Panel de turno personal ── */}
-        <div className="card-soft">
-          <div className="card-title">Mi turno actual</div>
+        <div style={{
+          background:'var(--ink2)',
+          border:'1px solid var(--line)', borderRadius:'var(--r)',
+          padding:'14px', marginBottom:10,
+        }}>
+          <div style={{fontSize:15,fontWeight:600,color:'var(--snow)',marginBottom:10}}>
+            Mi turno actual
+          </div>
           <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8}}>
-            <div className="kpi-box">
-              <div className="kpi-val">{turnoMesasAtendidas}</div>
-              <div className="kpi-lbl">Mesas atendidas</div>
+            <div style={{textAlign:'center',background:'var(--ink3)',border:'1px solid var(--line)',borderRadius:'var(--r2)',padding:'10px 4px'}}>
+              <div style={{fontSize:20,fontWeight:600,color:'var(--snow)',lineHeight:1.1}}>
+                {turnoMesasAtendidas}
+              </div>
+              <div style={{fontSize:12,color:'var(--mist)',marginTop:4}}>
+                Mesas atendidas
+              </div>
             </div>
-            <div className="kpi-box">
-              <div className="kpi-val sm">{fmt(turnoTotalVentas)}</div>
-              <div className="kpi-lbl">Ventas del turno</div>
+            <div style={{textAlign:'center',background:'var(--ink3)',border:'1px solid var(--line)',borderRadius:'var(--r2)',padding:'10px 4px'}}>
+              <div style={{fontSize:16,fontWeight:600,color:'var(--snow)',lineHeight:1.1,marginTop:3}}>
+                {fmt(turnoTotalVentas)}
+              </div>
+              <div style={{fontSize:12,color:'var(--mist)',marginTop:4}}>
+                Ventas del turno
+              </div>
             </div>
-            <div className="kpi-box">
-              <div className="kpi-val">{mine.length}</div>
-              <div className="kpi-lbl">Mesas abiertas</div>
+            <div style={{textAlign:'center',background:'var(--ink3)',border:'1px solid var(--line)',borderRadius:'var(--r2)',padding:'10px 4px'}}>
+              <div style={{fontSize:20,fontWeight:600,color:'var(--snow)',lineHeight:1.1}}>
+                {mine.length}
+              </div>
+              <div style={{fontSize:12,color:'var(--mist)',marginTop:4}}>
+                Mesas abiertas
+              </div>
             </div>
           </div>
-          {/* Desglose por método de pago (Plin/Tarjeta solo si hubo cobros con ellos) */}
-          <div className="pay-grid" style={{marginTop:10,marginBottom:0}}>
-            {turnoPorMetodo.map(m => (
-              <div key={m.key} className="pay-card tight">
-                <PayIcon method={m.key} size={30}/>
-                <div style={{minWidth:0}}>
-                  <div className="pay-card-val">{fmt(m.total)}</div>
-                  <div className="pay-card-lbl">{m.label}</div>
+          {/* Desglose por método de pago */}
+          <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginTop:8}}>
+            {turnoMetodos.map(m => {
+              const Icon = PAYMENT_ICON_SVG[m.key] || Banknote;
+              return (
+                <div key={m.key} style={{
+                  display:'flex',alignItems:'center',gap:10,
+                  background:'var(--ink3)',border:'1px solid var(--line)',
+                  borderRadius:'var(--r2)',padding:'8px 10px',
+                }}>
+                  <Icon size={24} color="var(--snow)" />
+                  <div style={{minWidth:0}}>
+                    <div style={{fontSize:14,fontWeight:600,color:'var(--snow)'}}>
+                      {fmt(m.total)}
+                    </div>
+                    <div style={{fontSize:12,color:'var(--mist)'}}>{m.label}</div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
@@ -3461,7 +3135,7 @@ function StatusScreen({tables, waiter, ventasTurno, onGoToTable}) {
             <div className="status-card-lbl">Salón ocupado</div>
           </div>
           <div className="status-card">
-            <div className="status-card-val emerald">{Math.max(0, tables.length-allOcc.length)}</div>
+            <div className="status-card-val emerald">{30-allOcc.length}</div>
             <div className="status-card-lbl">Mesas libres</div>
           </div>
         </div>
@@ -3472,7 +3146,7 @@ function StatusScreen({tables, waiter, ventasTurno, onGoToTable}) {
             <div className="zone-label" style={{marginLeft:0}}>Mis Mesas Activas</div>
             <div className="active-table-list" style={{marginBottom:16}}>
               {mine.map(t=>{
-                const tTotal = tableGrandTotal(t);
+                const tTotal = t.items.reduce((s,i)=>s+i.price*i.qty,0);
                 const tItems = t.items.reduce((s,i)=>s+i.qty,0);
                 return (
                   <div key={t.id} className="active-table-card mine" onClick={()=>onGoToTable(t.id)}>
@@ -3489,9 +3163,9 @@ function StatusScreen({tables, waiter, ventasTurno, onGoToTable}) {
           </>
         )}
         {mine.length === 0 && (
-          <div className="empty-state" style={{padding:'34px 20px'}}>
-            <Armchair size={40} strokeWidth={1.4} style={{opacity:.45}} />
-            <div className="empty-state-sub" style={{fontSize:14.5}}>Sin mesas activas a tu cargo</div>
+          <div style={{textAlign:'center',padding:'30px 20px',color:'var(--fog)',fontSize:12}}>
+            <Armchair size={36} strokeWidth={1.5} style={{marginBottom:8,opacity:.4}} />
+            Sin mesas activas a tu cargo
           </div>
         )}
 
@@ -3502,7 +3176,7 @@ function StatusScreen({tables, waiter, ventasTurno, onGoToTable}) {
             <div className="active-table-list">
               {others.map(t=>{
                 const tw = waiterOf(t.waiterId);
-                const tTotal = tableGrandTotal(t);
+                const tTotal = t.items.reduce((s,i)=>s+i.price*i.qty,0);
                 const tItems = t.items.reduce((s,i)=>s+i.qty,0);
                 return (
                   <div key={t.id} className="active-table-card" onClick={()=>onGoToTable(t.id)}>
@@ -3746,22 +3420,13 @@ function ScanOrderModal({ mesa, table, waiter, catalog, onConfirm, onClose }) {
   // Vista previa: cruza el QR con el catálogo vigente del mesero
   const preview = useMemo(() => {
     if (!result) return null;
-    const byId = new Map((catalog || []).map(p => [String(p.id), p]));
+    // resolveCatalogItem entiende los tamaños ('<id>~m' → "Plato (Fuente M.)"
+    // con el precio vigente de ese tamaño, nunca el que diga el QR).
     const rows = result.lines.map(l => {
-      const key = l.v ? `${l.id}~${l.v}` : String(l.id);
-      const base = byId.get(String(l.id));
-      if (!base) return { key, qty: l.qty, status: 'missing' };
-      // Tamaño: el PRECIO sale siempre del catálogo, nunca del QR
-      let prod;
-      if (hasVariants(base)) {
-        const v = findVariant(base, l.v);
-        if (!v) return { key, qty: l.qty, prod: base, status: 'size' };   // tamaño ya no existe / QR antiguo
-        prod = applyVariant(base, v);
-      } else {
-        prod = applyVariant(base, null);   // producto de precio único (se ignora un tamaño viejo)
-      }
-      if (prod.available === false) return { key, qty: l.qty, prod, status: 'out' };
-      return { key, qty: l.qty, prod, status: 'ok' };
+      const prod = resolveCatalogItem(catalog || [], String(l.id));
+      if (!prod) return { key: l.id, qty: l.qty, status: 'missing' };
+      if (prod.available === false) return { key: l.id, qty: l.qty, prod, status: 'out' };
+      return { key: l.id, qty: l.qty, prod, status: 'ok' };
     });
     const ok = rows.filter(r => r.status === 'ok');
     return {
@@ -3806,7 +3471,7 @@ function ScanOrderModal({ mesa, table, waiter, catalog, onConfirm, onClose }) {
             <div style={{padding:16}}>
               <div style={{position:'relative',width:'100%',aspectRatio:'1',borderRadius:16,overflow:'hidden',background:'#000'}}>
                 <video ref={videoRef} playsInline muted style={{width:'100%',height:'100%',objectFit:'cover'}}/>
-                <div style={{position:'absolute',inset:'14%',border:'3px solid rgba(245,158,11,.95)',borderRadius:18,boxShadow:'0 0 0 9999px rgba(0,0,0,.35)'}}/>
+                <div style={{position:'absolute',inset:'14%',border:'3px solid rgba(184,137,46,.95)',borderRadius:18,boxShadow:'0 0 0 9999px rgba(0,0,0,.35)'}}/>
               </div>
               <div style={{fontSize:12.5,color:'var(--mist)',textAlign:'center',marginTop:12,lineHeight:1.5}}>
                 Apunta al código QR que el cliente muestra en <strong>"Mostrar al mesero"</strong>.
@@ -3826,7 +3491,7 @@ function ScanOrderModal({ mesa, table, waiter, catalog, onConfirm, onClose }) {
           {phase === 'preview' && preview && (
             <div style={{padding:'12px 16px 4px'}}>
               {preview.old && (
-                <div style={{display:'flex',gap:8,alignItems:'flex-start',fontSize:12,color:'var(--amber3)',background:'rgba(245,158,11,.1)',border:'1px solid rgba(245,158,11,.3)',borderRadius:10,padding:'8px 10px',marginBottom:10}}>
+                <div style={{display:'flex',gap:8,alignItems:'flex-start',fontSize:12,color:'var(--amber3)',background:'rgba(184,137,46,.1)',border:'1px solid rgba(184,137,46,.3)',borderRadius:10,padding:'8px 10px',marginBottom:10}}>
                   <AlertTriangle size={14} style={{flexShrink:0,marginTop:1}}/> Este pedido se generó hace más de 3 horas. Confírmalo con el cliente.
                 </div>
               )}
@@ -3844,7 +3509,6 @@ function ScanOrderModal({ mesa, table, waiter, catalog, onConfirm, onClose }) {
                     </div>
                     {r.status === 'out' && <div style={{fontSize:11,color:'var(--crimson2)',fontWeight:700}}>Agotado · no se agregará</div>}
                     {r.status === 'missing' && <div style={{fontSize:11,color:'var(--crimson2)',fontWeight:700}}>Fue retirado de la carta · no se agregará</div>}
-                    {r.status === 'size' && <div style={{fontSize:11,color:'var(--crimson2)',fontWeight:700}}>Tamaño no disponible · agrégalo a mano eligiendo el tamaño</div>}
                   </div>
                   {r.status === 'ok' && (
                     <div style={{fontFamily:'var(--mono)',fontSize:12.5,color:'var(--mist)',whiteSpace:'nowrap'}}>{fmt((Number(r.prod.price)||0) * r.qty)}</div>
@@ -3870,14 +3534,14 @@ function ScanOrderModal({ mesa, table, waiter, catalog, onConfirm, onClose }) {
               <button
                 onClick={() => { if (canAdd) onConfirm(mesa, preview.ok.map(r => ({ prod: r.prod, qty: r.qty }))); }}
                 disabled={!canAdd}
-                style={{...btn('linear-gradient(135deg,var(--amber2),var(--amber))','#fff'), opacity: canAdd ? 1 : .5, flex:2}}
+                style={{...btn('var(--brand-ink)','var(--on-brand)'), opacity: canAdd ? 1 : .5, flex:2}}
               ><Check size={16}/> Agregar al carrito</button>
             </>
           ) : (
             <>
               <button onClick={() => fileRef.current && fileRef.current.click()} style={btn('transparent','var(--snow)','1px solid var(--line2)')}><ImagePlus size={16}/> Usar foto</button>
               {phase === 'error'
-                ? <button onClick={retry} style={btn('linear-gradient(135deg,var(--amber2),var(--amber))','#fff')}><RotateCw size={16}/> Reintentar</button>
+                ? <button onClick={retry} style={btn('var(--brand-ink)','var(--on-brand)')}><RotateCw size={16}/> Reintentar</button>
                 : <button onClick={close} style={btn('transparent','var(--fog)','1px solid var(--line2)')}>Cancelar</button>}
             </>
           )}
@@ -3893,15 +3557,14 @@ function ScanOrderModal({ mesa, table, waiter, catalog, onConfirm, onClose }) {
 // onConfirm recibe: un string (pago simple, igual que siempre) o
 // { mixto:true, legs:[{metodo,monto}] } (pago dividido — ver PAYMENT_METHODS_M
 // y migracion-pago-mixto.sql arriba).
-function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging = null, descuento = null}) {
+function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging = null}) {
   const [method,  setMethod]  = useState(null);
   const [loading, setLoading] = useState(false);
   const [split,   setSplit]   = useState(false);
   const [legAmounts, setLegAmounts] = useState({});
   const [splitError, setSplitError] = useState('');
-  const packTotal = packaging && packaging.count > 0 ? packaging.total : 0;
-  const descTotal = descuento && descuento.monto > 0 ? descuento.monto : 0;
-  const total = Math.round((itemsTotal(items) + packTotal - descTotal) * 100) / 100;
+  const pkTotalPay = packaging ? packagingTotal(packaging.count, packaging.unit) : 0;
+  const total = Math.round((itemsTotal(items) + pkTotalPay) * 100) / 100;
 
   const legs = Object.entries(legAmounts)
     .filter(([, v]) => v !== '' && v != null)
@@ -3926,106 +3589,116 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
     setLoading(false);
   };
 
-  const yapeColor  = '#742eff';
   const biz        = useBiz(); // número/titular/QR de Yape — se editan en Ajustes del admin
-  const cashColor  = '#2ecc71';
 
   return (
     <div className="ticket-modal" onClick={onClose}>
       <div className="ticket-box" onClick={e => e.stopPropagation()} style={{maxWidth:320}}>
 
         {/* Header */}
-        <div style={{fontFamily:'var(--display)',fontSize:22,color:'var(--snow)',marginBottom:2,display:'flex',alignItems:'center',gap:8}}>
-          <CreditCard size={20}/> Cobrar Mesa {mesa}
+        <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,marginBottom:2}}>
+          <div style={{fontSize:20,fontWeight:600,letterSpacing:'-0.01em',color:'var(--snow)'}}>
+            Cobrar Mesa {mesa}
+          </div>
+          <button type="button" onClick={onClose} aria-label="Cerrar"
+            style={{width:40,height:40,borderRadius:12,border:'none',background:'var(--ink4)',color:'var(--snow)',
+              display:'flex',alignItems:'center',justifyContent:'center',cursor:'pointer',flexShrink:0}}>
+            <X size={18}/>
+          </button>
         </div>
-        <div style={{fontSize:11,color:'var(--mist)',marginBottom:16}}>
+        <div style={{fontSize:13,color:'var(--mist)',marginBottom:14}}>
           {zone} · {waiter.name}
         </div>
 
         {/* Total */}
         <div style={{
-          background:'var(--ink3)', border:'1px solid var(--line)',
-          borderRadius:14, padding:'12px 14px', marginBottom:18,
-          display:'flex', alignItems:'center', justifyContent:'space-between',
+          background:'var(--ink4)', borderRadius:'var(--r)', padding:'14px 16px', marginBottom:16,
+          display:'flex', flexDirection:'column', gap:2,
         }}>
-          <span style={{fontSize:11,color:'var(--mist)',fontWeight:700,letterSpacing:1}}>
-            TOTAL A COBRAR
-            {packTotal > 0 && <span style={{display:'block',fontSize:10,letterSpacing:0,marginTop:2}}>Incluye {packaging.count} envase{packaging.count !== 1 ? 's' : ''}: S/ {packTotal.toFixed(2)}</span>}
-            {descTotal > 0 && <span style={{display:'block',fontSize:10,letterSpacing:0,marginTop:2,color:'var(--emerald)'}}>{descuento.label}: −S/ {descTotal.toFixed(2)}</span>}
-          </span>
-          <span style={{fontFamily:'var(--display)',fontSize:26,color:'var(--snow)',lineHeight:1,whiteSpace:'nowrap'}}>
+          <span style={{fontSize:13,color:'var(--mist)'}}>Total a cobrar</span>
+          <span style={{fontSize:32,fontWeight:600,letterSpacing:'-0.02em',color:'var(--snow)',lineHeight:1.15}}>
             S/ {total.toFixed(2)}
           </span>
+          {pkTotalPay > 0 && <span style={{fontSize:12,color:'var(--mist)'}}>Incluye {clampPackagingCount(packaging.count)} envase(s): S/ {pkTotalPay.toFixed(2)}</span>}
         </div>
 
         {/* Selección de método */}
         {!split && (
           <>
-            <div style={{fontSize:10,fontWeight:700,letterSpacing:1.5,color:'var(--fog)',marginBottom:10,textTransform:'uppercase'}}>
+            <div style={{fontSize:13,fontWeight:600,color:'var(--mist)',marginBottom:8}}>
               Método de pago
             </div>
-            <div style={{display:'flex',gap:10,marginBottom:16,flexWrap:'wrap'}}>
-              {PAYMENT_METHODS_M.map(m => (
-                <div
-                  key={m.key}
-                  role="button"
-                  aria-pressed={method===m.key}
-                  className={`pay-option ${method===m.key ? 'on' : ''}`}
-                  onClick={() => setMethod(m.key)}
-                  style={method===m.key ? { borderColor: m.color, boxShadow: `0 0 0 1px ${m.color}` } : undefined}
-                >
-                  <PayIcon method={m.key} size={40}/>
-                  <div className="pay-option-lbl">{m.label}</div>
-                </div>
-              ))}
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:12}}>
+              {PAYMENT_METHODS_M.map(m => {
+                const sel = method === m.key;
+                return (
+                  <button
+                    type="button"
+                    key={m.key}
+                    onClick={() => setMethod(m.key)}
+                    aria-pressed={sel}
+                    style={{
+                      minHeight:58, padding:'10px 12px', borderRadius:'var(--r2)', cursor:'pointer',
+                      display:'flex', alignItems:'center', gap:10, textAlign:'left',
+                      border: sel ? '2px solid var(--brand-ink)' : '1px solid var(--line2)',
+                      background:'var(--ink2)', color:'var(--snow)',
+                      fontSize:15, fontWeight: sel ? 600 : 500,
+                    }}>
+                    {(() => { const MIcon = PAYMENT_ICON_SVG[m.key]; return <MIcon size={28} strokeWidth={1.75} color="var(--snow)" />; })()}
+                    <span style={{flex:1}}>{m.label}</span>
+                    {sel && <Check size={18} strokeWidth={2.4} aria-hidden="true"/>}
+                  </button>
+                );
+              })}
             </div>
           </>
         )}
 
         <button
+          type="button"
           onClick={toggleSplit}
           style={{
-            display:'flex', alignItems:'center', justifyContent:'center', gap:6,
-            width:'100%', padding:'9px 0', marginBottom:16, borderRadius:10,
-            border:`1px solid ${split ? 'var(--amber)' : 'var(--line2)'}`,
-            background: split ? 'rgba(245,166,35,0.1)' : 'transparent',
-            color: split ? 'var(--amber)' : 'var(--mist)', fontSize:12, fontWeight:700, cursor:'pointer',
+            display:'flex', alignItems:'center', gap:8,
+            width:'100%', minHeight:44, padding:'0 2px', marginBottom:12, borderRadius:10,
+            border:'none', background:'transparent',
+            color: split ? 'var(--snow)' : 'var(--amber)', fontSize:14, fontWeight:600, cursor:'pointer',
           }}
-        >{split ? <><X size={14}/> Cancelar pago dividido</> : <><Split size={14}/> Dividir pago entre varios métodos</>}</button>
+        >{split ? <><X size={16}/> Cancelar pago dividido</> : <><Split size={16}/> Dividir entre varios métodos</>}</button>
 
         {split && (
           <div style={{marginBottom:16}}>
             <div style={{display:'flex',flexDirection:'column',gap:8}}>
               {PAYMENT_METHODS_M.map(m => (
                 <div key={m.key} style={{display:'flex',alignItems:'center',gap:10}}>
-                  <span style={{width:90,fontSize:12,fontWeight:700,color:'var(--snow)',display:'flex',alignItems:'center',gap:4}}>
-                    <PayIcon method={m.key} size={20}/> {m.label}
+                  <span style={{width:104,fontSize:14,fontWeight:500,color:'var(--snow)',display:'flex',alignItems:'center',gap:8}}>
+                    {(() => { const MIcon = PAYMENT_ICON_SVG[m.key]; return <MIcon size={22} strokeWidth={2} />; })()} {m.label}
                   </span>
-                  <span style={{color:'var(--fog)',fontSize:12}}>S/</span>
+                  <span style={{color:'var(--mist)',fontSize:14}}>S/</span>
                   <input
                     type="number" min="0" step="0.10" inputMode="decimal"
+                    aria-label={`Monto en ${m.label}`}
                     value={legAmounts[m.key] ?? ''}
                     onChange={e => { setLegAmounts(prev => ({...prev, [m.key]: e.target.value})); setSplitError(''); }}
                     placeholder="0.00"
                     style={{
-                      flex:1, background:'var(--ink3)', border:'1px solid var(--line2)', borderRadius:8,
-                      padding:'7px 10px', color:'var(--snow)', fontSize:13, outline:'none', boxSizing:'border-box',
+                      flex:1, minWidth:0, background:'var(--ink2)', border:'1px solid var(--line2)', borderRadius:10,
+                      padding:'10px 12px', color:'var(--snow)', fontSize:15, outline:'none', boxSizing:'border-box',
                     }}
                   />
                 </div>
               ))}
             </div>
             <div style={{
-              display:'flex', justifyContent:'space-between', marginTop:10, padding:'8px 12px',
-              borderRadius:8, fontSize:12, fontWeight:700,
-              background: splitCheck.ok ? 'rgba(46,204,113,0.1)' : 'var(--ink3)',
-              color: splitCheck.ok ? cashColor : 'var(--mist)',
+              display:'flex', justifyContent:'space-between', marginTop:10, padding:'10px 12px',
+              borderRadius:10, fontSize:14, fontWeight:600,
+              background: splitCheck.ok ? 'var(--ok-soft)' : 'var(--ink4)',
+              color: splitCheck.ok ? 'var(--emerald2)' : 'var(--mist)',
             }}>
               <span>Suma: S/ {splitSum.toFixed(2)}</span>
               <span>Total: S/ {total.toFixed(2)}</span>
             </div>
             {(splitError || (legs.length > 0 && !splitCheck.ok)) && (
-              <div style={{marginTop:8,fontSize:11,color:'var(--crimson)',display:'flex',alignItems:'center',gap:4}}><AlertTriangle size={12}/> {splitError || splitCheck.message}</div>
+              <div role="alert" style={{marginTop:8,fontSize:13,color:'var(--crimson2)',display:'flex',alignItems:'center',gap:6}}><AlertTriangle size={14}/> {splitError || splitCheck.message}</div>
             )}
           </div>
         )}
@@ -4033,8 +3706,8 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
         {/* Detalle Yape */}
         {!split && method === 'yape' && (
           <div style={{
-            background:'rgba(116,46,255,0.08)', border:'1px solid rgba(116,46,255,0.3)',
-            borderRadius:12, padding:16, marginBottom:16, textAlign:'center',
+            background:'var(--ink3)', border:'1px solid var(--line)',
+            borderRadius:'var(--r)', padding:16, marginBottom:16, textAlign:'center',
             animation:'scaleIn .22s var(--ease)',
           }}>
             {/* QR real subido por el admin (Ajustes → Datos del Negocio y Yape);
@@ -4086,12 +3759,12 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
               </svg>
             </div>
             )}
-            <div style={{fontSize:11,color:'var(--fog)',letterSpacing:2,textTransform:'uppercase',marginBottom:6}}>
-              Escanea con Yape
+            <div style={{fontSize:13,color:'var(--mist)',marginBottom:6,display:'flex',alignItems:'center',justifyContent:'center',gap:6}}>
+              <img className="pay-icon brand" src="img/pagos/yape.png" alt="" width={18} height={18}/> Escanea con Yape
             </div>
             {biz.yapeNumero && (
-              <div style={{fontFamily:'var(--mono)',fontSize:22,color:yapeColor,fontWeight:800,letterSpacing:2,display:'flex',alignItems:'center',justifyContent:'center',gap:6}}>
-                <PayIcon method="yape" size={24}/> {biz.yapeNumero}
+              <div style={{fontSize:22,color:'var(--snow)',fontWeight:600,letterSpacing:'0.04em',display:'flex',alignItems:'center',justifyContent:'center',gap:6}}>
+                {biz.yapeNumero}
               </div>
             )}
             {biz.yapeTitular && (
@@ -4100,8 +3773,8 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
               </div>
             )}
             <div style={{
-              marginTop:12, fontFamily:'var(--display)', fontSize:28, color:'var(--amber)',
-              letterSpacing:1,
+              marginTop:10, fontSize:26, fontWeight:600, color:'var(--snow)',
+              letterSpacing:'-0.02em',
             }}>
               S/ {total.toFixed(2)}
             </div>
@@ -4114,17 +3787,13 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
             onClick={handleConfirm}
             disabled={loading || (split && !splitCheck.ok)}
             style={{
-              width:'100%', padding:'13px 0', borderRadius:10, border:'none',
-              fontWeight:800, fontSize:14,
+              width:'100%', minHeight:52, padding:'14px 0', borderRadius:'var(--r2)', border:'none',
+              fontWeight:600, fontSize:16,
               cursor: (loading || (split && !splitCheck.ok)) ? 'not-allowed' : 'pointer',
               marginBottom:8, transition:'all .2s',
               opacity: loading ? .7 : (split && !splitCheck.ok) ? .5 : 1,
-              background: split
-                ? 'linear-gradient(135deg, #f5a623, #d9810f)'
-                : method === 'yape'
-                  ? `linear-gradient(135deg, ${yapeColor}, #9b59b6)`
-                  : `linear-gradient(135deg, ${cashColor}, #27ae60)`,
-              color: '#fff',
+              background: 'var(--brand-ink)',
+              color: 'var(--on-brand)',
               display:'flex', alignItems:'center', justifyContent:'center', gap:7,
             }}>
             {loading
@@ -4157,59 +3826,32 @@ function PaymentModal({mesa, items, waiter, zone, onConfirm, onClose, packaging 
    reclame. Con 1 sola impresora (el caso de siempre) no hace falta tocar
    nada aquí — sigue recibiendo todo, exactamente como antes.
 ══════════════════════════════════════════════ */
-// Contenido del panel de impresoras — se usa en el modal (botón BT de la
-// cabecera) y en la pestaña Ajustes. Mismo registro (PrinterRegistry), así
-// que cualquier cambio en un lugar se ve en el otro al instante.
-function PrintersPanel({ categories }) {
-  usePrintersVersion(); // re-renderiza cuando cambia cualquier impresora
+function PrintersModal({ categories, onClose }) {
+  usePrintersVersion(); // re-renderiza este modal cuando cambia cualquier impresora
   const [newLabel, setNewLabel] = useState('');
   const [busyId, setBusyId] = useState(null);
-  const [auto, setAuto] = useState(btAutoReconnectEnabled());
   const printers = PrinterRegistry.list();
 
-  // Impresoras de red (las registra el administrador en Ajustes)
-  const anyRed = printers.some(p => p.kind === 'red');
-  const [net, setNet] = useState({ loading: false, list: null, error: '' });
-  const [agentOnline, setAgentOnline] = useState(null);
-  const [testMsg, setTestMsg] = useState({});
-  const loadNet = useCallback(async () => {
-    setNet(n => ({ ...n, loading: true, error: '' }));
-    try {
-      const list = await fetchNetPrinters();
-      setNet({ loading: false, list, error: '' });
-    } catch (e) {
-      const m = String(e?.message || '');
-      setNet({ loading: false, list: [], error: /impresoras_red|does not exist|PGRST205/i.test(m)
-        ? 'La impresión por red aún no está activada (migracion-impresion-red.sql).'
-        : 'No se pudo cargar la lista (revisa internet).' });
-    }
-    setAgentOnline(await fetchAgentOnline());
-  }, []);
-  useEffect(() => { if (anyRed && net.list === null && !net.loading) loadNet(); }, [anyRed, net.list, net.loading, loadNet]);
-
-  async function testNet(p) {
-    setTestMsg(m => ({ ...m, [p.id]: 'Enviando…' }));
-    const line = '-'.repeat(Math.max(16, (p.cols || 48) - 2));
-    const txt = `\x1B\x61\x01\x1D\x21\x01PRUEBA DE IMPRESION\x1D\x21\x00\n${line}\nImpresora: ${p.label}\nTiketera: ${p.netName || '-'}\n${new Date().toLocaleString('es-PE')}\n${line}\x1B\x61\x00\n`;
-    try {
-      await p.print(txt, 'prueba');
-      setTestMsg(m => ({ ...m, [p.id]: '✓ Enviada. Debe salir en unos segundos.' }));
-    } catch (e) {
-      setTestMsg(m => ({ ...m, [p.id]: '✗ ' + (e?.message || 'No se pudo enviar') }));
-    }
-  }
-
-  async function run(id, fn) {
+  async function handleConnect(id) {
     setBusyId(id);
-    try { await fn(); } catch (_) { /* el estado de la impresora ya muestra el error */ }
-    finally { setBusyId(null); }
+    await PrinterRegistry.connectOrReconnectSlot(id, () => {});
+    setBusyId(null);
   }
+  // Elegir OTRA impresora para esta ranura (abre siempre el selector)
+  async function handleChange(id) {
+    setBusyId(id);
+    await PrinterRegistry.connectSlot(id, () => {});
+    setBusyId(null);
+  }
+  const autoOk = PrinterRegistry.supportsAutoReconnect();
 
   async function handleAdd() {
     const label = newLabel.trim() || `Impresora ${printers.length + 1}`;
     const slot = PrinterRegistry.addSlot(label);
     setNewLabel('');
-    await run(slot.id, () => PrinterRegistry.connectSlot(slot.id, () => {}));
+    setBusyId(slot.id);
+    await PrinterRegistry.connectSlot(slot.id, () => {});
+    setBusyId(null);
   }
 
   function toggleCategory(printerId, cat) {
@@ -4219,58 +3861,39 @@ function PrintersPanel({ categories }) {
     PrinterRegistry.setCategories(printerId, has ? p.categories.filter(c => c !== cat) : [...p.categories, cat]);
   }
 
-  function toggleAuto() {
-    const next = !auto;
-    setAuto(next);
-    setBtAutoReconnect(next);
-    if (next) PrinterRegistry.reconnectAllSilent().catch(() => {});
-  }
-
-  function btnStyle(kind, busy) {
-    const base = {
-      padding:'8px 12px', borderRadius:8, fontSize:12, fontWeight:800,
-      cursor: busy ? 'not-allowed' : 'pointer',
-      display:'flex', alignItems:'center', justifyContent:'center', gap:6,
-    };
-    if (kind === 'danger')  return { ...base, flex:1, border:'none', background:'rgba(220,38,38,.14)', color:'#DC2626' };
-    if (kind === 'primary') return { ...base, flex:1, border:'none', background:'linear-gradient(135deg, #D97706, #B45309)', color:'#fff' };
-    return { ...base, border:'1px solid var(--line2)', background:'var(--ink2)', color:'var(--mist)' };
-  }
-
   return (
-    <>
-      <div style={{fontSize:11,color:'var(--mist)',marginBottom:12,lineHeight:1.5}}>
-        Elige tu impresora una sola vez: queda recordada en este celular y se reconecta sola al
-        abrir la app, al volver a ella o al cerrar turno. Cada impresora puede encargarse de una o
-        más categorías del menú (ej. "Tragos" → Barra); la marcada ★ predeterminada recibe todo lo demás.
-      </div>
-
-      {/* Reconexión automática */}
+    <div
+      onClick={onClose}
+      style={{
+        position:'fixed', inset:0, zIndex:920,
+        display:'flex', alignItems:'center', justifyContent:'center', padding:16,
+        background:'rgba(0,0,0,.82)', backdropFilter:'blur(6px)', WebkitBackdropFilter:'blur(6px)',
+        animation:'fadeIn .2s ease',
+      }}
+    >
       <div
-        onClick={toggleAuto}
+        onClick={e=>e.stopPropagation()}
         style={{
-          display:'flex', alignItems:'center', gap:10, padding:'10px 12px', marginBottom:12,
-          background:'var(--ink3)', border:'1px solid var(--line2)', borderRadius:12, cursor:'pointer',
+          background:'var(--ink2)', border:'1px solid var(--line2)', borderRadius:18,
+          padding:'22px 18px', width:'100%', maxWidth:420, maxHeight:'85vh', overflowY:'auto',
+          animation:'scaleIn .25s var(--ease)',
         }}
       >
-        <div style={{flex:1}}>
-          <div style={{fontSize:13, fontWeight:700, color:'var(--snow)'}}>Reconectar automáticamente</div>
-          <div style={{fontSize:10, color:'var(--fog)', marginTop:2, lineHeight:1.4}}>
-            {btCanSilentReconnect()
-              ? 'Sin buscarla de nuevo, cada vez que abras la app.'
-              : 'Este navegador no permite reconectar en silencio: toca "Reconectar" y elige tu impresora (aparece sola en la lista).'}
-          </div>
-        </div>
+        <div style={{fontFamily:'var(--display)',fontSize:19,color:'var(--amber)',marginBottom:4,display:'flex',alignItems:'center',gap:7}}><Settings size={18}/> Ajustes · Impresoras</div>
         <div style={{
-          width:42, height:24, borderRadius:12, flexShrink:0, position:'relative', transition:'all .2s',
-          background: auto ? 'var(--emerald)' : 'var(--line2)',
+          fontSize:11, lineHeight:1.5, marginBottom:12, padding:'8px 10px', borderRadius:10,
+          border:`1px solid ${autoOk ? 'rgba(22,163,74,.35)' : 'rgba(217,119,6,.35)'}`,
+          background: autoOk ? 'rgba(22,163,74,.08)' : 'rgba(217,119,6,.08)',
+          color: autoOk ? '#16A34A' : 'var(--amber)',
         }}>
-          <div style={{
-            position:'absolute', top:3, left: auto ? 21 : 3, width:18, height:18, borderRadius:'50%',
-            background:'#fff', transition:'left .2s',
-          }}/>
+          {autoOk
+            ? '✓ La impresora queda guardada en este celular: al salir y volver a entrar se reconecta sola (debe estar encendida y cerca).'
+            : 'Este navegador no permite reconectar solo: al volver a entrar toca "Conectar" una vez (ya no hace falta buscarla de nuevo si el navegador la recuerda). Usa Chrome actualizado.'}
         </div>
-      </div>
+        <div style={{fontSize:11,color:'var(--mist)',marginBottom:14,lineHeight:1.5}}>
+          Cada impresora puede encargarse de una o más categorías del menú (ej. "Tragos" → Barra).
+          La marcada ★ predeterminada recibe todo lo que ninguna otra reclame.
+        </div>
 
         {printers.map(p => (
           <div key={p.id} style={{
@@ -4298,29 +3921,6 @@ function PrintersPanel({ categories }) {
               ><Star size={14} fill={p.isDefault ? 'currentColor' : 'none'} /></button>
             </div>
 
-            {/* Tipo de impresora */}
-            <div style={{display:'flex', gap:6, marginBottom:10}}>
-              {[{ k:'bt', label:'Bluetooth', Icon: Bluetooth }, { k:'red', label:'Red (Wi-Fi)', Icon: Wifi }].map(({ k, label, Icon }) => {
-                const on = (p.kind || 'bt') === k;
-                return (
-                  <button key={k}
-                    onClick={() => {
-                      if (on) return;
-                      if (k === 'red' && p.deviceId && !window.confirm(`Se dejará de usar "${p.deviceName || 'la impresora Bluetooth'}" en esta impresora. ¿Continuar?`)) return;
-                      PrinterRegistry.setKind(p.id, k);
-                    }}
-                    style={{
-                      flex:1, padding:'7px 8px', borderRadius:8, fontSize:11, fontWeight:800, cursor:'pointer',
-                      display:'flex', alignItems:'center', justifyContent:'center', gap:5,
-                      border:`1px solid ${on ? 'var(--amber)' : 'var(--line2)'}`,
-                      background: on ? 'rgba(217,119,6,.14)' : 'var(--ink2)',
-                      color: on ? 'var(--amber)' : 'var(--fog)',
-                    }}
-                  ><Icon size={13}/> {label}</button>
-                );
-              })}
-            </div>
-
             <div style={{display:'flex', flexWrap:'wrap', gap:6, marginBottom:10}}>
               {categories.length === 0 && (
                 <span style={{fontSize:10,color:'var(--ghost)'}}>Sin categorías en el menú todavía</span>
@@ -4342,89 +3942,37 @@ function PrintersPanel({ categories }) {
               })}
             </div>
 
-            {p.kind === 'red' ? (
-              <div>
-                <select
-                  value={p.netId || ''}
-                  onChange={e => {
-                    const sel = (net.list || []).find(x => x.id === e.target.value) || null;
-                    PrinterRegistry.setNet(p.id, sel);
-                  }}
-                  style={{
-                    width:'100%', marginBottom:8, background:'var(--ink2)', border:'1px solid var(--line2)', borderRadius:8,
-                    padding:'9px 10px', color:'var(--snow)', fontSize:13, outline:'none',
-                  }}
-                >
-                  <option value="">{net.loading ? 'Cargando…' : '— Elige la tiketera de red —'}</option>
-                  {(net.list || []).map(x => <option key={x.id} value={x.id}>{x.nombre} · {x.ancho_cols === 32 ? '58 mm' : '80 mm'}</option>)}
-                  {p.netId && net.list && !net.list.some(x => x.id === p.netId) && (
-                    <option value={p.netId}>{p.netName || 'Impresora'} (ya no disponible)</option>
-                  )}
-                </select>
-                <div style={{fontSize:10.5, lineHeight:1.45, marginBottom:8, color: net.error ? '#DC2626' : 'var(--fog)'}}>
-                  {net.error || (
-                    p.netId && net.list && !net.list.some(x => x.id === p.netId)
-                      ? <span style={{color:'#DC2626'}}>Esta tiketera fue quitada o desactivada por el administrador: elige otra.</span>
-                      : <>Agente de impresión: {agentOnline === null ? 'estado desconocido' : agentOnline
-                          ? <strong style={{color:'var(--emerald)'}}>en línea</strong>
-                          : <strong style={{color:'#DC2626'}}>sin conexión — los tickets esperarán en cola hasta que se encienda</strong>}</>
-                  )}
-                </div>
-                {testMsg[p.id] && <div style={{fontSize:10.5, color: testMsg[p.id].startsWith('✗') ? '#DC2626' : 'var(--emerald)', marginBottom:8}}>{testMsg[p.id]}</div>}
-                <div style={{display:'flex', alignItems:'center', gap:8, flexWrap:'wrap'}}>
-                  <button onClick={() => testNet(p)} disabled={!p.netId} style={btnStyle('primary', !p.netId)}>
-                    <Printer size={14}/> Imprimir prueba
-                  </button>
-                  <button onClick={loadNet} disabled={net.loading} style={btnStyle('ghost', net.loading)} title="Actualizar lista y estado del agente">
-                    <RotateCw size={14}/>
-                  </button>
-                  {printers.length > 1 && (
-                    <button
-                      onClick={() => { if (window.confirm(`¿Quitar "${p.label}"?`)) PrinterRegistry.removeSlot(p.id); }}
-                      title="Quitar impresora"
-                      style={{
-                        width:34, height:34, borderRadius:8, border:'1px solid var(--line2)',
-                        background:'var(--ink2)', color:'#DC2626', cursor:'pointer',
-                        display:'flex', alignItems:'center', justifyContent:'center',
-                      }}
-                    ><Trash2 size={14}/></button>
-                  )}
-                </div>
-              </div>
-            ) : (<>
-            {/* Impresora recordada + estado */}
-            <div style={{fontSize:10.5, color: p.connected ? 'var(--emerald)' : 'var(--fog)', marginBottom:8, lineHeight:1.4}}>
-              {p.deviceId
-                ? <>Recordada: <strong style={{color:'var(--snow)'}}>{p.deviceName || 'Impresora'}</strong>{' · '}{p.connected ? 'Conectada' : (p.message || 'Desconectada')}</>
-                : (p.message || 'Sin impresora elegida todavía')}
+            <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', gap:8, marginBottom:10}}>
+              <span style={{fontSize:11, color:'var(--fog)', fontWeight:700}}>Ancho del papel</span>
+              <select
+                value={p.paper}
+                onChange={e => PrinterRegistry.setPaper(p.id, e.target.value)}
+                aria-label={`Ancho del papel de ${p.label}`}
+                style={{
+                  background:'var(--ink2)', border:'1px solid var(--line2)', borderRadius:8,
+                  padding:'6px 8px', color:'var(--snow)', fontSize:12, outline:'none',
+                }}
+              >
+                <option value="auto">Automático ({p.cols === 48 ? '80 mm' : '58 mm'})</option>
+                <option value="58">58 mm (32 columnas)</option>
+                <option value="80">80 mm (48 columnas)</option>
+              </select>
             </div>
 
-            <div style={{display:'flex', alignItems:'center', gap:8, flexWrap:'wrap'}}>
-              {p.connected ? (
-                <button onClick={() => PrinterRegistry.disconnectSlot(p.id)} disabled={busyId === p.id} style={btnStyle('danger', busyId === p.id)}>
-                  <Check size={14}/> Conectada — Desconectar
-                </button>
-              ) : p.deviceId ? (
-                <>
-                  <button onClick={() => run(p.id, () => PrinterRegistry.reconnectSlot(p.id))} disabled={busyId === p.id} style={btnStyle('primary', busyId === p.id)}>
-                    {busyId === p.id ? <><Loader2 size={14} style={{animation:'spin .8s linear infinite'}}/> Conectando…</> : <><Bluetooth size={14}/> Reconectar</>}
-                  </button>
-                  <button onClick={() => run(p.id, () => PrinterRegistry.connectSlot(p.id, () => {}))} disabled={busyId === p.id} style={btnStyle('ghost', busyId === p.id)} title="Elegir otra impresora">
-                    Cambiar
-                  </button>
-                </>
-              ) : (
-                <button onClick={() => run(p.id, () => PrinterRegistry.connectSlot(p.id, () => {}))} disabled={busyId === p.id} style={btnStyle('primary', busyId === p.id)}>
-                  {busyId === p.id ? <><Loader2 size={14} style={{animation:'spin .8s linear infinite'}}/> Conectando…</> : <><Bluetooth size={14}/> Buscar y conectar</>}
-                </button>
-              )}
-              {p.deviceId && (
-                <button
-                  onClick={() => { if (window.confirm(`¿Olvidar "${p.deviceName || 'la impresora'}"? Ya no se reconectará sola.`)) PrinterRegistry.forgetSlot(p.id); }}
-                  title="Olvidar impresora recordada"
-                  style={btnStyle('ghost', false)}
-                >Olvidar</button>
-              )}
+            <div style={{display:'flex', alignItems:'center', gap:8}}>
+              <button
+                onClick={() => p.connected ? PrinterRegistry.disconnectSlot(p.id) : handleConnect(p.id)}
+                disabled={busyId === p.id}
+                style={{
+                  flex:1, padding:'8px 10px', borderRadius:8, border:'none', fontSize:12, fontWeight:800,
+                  cursor: busyId === p.id ? 'not-allowed' : 'pointer',
+                  background: p.connected ? 'var(--err-soft)' : 'var(--brand-ink)',
+                  color: p.connected ? 'var(--crimson2)' : 'var(--on-brand)',
+                  display:'flex', alignItems:'center', justifyContent:'center', gap:6,
+                }}
+              >{busyId === p.id
+                  ? <><Loader2 size={14} style={{animation:'spin .8s linear infinite'}}/> Conectando…</>
+                  : p.connected ? <><Check size={14}/> Conectada — Desconectar</> : <><Bluetooth size={14}/> {p.deviceId ? 'Reconectar' : 'Conectar'}</>}</button>
               {printers.length > 1 && (
                 <button
                   onClick={() => { if (window.confirm(`¿Quitar "${p.label}"?`)) PrinterRegistry.removeSlot(p.id); }}
@@ -4437,78 +3985,52 @@ function PrintersPanel({ categories }) {
                 ><Trash2 size={14}/></button>
               )}
             </div>
-            </>)}
+            {p.deviceName && (
+              <div style={{display:'flex', alignItems:'center', justifyContent:'space-between', gap:8, marginTop:8, fontSize:10, color:'var(--fog)'}}>
+                <span style={{overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>
+                  Guardada: <b style={{color:'var(--mist)'}}>{p.deviceName}</b>
+                </span>
+                <button
+                  onClick={() => handleChange(p.id)}
+                  disabled={busyId !== null}
+                  style={{background:'none', border:'none', color:'var(--amber)', fontSize:10, fontWeight:800, cursor:'pointer', padding:0, flexShrink:0}}
+                >Cambiar impresora</button>
+              </div>
+            )}
           </div>
         ))}
 
-        <div style={{display:'flex', alignItems:'stretch', gap:8, marginTop:4, marginBottom:14, width:'100%', minWidth:0}}>
+        {/* Campo + botón: comparten el ancho y, si no caben (teléfonos
+            angostos), el botón baja a su propia fila a todo lo ancho —
+            antes el botón no podía encogerse y se salía del marco. */}
+        <div style={{display:'flex', flexWrap:'wrap', gap:8, marginTop:4, marginBottom:14}}>
           <input
             value={newLabel}
             onChange={e => setNewLabel(e.target.value)}
-            placeholder="Ej: Barra"
+            placeholder="Nombre, ej: Barra"
+            aria-label="Nombre de la nueva impresora"
             maxLength={24}
             style={{
-              flex:'1 1 0', minWidth:0, width:'100%', boxSizing:'border-box',
-              background:'var(--ink3)', border:'1px solid var(--line2)', borderRadius:10,
-              padding:'10px 12px', color:'var(--snow)', fontSize:14, outline:'none',
+              flex:'1 1 150px', minWidth:0, boxSizing:'border-box', minHeight:46,
+              background:'var(--ink2)', border:'1px solid var(--line2)', borderRadius:'var(--r2)',
+              padding:'10px 12px', color:'var(--snow)', fontSize:15, outline:'none',
             }}
           />
           <button
+            type="button"
             onClick={handleAdd}
             disabled={busyId !== null}
             style={{
-              flex:'0 0 auto', padding:'10px 12px', borderRadius:10, fontSize:13, fontWeight:700,
-              background:'var(--ink2)', border:'1px solid var(--amber)', color:'var(--amber)',
-              cursor: busyId !== null ? 'not-allowed' : 'pointer', whiteSpace:'nowrap',
-              display:'flex', alignItems:'center', justifyContent:'center', gap:6,
+              flex:'1 1 170px', minWidth:0, boxSizing:'border-box', minHeight:46,
+              padding:'10px 14px', borderRadius:'var(--r2)', fontSize:14, fontWeight:600,
+              background:'var(--ink2)', border:'1px solid var(--line2)', color:'var(--snow)',
+              cursor: busyId !== null ? 'not-allowed' : 'pointer', opacity: busyId !== null ? .6 : 1,
+              display:'flex', alignItems:'center', justifyContent:'center', gap:8,
             }}
-          ><PlusCircle size={14}/> Agregar y emparejar</button>
+          ><PlusCircle size={17}/> Agregar y emparejar</button>
         </div>
 
-    </>
-  );
-}
-
-function PrintersModal({ categories, onClose }) {
-  return (
-    <div
-      onClick={onClose}
-      style={{
-        position:'fixed', inset:0, zIndex:920,
-        display:'flex', alignItems:'center', justifyContent:'center', padding:16,
-        background:'rgba(0,0,0,.82)', backdropFilter:'blur(6px)', WebkitBackdropFilter:'blur(6px)',
-        animation:'fadeIn .2s ease',
-      }}
-    >
-      <div
-        onClick={e=>e.stopPropagation()}
-        style={{
-          background:'var(--ink2)', border:'1px solid var(--line2)', borderRadius:18,
-          padding:'22px 18px', width:'100%', maxWidth:420, maxHeight:'85vh', overflowY:'auto',
-          animation:'scaleIn .25s var(--ease)',
-        }}
-      >
-        <div style={{fontFamily:'var(--display)',fontSize:19,color:'var(--amber)',marginBottom:4,display:'flex',alignItems:'center',gap:7}}><Printer size={18}/> Impresoras</div>
-        <PrintersPanel categories={categories} />
         <button className="cm-btn secondary" onClick={onClose}>Cerrar</button>
-      </div>
-    </div>
-  );
-}
-
-/* ══════════════════════════════════════════════
-   AJUSTES — configuración de este celular (impresoras Bluetooth)
-   La configuración se guarda en el dispositivo, no en el perfil: cerrar
-   turno o cambiar de mesero NO la borra.
-══════════════════════════════════════════════ */
-function AjustesScreen({ categories }) {
-  return (
-    <div className="screen anim-fadeUp" style={{padding:'14px 14px 90px'}}>
-      <div style={{fontFamily:'var(--display)',fontSize:20,color:'var(--amber)',marginBottom:12,display:'flex',alignItems:'center',gap:8}}>
-        <Printer size={18}/> Ajustes · Etiquetera / Impresora
-      </div>
-      <div style={{background:'var(--ink2)', border:'1px solid var(--line2)', borderRadius:16, padding:'16px 14px'}}>
-        <PrintersPanel categories={categories} />
       </div>
     </div>
   );
@@ -4517,8 +4039,9 @@ function AjustesScreen({ categories }) {
 /* ══════════════════════════════════════════════
    TICKET MODAL
 ══════════════════════════════════════════════ */
-function TicketModal({mesa,items,waiter,zone,btConnected,cols,onPrint,onClose,packaging=null,descuento=null}) {
-  const ticket = buildTicketStr(mesa, items, waiter.name, zone, cols, packaging, descuento);
+function TicketModal({mesa,items,waiter,zone,btConnected,netActive,cols,onPrint,onClose,packaging=null}) {
+  const ticket  = buildTicketStr(mesa, items, waiter.name, zone, cols, { packaging });               // impresora térmica
+  const preview = buildTicketStr(mesa, items, waiter.name, zone, cols, { plain: true, packaging }); // pantalla / navegador
   return (
     <div className="ticket-modal" onClick={onClose}>
       <div className="ticket-box" onClick={e=>e.stopPropagation()}>
@@ -4526,9 +4049,10 @@ function TicketModal({mesa,items,waiter,zone,btConnected,cols,onPrint,onClose,pa
           <Printer size={18}/> Pre-cuenta
         </div>
         <div style={{fontSize:11,color:'var(--mist)',marginBottom:14}}>Mesa {mesa} · {zone}</div>
-        <div className="ticket-paper">{stripEscPos(ticket)}</div>
-        <button className="cm-btn confirm" onClick={()=>onPrint(ticket)} style={{display:'flex',alignItems:'center',justifyContent:'center',gap:6}}>
-          {btConnected ? <><Printer size={16}/> Imprimir vía Bluetooth</> : <><Check size={16}/> Listo</>}
+        <div className="ticket-paper">{preview}</div>
+        <button className="cm-btn confirm" onClick={()=>onPrint(ticket, preview)} style={{display:'flex',alignItems:'center',justifyContent:'center',gap:6}}>
+          {netActive ? <><Printer size={16}/> Imprimir en tiketera (red)</>
+            : btConnected ? <><Printer size={16}/> Imprimir vía Bluetooth</> : <><Check size={16}/> Listo</>}
         </button>
         <button className="cm-btn secondary" onClick={onClose}>Cerrar</button>
       </div>
@@ -4580,18 +4104,9 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
   async function confirmarCierreTurno() {
     setPinError('');
     setCerrandoTurno(true);
-    let ok = false;
-    try {
-      ok = await verifyMeseroPinOrFallback(waiter.id, pinInput);
-    } catch (e) {
-      setPinError(e?.message === 'PIN_LOCKED'
-        ? 'Demasiados intentos fallidos. Espera 5 minutos e inténtalo de nuevo.'
-        : 'No se pudo verificar el PIN. Revisa tu conexión e inténtalo de nuevo.');
-      setCerrandoTurno(false);
-      return;
-    }
+    const ok = await verifyMeseroPinOrFallback(waiter.id, pinInput);
     if (!ok) {
-      setPinError('PIN incorrecto. Acceso denegado.');
+      setPinError(ok === null ? pinErrorMessage() : 'PIN incorrecto. Acceso denegado.');
       setCerrandoTurno(false);
       return;
     }
@@ -4608,13 +4123,8 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
     }
   }
 
-  const total    = ventas.reduce((s,v) => s + (v.total||0), 0);
-  const porMetodo = PAYMENT_METHODS_M
-    .map(m => {
-      const vs = ventas.filter(v => v.metodo_pago === m.key);
-      return { ...m, count: vs.length, total: vs.reduce((s,v) => s + (v.total||0), 0) };
-    })
-    .filter(m => m.count > 0 || m.key === 'efectivo' || m.key === 'yape');
+  const total    = Math.round(ventas.reduce((s,v) => s + (Number(v.total)||0), 0) * 100) / 100;
+  const metodos  = resumenMetodosTurno(ventas);
   const fechaHoy = new Date().toLocaleDateString('es-PE',{weekday:'long',day:'numeric',month:'long'});
   const turnoEs0 = turnoStart.getHours() === 0 && turnoStart.getMinutes() === 0;
   const turnoHora = turnoStart.toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'});
@@ -4624,50 +4134,85 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
       <div style={{padding:'12px 14px 0'}}>
 
         {/* Header identidad del mesero */}
-        <div className="turno-card">
-          <div className="turno-head">
-            <div className="turno-avatar av-adapt" style={{background:waiter.bg, color:waiter.color}}>{waiter.initial}</div>
-            <div style={{flex:1,minWidth:0}}>
-              <div className="turno-name">Turno de {waiter.name}</div>
-              <div className="turno-sub">
-                {fechaHoy} · {turnoEs0 ? 'desde el inicio del día' : `desde las ${turnoHora}`}
+        <div style={{
+          background:'var(--ink2)',
+          border:'1px solid var(--line)', borderRadius:'var(--r)',
+          padding:'16px', marginBottom:12,
+          display:'flex', flexDirection:'column', gap:12,
+        }}>
+          <div style={{display:'flex', alignItems:'center', gap:12}}>
+            <div style={{
+              width:44, height:44, borderRadius:'50%',
+              background:waiter.bg, color:waiter.color,
+              display:'flex', alignItems:'center', justifyContent:'center',
+              fontSize:18, fontWeight:600, flexShrink:0,
+            }}>{waiter.initial}</div>
+            <div style={{flex:1, minWidth:0}}>
+              <div style={{fontSize:16,fontWeight:600,color:'var(--snow)'}}>
+                Turno de {waiter.name}
+              </div>
+              <div style={{fontSize:13,color:'var(--mist)',marginTop:2}}>
+                {fechaHoy} · desde {turnoEs0 ? 'el inicio del día' : turnoHora}
               </div>
             </div>
-            <div className="turno-count">{ventas.length} venta{ventas.length!==1?'s':''}</div>
+            <div style={{fontSize:13,color:'var(--mist)',flexShrink:0}}>
+              {ventas.length} venta{ventas.length!==1?'s':''}
+            </div>
           </div>
-          <div className="turno-total">{fmt(total)}</div>
+          <div style={{fontSize:32,fontWeight:600,letterSpacing:'-0.02em',color:'var(--snow)',lineHeight:1.1}}>
+            {fmt(total)}
+          </div>
         </div>
 
-        {/* Resumen por método de pago — Efectivo y Yape siempre; Plin/Tarjeta si hubo cobros */}
-        <div className="pay-grid">
-          {porMetodo.map(m => (
-            <div key={m.key} className="pay-card">
-              <PayIcon method={m.key} size={32}/>
-              <div style={{minWidth:0}}>
-                <div className="pay-card-val">{fmt(m.total)}</div>
-                <div className="pay-card-lbl">{m.label} · {m.count} venta{m.count!==1?'s':''}</div>
+        {/* Resumen por método de pago */}
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:12}}>
+          {metodos.map(m => {
+            const Icon = PAYMENT_ICON_SVG[m.key] || Banknote;
+            return (
+              <div key={m.key} className="status-card" style={{display:'flex',alignItems:'center',gap:10,textAlign:'left',padding:'12px'}}>
+                <Icon size={30} color="var(--snow)" />
+                <div style={{minWidth:0}}>
+                  <div className="status-card-val" style={{fontSize:18,color:'var(--snow)'}}>{fmt(m.total)}</div>
+                  <div className="status-card-lbl" style={{marginTop:1}}>{m.label} · {m.count} venta{m.count!==1?'s':''}</div>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Botones de acción del turno */}
-        <div style={{display:'flex',gap:10,marginBottom:14}}>
+        <div style={{display:'flex',gap:8,marginBottom:14,flexWrap:'wrap'}}>
+          {/* Generar Reporte */}
           <button
-            type="button"
-            className="btn-soft"
             onClick={() => setShowReporte(true)}
             disabled={cerrandoTurno}
+            style={{
+              flex:1, padding:'13px 16px', borderRadius:'var(--r2)',
+              fontWeight:600, fontSize:15,
+              cursor: cerrandoTurno ? 'not-allowed' : 'pointer', transition:'all .2s',
+              border: '1px solid var(--line2)',
+              background: 'var(--ink2)',
+              color: 'var(--snow)', opacity: cerrandoTurno ? 0.6 : 1,
+              display:'flex', alignItems:'center', justifyContent:'center', gap:6,
+            }}
           >
-            <BarChart3 size={18} strokeWidth={1.8}/> Generar reporte
+            <BarChart3 size={16}/> Generar reporte
           </button>
+          {/* Cerrar Turno */}
           <button
-            type="button"
-            className="btn-soft danger"
             onClick={abrirModalCierreTurno}
             disabled={cerrandoTurno}
+            style={{
+              flex:1, padding:'13px 16px', borderRadius:'var(--r2)',
+              fontWeight:600, fontSize:15,
+              cursor: cerrandoTurno ? 'not-allowed' : 'pointer', transition:'all .2s',
+              border: '1px solid var(--crimson)',
+              background: 'var(--ink2)',
+              color: 'var(--crimson2)', opacity: cerrandoTurno ? 0.6 : 1,
+              display:'flex', alignItems:'center', justifyContent:'center', gap:6,
+            }}
           >
-            {cerrandoTurno ? <><Loader2 size={17} style={{animation:'spin .8s linear infinite'}}/> Cerrando…</> : <><RotateCw size={17} strokeWidth={2}/> Cerrar turno</>}
+            {cerrandoTurno ? <><Loader2 size={16} style={{animation:'spin .8s linear infinite'}}/> Cerrando turno...</> : <><RotateCw size={16}/> Cerrar turno</>}
           </button>
         </div>
 
@@ -4678,12 +4223,8 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
           // bien un cobro mixto sin ningún caso especial. Solo se muestra la línea de
           // un método si el mesero tuvo al menos una venta con él (Tarjeta/Plin no
           // aparecen en un turno que solo cobró Efectivo/Yape, como antes).
-          const totalesPorMetodo = PAYMENT_METHODS_M
-            .map(m => ({ ...m, total: ventas.filter(v=>v.metodo_pago===m.key).reduce((s,v)=>s+(v.total||0),0) }))
-            .filter(m => m.total > 0 || m.key === 'efectivo' || m.key === 'yape');
-          const totEfectRpt = totalesPorMetodo.find(m=>m.key==='efectivo')?.total || 0;
-          const totYapeRpt  = totalesPorMetodo.find(m=>m.key==='yape')?.total || 0;
-          const totalRpt    = ventas.reduce((s,v)=>s+(v.total||0),0);
+          const totalesPorMetodo = metodos;
+          const totalRpt    = total;
           const fechaRpt    = new Date().toLocaleDateString('es-PE',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
           const horaRpt     = new Date().toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'});
           const turnoHoraRpt = turnoEs0 ? 'Inicio del día' : turnoHora;
@@ -4708,7 +4249,7 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
             'DETALLE DE VENTAS:',
             ...ventas.map((v,i) => {
               const h = new Date(v.fecha_hora).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'});
-              const met = (PAYMENT_METHODS_M.find(m=>m.key===v.metodo_pago)?.label || 'Efect').slice(0,5);
+              const met = (PAYMENT_METHODS_M.find(m=>m.key===v.metodo_pago)?.label || 'Otros').slice(0,5);
               return `${String(i+1).padStart(2,'0')}. Mesa ${v.mesa_nro} ${met.padEnd(5)} S/${(v.total||0).toFixed(2).padStart(7)} ${h}`;
             }),
             '═══════════════════════════════',
@@ -4730,8 +4271,8 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
               onClick={() => setShowReporte(false)}
               style={{
                 position:'fixed',inset:0,zIndex:910,
-                background:'var(--backdrop)',backdropFilter:'blur(4px)',
-                WebkitBackdropFilter:'blur(4px)',
+                background:'rgba(6,8,9,0.90)',backdropFilter:'blur(6px)',
+                WebkitBackdropFilter:'blur(6px)',
                 display:'flex',alignItems:'center',justifyContent:'center',padding:20,
                 animation:'fadeIn .2s ease',
               }}
@@ -4742,50 +4283,59 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
                   background:'var(--ink2)',border:'1px solid var(--line)',
                   borderRadius:20,width:'100%',maxWidth:360,
                   maxHeight:'88vh',overflow:'hidden',display:'flex',flexDirection:'column',
-                  boxShadow:'0 20px 60px rgba(0,0,0,.18)',
                   animation:'scaleIn .25s var(--ease)',
                 }}
               >
                 {/* Header */}
                 <div style={{
-                  background:'var(--ink2)',
-                  padding:'16px 18px 12px',borderBottom:'1px solid var(--line)',flexShrink:0,
+                  padding:'18px 20px 12px',borderBottom:'1px solid var(--line)',flexShrink:0,
                 }}>
-                  <div style={{fontSize:19,fontWeight:700,color:'var(--snow)',display:'flex',alignItems:'center',gap:8}}>
+                  <div style={{fontSize:19,fontWeight:600,color:'var(--snow)',display:'flex',alignItems:'center',gap:8}}>
                     <BarChart3 size={18}/> Reporte de turno
                   </div>
-                  <div style={{fontSize:12.5,color:'var(--mist)',marginTop:3}}>
+                  <div style={{fontSize:13,color:'var(--mist)',marginTop:3}}>
                     {waiter.name} · {fechaRpt}
                   </div>
                 </div>
 
                 {/* KPIs */}
-                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:6,padding:'12px 14px 6px',flexShrink:0}}>
-                  <div className="kpi-box" style={{padding:'9px 4px'}}>
-                    <div className="kpi-val" style={{fontSize:18}}>{ventas.length}</div>
-                    <div className="kpi-lbl" style={{marginTop:3}}>Ventas</div>
+                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:8,padding:'12px 16px 8px',flexShrink:0}}>
+                  <div style={{textAlign:'center',background:'var(--ink3)',border:'1px solid var(--line)',borderRadius:10,padding:'8px 4px'}}>
+                    <div style={{fontSize:18,fontWeight:600,color:'var(--snow)'}}>{ventas.length}</div>
+                    <div style={{fontSize:12,color:'var(--mist)',marginTop:2}}>Ventas</div>
                   </div>
-                  <div className="kpi-box" style={{padding:'9px 4px'}}>
-                    <div className="kpi-val" style={{fontSize:18}}>{mesasUnicas}</div>
-                    <div className="kpi-lbl" style={{marginTop:3}}>Mesas</div>
+                  <div style={{textAlign:'center',background:'var(--ink3)',border:'1px solid var(--line)',borderRadius:10,padding:'8px 4px'}}>
+                    <div style={{fontSize:18,fontWeight:600,color:'var(--snow)'}}>{mesasUnicas}</div>
+                    <div style={{fontSize:12,color:'var(--mist)',marginTop:2}}>Mesas</div>
                   </div>
-                  <div className="kpi-box" style={{padding:'9px 4px'}}>
-                    <div className="kpi-val" style={{fontSize:16,padding:'1px 0'}}>S/{totalRpt.toFixed(0)}</div>
-                    <div className="kpi-lbl" style={{marginTop:3}}>Total</div>
+                  <div style={{textAlign:'center',background:'var(--ink3)',border:'1px solid var(--line)',borderRadius:10,padding:'8px 4px'}}>
+                    <div style={{fontSize:15,fontWeight:600,color:'var(--snow)',marginTop:2}}>
+                      S/{totalRpt.toFixed(0)}
+                    </div>
+                    <div style={{fontSize:12,color:'var(--mist)',marginTop:2}}>Total</div>
                   </div>
                 </div>
 
-                {/* Desglose métodos — Efectivo y Yape siempre; Plin/Tarjeta si hubo cobros */}
-                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6,padding:'0 14px 10px',flexShrink:0}}>
-                  {totalesPorMetodo.map(m => (
-                    <div key={m.key} className="pay-card tight" style={{padding:'8px 10px',gap:8}}>
-                      <PayIcon method={m.key} size={26}/>
-                      <div style={{minWidth:0}}>
-                        <div className="pay-card-val" style={{fontSize:14.5}}>S/ {m.total.toFixed(2)}</div>
-                        <div className="pay-card-lbl" style={{marginTop:1}}>{m.label}</div>
+                {/* Desglose métodos */}
+                <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,padding:'0 16px 10px',flexShrink:0}}>
+                  {totalesPorMetodo.map(m => {
+                    const Icon = PAYMENT_ICON_SVG[m.key] || Banknote;
+                    return (
+                      <div key={m.key} style={{
+                        display:'flex',alignItems:'center',gap:8,
+                        background:'var(--ink3)',border:'1px solid var(--line)',
+                        borderRadius:10,padding:'8px 10px',
+                      }}>
+                        <Icon size={22} color="var(--snow)" />
+                        <div style={{minWidth:0}}>
+                          <div style={{fontSize:14,fontWeight:600,color:'var(--snow)'}}>
+                            S/ {m.total.toFixed(2)}
+                          </div>
+                          <div style={{fontSize:12,color:'var(--mist)'}}>{m.label}</div>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Ticket de texto */}
@@ -4793,8 +4343,8 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
                   <pre style={{
                     background:'#fff',color:'#111',
                     fontFamily:"'Courier New',monospace",fontSize:9.5,
-                    lineHeight:1.65,padding:'10px 12px',borderRadius:10,
-                    border:'1px solid var(--line)',whiteSpace:'pre',margin:0,
+                    lineHeight:1.65,padding:'10px 12px',borderRadius:8,
+                    whiteSpace:'pre',margin:0,
                   }}>{textoReporte}</pre>
                 </div>
 
@@ -4803,9 +4353,9 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
                   <button
                     onClick={compartirReporte}
                     style={{
-                      flex:1,padding:'11px',borderRadius:'var(--r2)',border:'none',
-                      background:'var(--primary)',
-                      color:'var(--primary-fg)',fontWeight:700,fontSize:13,cursor:'pointer',
+                      flex:1,padding:'12px',borderRadius:'var(--r2)',border:'none',
+                      background:'var(--brand-ink)',
+                      color:'var(--on-brand)',fontWeight:600,fontSize:14,cursor:'pointer',
                       display:'flex',alignItems:'center',justifyContent:'center',gap:6,
                     }}
                   >
@@ -4816,8 +4366,8 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
                     style={{
                       flex:1,padding:'11px',borderRadius:'var(--r2)',
                       border:'1px solid var(--line2)',
-                      background:'transparent',color:'var(--snow)',
-                      fontWeight:600,fontSize:13,cursor:'pointer',
+                      background:'transparent',color:'var(--fog)',
+                      fontWeight:700,fontSize:12,cursor:'pointer',
                     }}
                   >
                     Cerrar
@@ -4937,47 +4487,50 @@ function TurnoScreen({ waiter, ventasTurno, setVentasTurno, turnoStart, setTurno
 
         {/* Lista de ventas — datos en tiempo real desde estado App */}
         {ventas.length === 0 ? (
-          <div className="empty-state">
-            <BarChart3 size={64} strokeWidth={1.2} style={{opacity:.35}} />
-            <div className="empty-state-title">Sin ventas en este turno</div>
-            <div className="empty-state-sub">
+          <div style={{textAlign:'center',padding:'40px 20px',color:'var(--fog)'}}>
+            <BarChart3 size={44} strokeWidth={1.5} style={{opacity:.25,marginBottom:10}} />
+            <div style={{fontSize:13,fontWeight:600}}>Sin ventas en este turno</div>
+            <div style={{fontSize:11,marginTop:5,color:'var(--ghost)'}}>
               Aquí aparecen las mesas que cobres durante el turno actual
             </div>
           </div>
         ) : (
           <>
-            <div style={{fontSize:15,fontWeight:600,color:'var(--snow)',margin:'4px 0 10px'}}>
+            <div style={{fontSize:15,fontWeight:600,color:'var(--snow)',marginBottom:8}}>
               Historial del turno
             </div>
             <div style={{display:'flex',flexDirection:'column',gap:6}}>
               {ventas.map((v,i) => {
-                const isEfect = v.metodo_pago === 'efectivo';
-                const metColor = isEfect ? 'var(--emerald)' : v.metodo_pago === 'yape' ? '#742eff' : v.metodo_pago === 'plin' ? '#0ea5e9' : v.metodo_pago === 'tarjeta' ? '#3b9eff' : 'var(--line2)';
+                const VIcon = PAYMENT_ICON_SVG[v.metodo_pago] || Banknote;
                 const hora = new Date(v.fecha_hora).toLocaleTimeString('es-PE',{hour:'2-digit',minute:'2-digit'});
                 const productList = (v.items||[]).map(it=>`${it.qty}× ${it.name}`).join(', ');
                 return (
                   <div key={v.id||i} style={{
                     background:'var(--ink2)', border:'1px solid var(--line)',
-                    borderLeft:`3px solid ${metColor}`,
-                    borderRadius:14, padding:'12px 14px',
+                    borderRadius:12, padding:'10px 12px',
                     display:'flex', alignItems:'center', gap:12,
                   }}>
-                    <PayIcon method={v.metodo_pago} size={30}/>
+                    <div style={{
+                      width:36,height:36,borderRadius:10,flexShrink:0,
+                      background:'var(--ink4)',
+                      display:'flex',alignItems:'center',justifyContent:'center',
+                    }}><VIcon size={26} color="var(--snow)" /></div>
                     <div style={{flex:1,minWidth:0}}>
-                      <div style={{fontSize:12,fontWeight:700,color:'var(--snow)'}}>
+                      <div style={{fontSize:14,fontWeight:600,color:'var(--snow)'}}>
                         Mesa {v.mesa_nro} · {v.zona||'General'}
-                        {v._pendiente && <span style={{marginLeft:6,fontSize:10,fontWeight:700,color:'#F59E0B'}}>⏳ sin sincronizar</span>}
                       </div>
                       <div style={{
-                        fontSize:10,color:'var(--mist)',marginTop:2,
+                        fontSize:12,color:'var(--mist)',marginTop:2,
                         overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',
                       }}>{productList||'Sin detalle'}</div>
                     </div>
                     <div style={{textAlign:'right',flexShrink:0}}>
-                      <div style={{fontSize:15,color:'var(--snow)',fontWeight:700}}>
+                      <div style={{fontSize:14,color:'var(--snow)',fontWeight:600}}>
                         {fmt(v.total)}
                       </div>
-                      <div style={{fontSize:9,color:'var(--fog)',marginTop:2}}>{hora}</div>
+                      <div style={{fontSize:12,color: v._offline ? 'var(--amber)' : 'var(--mist)',marginTop:2}}>
+                        {v._offline ? 'Esperando señal' : hora}
+                      </div>
                     </div>
                   </div>
                 );
@@ -5086,14 +4639,9 @@ async function recoverActiveOrders(waiterId) {
 
     if (error || !data || !data.length) return {};
 
-    // Pedidos ya COBRADOS en este celular cuyo pago aún no llega al servidor
-    // (sin conexión): no se recuperan como abiertos — se cobrarían dos veces.
-    const yaCobrados = pendingCobroOrderIds();
-
     // Deduplicar por mesa — nos quedamos con el pedido más reciente de cada mesa
     const byTable = {};
     data.forEach(ord => {
-      if (yaCobrados.has(ord.id)) return;
       const tbl = ord.table_number;
       if (!byTable[tbl]) {
         byTable[tbl] = {
@@ -5111,77 +4659,21 @@ async function recoverActiveOrders(waiterId) {
 }
 
 /* ══════════════════════════════════════════════
-   AVISOS "PEDIDO LISTO" YA ACEPTADOS — una sola vez por pedido
-   ══════════════════════════════════════════════
-   Antes, al volver a la app (o al salir y entrar al perfil), se volvían a
-   pedir TODOS los pedidos en estado "listo" y se mostraban otra vez,
-   aunque el mesero ya los hubiera aceptado. Ahora cada aviso aceptado se
-   guarda en este celular (localStorage, por mesero) y no se repite.
-   La firma incluye la cantidad de rondas del pedido: si después se envía
-   una ronda NUEVA a cocina y vuelve a quedar lista, ese aviso sí llega
-   (es un recojo distinto). Se borran solos los registros de más de 3 días.
-   Esta clave NO se borra al cerrar turno (a propósito).
-══════════════════════════════════════════════ */
-const ALERT_ACK_LS_KEY = 'antojitos_avisos_listo_vistos_v1';
-const ALERT_ACK_TTL_MS = 3 * 24 * 60 * 60 * 1000;
-const _alertShownThisSession = new Set(); // evita repetir campana por eventos duplicados
-
-function kitchenAlertSig(ord) {
-  const n = Array.isArray(ord?.rounds) ? ord.rounds.length : 0;
-  return `${ord?.id}#${n}`;
-}
-function _loadAlertAcks() {
-  try {
-    const o = JSON.parse(localStorage.getItem(ALERT_ACK_LS_KEY) || '{}');
-    return o && typeof o === 'object' && !Array.isArray(o) ? o : {};
-  } catch (_) { return {}; }
-}
-function isKitchenAlertAcked(waiterId, sig) {
-  if (!waiterId || !sig) return false;
-  return !!_loadAlertAcks()[`${waiterId}|${sig}`];
-}
-function ackKitchenAlert(waiterId, sig) {
-  if (!waiterId || !sig) return;
-  const acks = _loadAlertAcks();
-  const cutoff = Date.now() - ALERT_ACK_TTL_MS;
-  Object.keys(acks).forEach(k => { if (!(acks[k] > cutoff)) delete acks[k]; });
-  acks[`${waiterId}|${sig}`] = Date.now();
-  try { localStorage.setItem(ALERT_ACK_LS_KEY, JSON.stringify(acks)); } catch (_) {}
-}
-// true = este aviso debe mostrarse (no aceptado antes ni ya mostrado en esta sesión).
-// Lo marca como mostrado en la sesión para que eventos repetidos no vuelvan a sonar.
-function claimKitchenAlert(waiterId, sig) {
-  const key = `${waiterId}|${sig}`;
-  if (_alertShownThisSession.has(key) || isKitchenAlertAcked(waiterId, sig)) return false;
-  _alertShownThisSession.add(key);
-  return true;
-}
-
-/* ══════════════════════════════════════════════
    KITCHEN READY ALERT — Modal premium de notificación
 ══════════════════════════════════════════════ */
 function KitchenReadyAlert({ alert, onDismiss }) {
   const SECS = 20;
   const [remaining, setRemaining] = useState(SECS);
-  // Siempre la versión MÁS RECIENTE de onDismiss (antes el temporizador usaba
-  // la del primer render y, con dos avisos seguidos, cerraba el equivocado).
-  const dismissRef = useRef(onDismiss);
-  dismissRef.current = onDismiss;
-  const doneRef = useRef(false);
 
   useEffect(() => {
-    const tick = setInterval(() => setRemaining(r => Math.max(0, r - 1)), 1000);
+    const tick = setInterval(() => {
+      setRemaining(r => {
+        if (r <= 1) { clearInterval(tick); onDismiss(); return 0; }
+        return r - 1;
+      });
+    }, 1000);
     return () => clearInterval(tick);
   }, []);
-
-  // Al llegar a 0 se cierra UNA sola vez (fuera del setState: sin efectos
-  // secundarios dentro de la función de actualización).
-  useEffect(() => {
-    if (remaining === 0 && !doneRef.current) {
-      doneRef.current = true;
-      dismissRef.current();
-    }
-  }, [remaining]);
 
   const items = alert.items || [];
 
@@ -5446,20 +4938,74 @@ function App() {
   const waitersVersion = useWaitersVersion();
   const layoutVersion  = useMesasLayoutVersion();
   const [selectedTable,setSelectedTable] = useState(null);
+  // Referencia estable a discardAnulledOrder (definida más abajo) para el
+  // canal de tiempo real, que se crea una sola vez por mesero.
+  const discardAnulledOrderRef = useRef(() => {});
+  // ¿Impresión por red disponible? (se revisa al iniciar sesión, cada 30 s y al volver)
+  const [netPrint, setNetPrint] = useState(false);
+  const hasWaiter = !!waiter;
+  useEffect(() => {
+    if (!hasWaiter) { _netPrintActive = false; setNetPrint(false); return; }
+    let alive = true;
+    const check = () => refreshNetPrint().then(v => { if (alive) setNetPrint(v); });
+    check();
+    const id = setInterval(check, 30000);
+    const onVis = () => { if (document.visibilityState === 'visible') check(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { alive = false; clearInterval(id); document.removeEventListener('visibilitychange', onVis); };
+  }, [hasWaiter]);
+  /* ── Sesión del equipo (migracion-seguridad-fase-a-sesiones.sql) ──
+     Al abrir la app, cada 5 min y al volver a primer plano se confirma con el
+     servidor que este equipo sigue atado a ESTE mesero. Si la sesión venció
+     (18 h), se cerró desde otro lado o este equipo venía de la versión
+     anterior, se pide el PIN de nuevo. Los carritos guardados no se tocan.
+     Sin conexión no se decide nada (status 'unknown'). */
+  useEffect(() => {
+    if (!hasWaiter) return;
+    let alive = true;
+    const check = async () => {
+      const w = waiterRef.current;
+      if (!w) return;
+      const r = await currentDeviceSession(_supabase);
+      if (!alive) return;
+      if (r.status === 'ok') { _deviceSessionMode = true; if (r.session.waiter_id === w.id) return; }
+      // Método anterior con el modo estricto activo: nada se guardaría. Se avisa
+      // una vez por apertura (no se cierra la sesión: los carritos se conservan).
+      if (r.status === 'legacy' && !_avisoEstrictoMostrado && await anonBloqueadoPorModoEstricto()) {
+        if (!alive) return;
+        _avisoEstrictoMostrado = true;
+        alert('⚠ ' + MSG_MODO_ESTRICTO_SIN_SESION);
+        return;
+      }
+      if (r.status === 'ok' || r.status === 'none') {
+        setWaiter(null); persistWaiter(null);
+        try { navigator.serviceWorker?.ready.then(reg => reg.active?.postMessage({ type: 'CLEAR_WAITER' })).catch(()=>{}); } catch(_) {}
+        alert('Tu sesión en este equipo venció o cambió. Vuelve a ingresar tu PIN para continuar (tus mesas y carritos se conservan).');
+      }
+    };
+    check();
+    const id = setInterval(check, 5 * 60 * 1000);
+    const onVis = () => { if (document.visibilityState === 'visible') check(); };
+    document.addEventListener('visibilitychange', onVis);
+    // El token se renueva solo cada hora: se pasa al service worker
+    const { data: sub } = _supabase.auth.onAuthStateChange((_evt, session) => {
+      try { navigator.serviceWorker?.ready.then(reg => reg.active?.postMessage({ type: 'SET_TOKEN', accessToken: session?.access_token || null })).catch(()=>{}); } catch(_) {}
+    });
+    return () => { alive = false; clearInterval(id); document.removeEventListener('visibilitychange', onVis); sub?.subscription?.unsubscribe(); };
+  }, [hasWaiter]);
+
   const [showCart,setShowCart]             = useState(false);
   const [showTicket,setShowTicket]         = useState(false);
   const [showPayment,setShowPayment]       = useState(false);
-  // Facturación electrónica: pedido recién cobrado al que se le ofrece boleta/factura
-  const [comprobantePara,setComprobantePara] = useState(null);
   const [showSuccess,setShowSuccess]       = useState(null);
   // WiFi printer UI eliminado — solo Bluetooth + ventana web como fallback
   const [toasts,setToasts]         = useState([]);
   usePrintersVersion(); // re-renderiza el topbar/modales cuando cambia el registro de impresoras
   const [showPrinters, setShowPrinters] = useState(false);
-  const [showCliente, setShowCliente]   = useState(false);
   const [kitchenAlerts,setKitchenAlerts] = useState([]);
   const [accessDenied,setAccessDenied]   = useState(null); // {mesa, owner}
   const [showScan,setShowScan]           = useState(false); // escáner del QR de pedido del cliente
+  const [showJoin,setShowJoin]           = useState(false); // unir mesas (familias grandes)
   const [orderStatuses, setOrderStatuses] = useState({}); // orderId → status
   const [notifStatus,   setNotifStatus]   = useState(() => 'Notification' in window ? Notification.permission : 'unsupported');
   const [darkMode,      setDarkMode]      = useState(() => localStorage.getItem('antojitos_theme') === 'dark');
@@ -5470,9 +5016,13 @@ function App() {
 
   const waiterRef = useRef(waiter); // ref estable para closures asíncronos (visibilitychange, SW)
   const tablesRef = useRef(tables);
-  // Envases descartables: configuración y guardado diferido por mesa
-  const packCfg = usePackCfg();
-  const packTimersRef = useRef({});
+  // Guardados de pedido NUEVO aún en curso, por mesa: { token, promise }.
+  // handlePayment los espera antes de cobrar — antes, si el mesero cobraba
+  // mientras el INSERT del pedido seguía viajando (señal lenta), el cobro se
+  // hacía sin orderId: la venta quedaba en el reporte del mesero pero el
+  // pedido quedaba "pendiente" para siempre en el panel administrativo.
+  const pendingSavesRef = useRef({});
+  const payingRef       = useRef(false); // evita dos cobros simultáneos (doble toque)
 
   /* ── Toast ─────────────────── */
   const toast = useCallback((msg,type='info')=>{
@@ -5481,6 +5031,118 @@ function App() {
     setTimeout(()=>setToasts(p=>p.filter(t=>t.id!==id)),3500);
   },[]);
   const removeToast = id=>setToasts(p=>p.filter(t=>t.id!==id));
+
+  /* ── Cobros guardados sin señal → se envían solos al volver la conexión ──
+     Corre aunque no haya sesión iniciada (los cobros guardan quién cobró),
+     al abrir la app, al volver la red, al volver a primer plano y cada 20 s
+     mientras haya pendientes. Un solo envío a la vez (también entre pestañas). */
+  const [cobrosPend, setCobrosPend] = useState(() => loadCobrosPendientes());
+  const [syncingCobros, setSyncingCobros] = useState(false);
+  const syncingCobrosRef = useRef(false);
+  const refreshCobros = useCallback(() => setCobrosPend(loadCobrosPendientes()), []);
+
+  const quitarVentaOptimista = useCallback(cobroId => {
+    setVentasTurno(prev => prev.filter(v => v._cobroId !== cobroId));
+  }, []);
+
+  const syncCobros = useCallback(async (manual = false) => {
+    if (syncingCobrosRef.current) return;
+    const run = async () => {
+      if (syncingCobrosRef.current) return;
+      syncingCobrosRef.current = true;
+      setSyncingCobros(true);
+      try {
+        const lista = loadCobrosPendientes()
+          .filter(c => c.status === 'pendiente' || (manual && c.status === 'error'))
+          .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        for (const c0 of lista) {
+          // Siempre la versión guardada más reciente (otra pestaña pudo cambiarla)
+          const c = loadCobrosPendientes().find(x => x.id === c0.id);
+          if (!c) continue;
+          const intento = { attempts: (c.attempts || 0) + 1, lastTry: Date.now() };
+
+          // 1) Pedido del cobro
+          const rp = await resolverPedidoCobro(c);
+          if (rp.net === false) { patchCobroPendiente(c.id, intento); break; } // sigue sin señal
+          if (!rp.orderId) {
+            patchCobroPendiente(c.id, { ...intento, status: 'error', lastError: rp.error || 'no se encontró el pedido' });
+            toast(`⚠ Cobro guardado de Mesa ${c.mesa} (${fmt(c.total)}): ${rp.error || 'no se encontró el pedido'}`, 'err');
+            continue;
+          }
+          if (rp.created) deductRoundStock(rp.orderId, 1).catch(() => {});
+          if (rp.orderId !== c.orderId) patchCobroPendiente(c.id, { orderId: rp.orderId });
+          const cc = { ...c, orderId: rp.orderId };
+
+          // 2) ¿Liberar la mesa? No, si en este teléfono ya hay un cliente nuevo en ella.
+          const local   = (tablesRef.current || []).find(t => t.id === cc.mesa);
+          const liberar = !(local && local.occupied && local.openAt !== cc.openAt);
+
+          // 3) Cobro atómico (o método anterior si falta la migración)
+          let res = await registrarCobroRPC(cc, liberar);
+          if (!res.ok && res.missing) res = await reenviarCobroLegacy(cc, liberar);
+
+          if (res.ok) {
+            removeCobroPendiente(cc.id);
+            if (res.resultado === 'ya_cobrado' && !res.repetido) {
+              quitarVentaOptimista(cc.id);
+              toast(`ℹ Mesa ${cc.mesa}: Caja ya había cobrado este pedido — el cobro guardado (${fmt(cc.total)}) NO se registró para no duplicarlo`, 'info');
+            } else {
+              toast(`✓ Cobro de Mesa ${cc.mesa} (${fmt(cc.total)}) enviado al sistema`, 'ok');
+            }
+            continue;
+          }
+          if (res.network) { patchCobroPendiente(cc.id, intento); break; }
+          // Rechazo real de la base: se conserva (no se borra una venta) y se avisa.
+          patchCobroPendiente(cc.id, { ...intento, status: 'error', lastError: res.error || 'error' });
+          toast(`⚠ Cobro guardado de Mesa ${cc.mesa} (${fmt(cc.total)}) NO se pudo registrar: ${res.error}. Avisa a Caja.`, 'err');
+        }
+      } catch (e) {
+        console.warn('[Cobros] sincronización falló:', e?.message);
+      } finally {
+        syncingCobrosRef.current = false;
+        setSyncingCobros(false);
+        refreshCobros();
+      }
+    };
+    try {
+      if (navigator.locks && typeof navigator.locks.request === 'function') {
+        await navigator.locks.request('mafc-cobros-sync', { ifAvailable: true }, async lock => { if (lock) await run(); });
+        return;
+      }
+    } catch (_) { /* sin Web Locks: se sigue sin él (el cobro igual es idempotente) */ }
+    await run();
+  }, [toast, refreshCobros, quitarVentaOptimista]);
+
+  useEffect(() => {
+    const tick = () => { if (loadCobrosPendientes().some(c => c.status === 'pendiente')) syncCobros(false); };
+    const first = setTimeout(tick, 2500);
+    const iv    = setInterval(tick, 20000);
+    const onVis = () => { if (document.visibilityState === 'visible') tick(); };
+    const onStorage = e => { if (e.key === COBROS_KEY) refreshCobros(); };
+    window.addEventListener('online', tick);
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      clearTimeout(first); clearInterval(iv);
+      window.removeEventListener('online', tick);
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [syncCobros, refreshCobros]);
+
+  const descartarCobro = useCallback(id => {
+    const c = loadCobrosPendientes().find(x => x.id === id);
+    if (!c) return;
+    const ok = window.confirm(
+      `¿Descartar el cobro guardado de la Mesa ${c.mesa} por ${fmt(c.total)}?\n\n` +
+      'Ese dinero NO quedará registrado en el sistema. Hazlo solo si Caja ya lo registró a mano.'
+    );
+    if (!ok) return;
+    removeCobroPendiente(id);
+    quitarVentaOptimista(id);
+    refreshCobros();
+    toast(`Cobro de Mesa ${c.mesa} descartado`, 'info');
+  }, [toast, refreshCobros, quitarVentaOptimista]);
 
   /* ── Dark Mode Toggle ──────────────────────────────────────────────── */
   const toggleDark = useCallback(()=>{
@@ -5529,17 +5191,28 @@ function App() {
       .order('fecha_hora', { ascending: false })
       .then(({ data, error }) => {
         if (!mounted) return;
-        // Cobros guardados en el celular que aún no llegan al servidor: se
-        // muestran en el turno (marcados como pendientes) para que cuadre la caja.
-        const pend = pendingVentasFor(waiter.id, ts);
-        if (error) {
-          console.warn('[Turno] fetch inicial:', error.message);
-          if (pend.length) setVentasTurno(prev => prev.length ? prev : pend);
-        } else {
-          const rows = data || [];
-          const ids  = new Set(rows.map(v => v.client_op_id).filter(Boolean));
-          setVentasTurno([...pend.filter(p => !ids.has(p.client_op_id)), ...rows]);
-        }
+        if (error) { console.warn('[Turno] fetch inicial:', error.message); return; }
+        // + los cobros de este mesero guardados sin señal (aún no están en la base)
+        const reales = data || [];
+        const enBase = new Set(reales.map(v => v.cobro_id).filter(Boolean));
+        const pend = loadCobrosPendientes()
+          .filter(c => String(c.waiterId) === String(waiter.id) && !enBase.has(c.id) && new Date(c.paidAt) >= ts)
+          .flatMap(c => (c.method === 'mixto' ? (c.legs || []) : [{ metodo: c.method, monto: c.total }]).map((leg, idx) => ({
+            id: `opt_${c.id}_${idx}`, _opt: true, _cobroId: c.id, _offline: true,
+            mesero_id: c.waiterId, mesero_nombre: c.waiterName, mesa_nro: c.mesa,
+            total: parseFloat(Number(leg.monto).toFixed(2)), metodo_pago: leg.metodo, zona: c.zona,
+            fecha_hora: c.paidAt, items: (c.items || []).map(i => ({ id: i.id, name: i.name, price: i.price, qty: i.qty })),
+          })));
+        setVentasTurno(prev => {
+          // Conserva las ventas optimistas hechas mientras esta carga viajaba
+          const mismaVenta = (v, r) => r.cobro_id
+            ? r.cobro_id === v._cobroId
+            : (r.mesa_nro === v.mesa_nro && r.metodo_pago === v.metodo_pago &&
+               Math.abs(new Date(r.fecha_hora) - new Date(v.fecha_hora)) < 30_000);
+          const optVivas = prev.filter(v => v._opt && !enBase.has(v._cobroId) &&
+            !pend.some(p => p.id === v.id) && !reales.some(r => mismaVenta(v, r)));
+          return [...pend, ...optVivas, ...reales];
+        });
       });
 
     // Suscripción única para todo el turno
@@ -5563,14 +5236,14 @@ function App() {
             // llegar borraría de golpe las demás entradas optimistas antes de
             // que su contraparte real llegara (parpadeo del total del turno).
             const DEDUP = 30_000;
+            const cobroId = payload.new.cobro_id || null;
             const filtered = prev.filter(v => !(
-              v._opt === true && (
-                (payload.new.client_op_id && v.client_op_id === payload.new.client_op_id) || (
-                  v.mesa_nro === payload.new.mesa_nro &&
-                  v.metodo_pago === payload.new.metodo_pago &&
-                  Math.abs(new Date(v.fecha_hora) - ventaTime) < DEDUP
-                )
-              )
+              v._opt === true && cobroId && v._cobroId === cobroId && v.metodo_pago === payload.new.metodo_pago
+            )).filter(v => !(
+              v._opt === true && !cobroId &&
+              v.mesa_nro === payload.new.mesa_nro &&
+              v.metodo_pago === payload.new.metodo_pago &&
+              Math.abs(new Date(v.fecha_hora) - ventaTime) < DEDUP
             ));
             // Evitar duplicado si ya existe el ID real de Supabase
             if (filtered.some(v => v.id === payload.new.id)) return filtered;
@@ -5674,8 +5347,7 @@ function App() {
     id: r.id, cat: r.cat, name: r.name, price: Number(r.price) || 0,
     img: r.img_url || null, description: r.description || null,
     available: r.available ?? true,
-    stock: r.stock ?? null, // null = sin límite (∞)
-    variants: normalizeVariants(r.variants), // tamaños (Fuente P./M./G.) — [] = precio único
+    variants: normalizeVariants(r.variants),
   });
   // Versión parcial para eventos UPDATE — mismo motivo que applyRow arriba:
   // no reemplazar el plato completo para no perder img_url si Postgres omitió
@@ -5688,7 +5360,6 @@ function App() {
     if ('img_url'     in r) out.img         = r.img_url || null;
     if ('description' in r) out.description = r.description || null;
     if ('available'   in r) out.available   = r.available ?? true;
-    if ('stock'       in r) out.stock       = r.stock ?? null;
     if ('variants'    in r) out.variants    = normalizeVariants(r.variants);
     return out;
   };
@@ -5910,20 +5581,19 @@ function App() {
         const { data } = await _supabase.from('mesas').select('*').order('numero_mesa');
         if (cancelled || !data) return;
 
-        // Mesas que este celular ya cobró y liberó, pero cuyo cobro aún no llegó
-        // al servidor (sin conexión): no se vuelven a marcar ocupadas.
-        const mesasCobradas = pendingCobroMesas();
-
         setTables(prev => prev.map(t => {
           const m = data.find(r => r.numero_mesa === t.id);
           if (!m) return t;
-          if (m.estado === 'ocupada' && waiter && m.mesero_nombre === waiter.name && mesasCobradas.has(t.id) && !t.occupied) return t;
           if (m.estado === 'libre') {
-            if (t.waiterId && waiter && t.waiterId === waiter.id && !t.joinedTo) return t;
-            return { ...t, occupied: false, waiterId: null, waiterName: null, waiterColor: null, ...(t.joinedTo ? { items: [], rounds: [], packaging: 0, packagingUnit: null, packagingSaved: 0, cliente: null, descuento: null, openAt: null, joinedTo: null } : {}) };
+            // Mi mesa con pedido se conserva; una mesa UNIDA (sin pedido propio) se libera.
+            if (t.waiterId && waiter && t.waiterId === waiter.id && !t.unidaA) return t;
+            return { ...t, occupied: false, waiterId: null, waiterName: null, waiterColor: null, unidaA: null };
           }
           if (m.estado === 'ocupada') {
             const isMine = waiter && m.mesero_nombre === waiter.name;
+            // Mesa ya cobrada en este teléfono, con el cobro esperando señal:
+            // no se "reabre" (evita cobrarla dos veces).
+            if (isMine && !t.occupied && mesaConCobroPendiente(t.id)) return t;
             if (isMine) {
               /* CRITICAL FIX: restaurar waiterId real para que handleCloseTable
                  funcione correctamente tras recargar la página o volver a iniciar
@@ -5935,6 +5605,7 @@ function App() {
                 waiterName:  waiter.name,
                 waiterColor: waiter.color,
                 occupied:    true,
+                unidaA:      m.unida_a ?? null,
               };
             }
             return {
@@ -5942,18 +5613,18 @@ function App() {
               waiterId:    m.mesero_nombre ? `ext-${m.mesero_nombre}` : t.waiterId,
               waiterName:  m.mesero_nombre || null,
               waiterColor: m.mesero_color  || null,
+              unidaA:      m.unida_a ?? null,
             };
           }
           return t;
         }));
-        setTables(prev => applyMesaJoins(prev, data));
 
         /* Recuperar ítems desde Supabase si el carrito local está vacío.
            Ocurre cuando el mesero regresa después de que el navegador limpió
            el localStorage, o tras un cierre accidental de la pestaña. */
         if (waiter) {
           const myMesas = data.filter(
-            m => m.estado === 'ocupada' && m.mesero_nombre === waiter.name && !mesasCobradas.has(m.numero_mesa)
+            m => m.estado === 'ocupada' && m.mesero_nombre === waiter.name
           );
           if (myMesas.length > 0) {
             const recovered = await recoverActiveOrders(waiter.id);
@@ -5974,6 +5645,8 @@ function App() {
                   rounds:          needsRounds ? rec.rounds : (t.rounds || []),
                 };
               }
+              // Pedido ya cobrado en este teléfono (cobro esperando señal) → no restaurar
+              if (cobroPendienteDeMesa(t.id, rec.orderId, null)) return t;
               // Carrito vacío → restaurar ítems, rondas y orderId desde Supabase
               return {
                 ...t,
@@ -5988,21 +5661,24 @@ function App() {
             // Fetch del estado actual de los pedidos recuperados (badge en tarjeta de mesa)
             const orderIds = Object.values(recovered).map(r => r.orderId).filter(Boolean);
             if (orderIds.length && !cancelled) {
-              fetchOrdersPackaging(orderIds).then(pm => {
-                if (cancelled || !Object.keys(pm).length) return;
-                setTables(prev => prev.map(t => {
-                  const r = t.supabaseOrderId && pm[t.supabaseOrderId];
-                  // Solo si no hay un cambio local sin guardar
-                  if (!r || clampPackaging(t.packaging) !== clampPackaging(t.packagingSaved)) return t;
-                  return { ...t, packaging: r.count, packagingSaved: r.count, packagingUnit: r.unit };
-                }));
-              });
               _supabase.from('orders').select('id, status').in('id', orderIds)
                 .then(({ data: oData }) => {
                   if (!oData || cancelled) return;
                   const map = {};
                   oData.forEach(o => { map[o.id] = o.status; });
                   setOrderStatuses(prev => ({ ...prev, ...map }));
+                }).catch(() => {});
+              // Envases guardados (si la migración existe; si no, se ignora)
+              _supabase.from('orders').select('id, packaging_count, packaging_unit').in('id', orderIds)
+                .then(({ data: pData, error: pErr }) => {
+                  if (pErr || !pData || cancelled) return;
+                  const byId = new Map(pData.map(o => [o.id, o]));
+                  setTables(prev => prev.map(t => {
+                    const o = t.supabaseOrderId && byId.get(t.supabaseOrderId);
+                    if (!o || (t.pkCount || 0) > 0) return t; // no pisar lo que el mesero ya tenía
+                    const c = clampPackagingCount(o.packaging_count);
+                    return c > 0 ? { ...t, pkCount: c, pkSaved: c, pkUnit: normalizePackagingUnit(o.packaging_unit) } : t;
+                  }));
                 }).catch(() => {});
             }
           }
@@ -6014,42 +5690,80 @@ function App() {
 
     syncMesas();
 
+    /* ── Traspaso de mesa (admin/caja → transferir_mesa) ──────────────────
+       · Me la pasaron: se vuelve a sincronizar y syncMesas() recupera el
+         pedido desde la base (ítems ya enviados, rondas y orderId). No se
+         reenvía nada a cocina: los ítems llegan con sentQty = qty.
+       · Me la quitaron: se confirma en `orders` que el pedido ya es de otro
+         mozo (no basta el mapa de mesas) y recién ahí se suelta localmente. */
+    let resyncTimer = null;
+    const scheduleResync = () => {
+      clearTimeout(resyncTimer);
+      resyncTimer = setTimeout(() => { if (!cancelled) syncMesas(); }, 600);
+    };
+    const verifyTransferOut = async (tableId, orderId, newName) => {
+      try {
+        const { data, error } = await _supabase.from('orders')
+          .select('id, waiter_id, waiter_name, status').eq('id', orderId).maybeSingle();
+        if (cancelled || error || !data || !waiter) return;
+        if (data.waiter_id === waiter.id || data.status === 'anulado') return;
+        const toName = data.waiter_name || newName || 'otro mozo';
+        const local = tablesRef.current.find(t => t.id === tableId);
+        const unsent = (local?.items || []).reduce((a, i) => a + Math.max(0, (i.qty || 0) - (i.sentQty || 0)), 0);
+        setOrderStatuses(prev => { const n = { ...prev }; delete n[orderId]; return n; });
+        setKitchenAlerts(prev => prev.filter(a => a.orderId !== orderId));
+        setTables(prev => prev.map(t => {
+          if (!(t.id === tableId && t.supabaseOrderId === orderId) && t.unidaA !== tableId) return t;
+          return {
+            ...t, items: [], rounds: [], supabaseOrderId: null, candidateOrderId: null, pkCount: 0, pkUnit: null, pkSaved: 0,
+            occupied: true, waiterId: `ext-${toName}`, waiterName: toName,
+          };
+        }));
+        toast(`🔁 Mesa ${tableId} transferida a ${toName}${unsent ? ` — tenías ${unsent} plato(s) SIN ENVIAR: avísale` : ''}`, 'info');
+      } catch (_) { /* sin red: se reintenta con la próxima sincronización */ }
+    };
+
     // Suscripción Realtime — cambios de otros meseros
     const channel = _supabase
       .channel('mesas-sync-mesero')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'mesas' }, payload => {
         if (!payload.new) return;
         const { numero_mesa, estado, mesero_nombre, mesero_color } = payload.new;
-        const unidaA = Number.isInteger(payload.new.unida_a) ? payload.new.unida_a : null;
+        const unidaA = payload.new.unida_a ?? null; // mesas unidas (migracion-mejoras-local.sql)
+        if (waiter && estado === 'ocupada') {
+          const local   = tablesRef.current.find(t => t.id === numero_mesa);
+          const wasMine = !!local && local.waiterId === waiter.id;
+          const nowMine = mesero_nombre === waiter.name;
+          if (nowMine && !wasMine && !unidaA) scheduleResync();
+          if (wasMine && !nowMine && local.supabaseOrderId && !local.unidaA) {
+            verifyTransferOut(numero_mesa, local.supabaseOrderId, mesero_nombre);
+          }
+        }
         setTables(prev => prev.map(t => {
           if (t.id !== numero_mesa) return t;
           if (estado === 'libre') {
-            // Si es MI mesa, no la libero por Realtime (handlePayment ya actualizó local)
-            // — salvo que fuera una mesa UNIDA (no tiene pedido propio).
-            if (waiter && t.waiterId === waiter.id && !t.joinedTo) return t;
-            return { ...t, occupied: false, waiterId: null, waiterName: null, waiterColor: null, items: [], rounds: [], packaging: 0, packagingUnit: null, packagingSaved: 0, cliente: null, descuento: null, openAt: null, joinedTo: null };
+            // Si es MI mesa, no la libero por Realtime (handlePayment ya actualizó local)…
+            // salvo que sea una mesa UNIDA: se libera sola cuando se cobra la principal.
+            if (waiter && t.waiterId === waiter.id && !t.unidaA) return t;
+            return { ...t, occupied: false, waiterId: null, waiterName: null, waiterColor: null, items: [], rounds: [], openAt: null, candidateOrderId: null, unidaA: null, pkCount: 0, pkUnit: null, pkSaved: 0 };
           }
           if (estado === 'ocupada') {
             const isMine = waiter && mesero_nombre === waiter.name;
-            if (isMine) {
-              // Mesa unida a una mía (p. ej. desde mi otro celular): marcarla como mía
-              if (unidaA && !t.occupied) return { ...t, occupied: true, waiterId: waiter.id, waiterName: waiter.name, waiterColor: waiter.color };
-              return t; // No sobreescribir mi propio estado local
-            }
+            if (isMine) return t.unidaA === unidaA ? t : { ...t, unidaA }; // no sobreescribir mi estado local
             return {
               ...t, occupied: true,
               waiterId:    mesero_nombre ? `ext-${mesero_nombre}` : t.waiterId,
               waiterName:  mesero_nombre || null,
               waiterColor: mesero_color  || null,
+              unidaA,
             };
           }
           return t;
         }));
-        setTables(prev => applyMesaJoins(prev, [{ numero_mesa, unida_a: unidaA }]));
       })
       .subscribe();
 
-    return () => { cancelled = true; _supabase.removeChannel(channel); };
+    return () => { cancelled = true; clearTimeout(resyncTimer); _supabase.removeChannel(channel); };
   }, [waiter, layoutVersion]); // Se re-ejecuta cuando el mesero inicia sesión o cambia la distribución de mesas
 
   /* ── Kitchen Realtime — notifica al mesero cuando su pedido está listo ── */
@@ -6066,17 +5780,16 @@ function App() {
           // Estado del pedido (badge de la tarjeta de mesa). Antes vivía en un
           // canal aparte (`ord-status-…`) con el MISMO filtro: cada cambio de un
           // pedido viajaba dos veces al teléfono. Ahora llega una sola vez.
-          setOrderStatuses(prev => ({ ...prev, [ord.id]: ord.status }));
-
-          // Anulado por el administrador: liberar la mesa en este celular
+          // Pedido ANULADO por el admin: la base de datos ya devolvió stock e
+          // insumos y liberó la mesa. Aquí se limpia la mesa local (solo si
+          // ese pedido sigue siendo el de la mesa) para que el mesero no siga
+          // trabajando sobre un pedido que ya no existe.
           if (ord.status === 'anulado') {
-            setTables(prev => prev.map(t => t.supabaseOrderId === ord.id
-              ? { ...t, items: [], rounds: [], packaging: 0, packagingUnit: null, packagingSaved: 0, cliente: null, descuento: null, occupied: false, waiterId: null, waiterName: null, waiterColor: null, openAt: null, supabaseOrderId: null }
-              : t));
-            setKitchenAlerts(prev => prev.filter(a => a.orderId !== ord.id));
-            toast(`🚫 Mesa ${ord.table_number} — pedido anulado por administración`, 'err');
+            discardAnulledOrderRef.current(ord.table_number, ord.id);
             return;
           }
+
+          setOrderStatuses(prev => ({ ...prev, [ord.id]: ord.status }));
 
           // Sincroniza SIEMPRE el historial de rondas de la mesa (independiente
           // del estado agregado) para que el indicativo "Ronda 1 Lista / Ronda 2
@@ -6097,20 +5810,35 @@ function App() {
               if (justReady.length && ord.status !== 'ready') {
                 justReady.forEach(r => toast(`✅ Mesa ${ord.table_number} — Ronda ${r.n} lista para servir`, 'ok'));
               }
+              // Platos sueltos que cocina despachó desde PRODUCCIÓN (la ronda
+              // aún no está completa): aviso liviano con el nombre del plato.
+              // Si la ronda ya quedó lista, ya avisó el bloque de arriba.
+              const readyNames = [];
+              ord.rounds.forEach(r => {
+                if (!r || r.status === 'listo' || !Array.isArray(r.items)) return;
+                const before = prevRounds.find(p => p.n === r.n);
+                if (!before || !Array.isArray(before.items)) return;
+                r.items.forEach((it, i) => {
+                  const old = before.items[i];
+                  if (it && it.ready && old && !old.ready) readyNames.push(`${it.qty || 1}× ${it.name || '?'}`);
+                });
+              });
+              if (readyNames.length) {
+                playKitchenBell();
+                toast(`🍽 Mesa ${ord.table_number} — Listo para servir: ${readyNames.slice(0, 4).join(', ')}${readyNames.length > 4 ? '…' : ''}`, 'ok');
+              }
               return { ...t, rounds: ord.rounds };
             }));
           }
 
           if (ord.status !== 'ready') return;
-          // Ya aceptado antes (o ya avisado en esta sesión) → no repetir
-          const sig = kitchenAlertSig(ord);
-          if (!claimKitchenAlert(waiter.id, sig)) return;
+          if (isReadyAcked(readyAckKey(ord))) return; // ya aceptado — no repetir
           playKitchenBell();
           speakKitchenReady(ord.table_number, waiter?.name);
           setKitchenAlerts(prev => [
             ...prev.filter(a => a.orderId !== ord.id),
             {
-              id: Date.now(), orderId: ord.id, sig,
+              id: Date.now(), orderId: ord.id, ackKey: readyAckKey(ord),
               mesa: ord.table_number, zone: ord.zone || 'General',
               items: Array.isArray(ord.items) ? ord.items : [],
               total: ord.total || 0,
@@ -6126,7 +5854,7 @@ function App() {
             try {
               const n = new Notification(`🔔 Mesa ${ord.table_number} — Pedido listo`, {
                 body: previewItems || `${waiter.name}: el pedido está listo para servir.`,
-                icon: 'img/logo/logo.png',
+                icon: 'img/logo/la-previa.png',
                 tag : `kitchen-ready-${ord.id}`,
                 renotify: true,
                 requireInteraction: true,
@@ -6142,7 +5870,7 @@ function App() {
               if (reg?.active) reg.active.postMessage({
                 type: 'KITCHEN_READY',
                 mesa: ord.table_number, zone: ord.zone || 'General',
-                waiterName: waiter?.name, orderId: ord.id, sig,
+                waiterName: waiter?.name, orderId: ord.id,
                 items: Array.isArray(ord.items) ? ord.items.slice(0,3) : [],
               });
             }).catch(() => {});
@@ -6160,17 +5888,16 @@ function App() {
         payload => {
           const ord = payload.new;
           if (!ord || ord.kitchen_status !== 'ready' || ord.zone !== 'Para Llevar') return;
-          const sig = kitchenAlertSig(ord);
-          if (!claimKitchenAlert(waiter.id, sig)) return; // ya aceptado / ya avisado
           let info = {};
           try { info = JSON.parse(ord.notes || '{}'); } catch(_) {}
           const customerName = info.customerName || 'Cliente';
+          if (isReadyAcked(readyAckKey(ord))) return; // ya aceptado — no repetir
           playKitchenBell();
           speakTakeawayReady(customerName);
           setKitchenAlerts(prev => [
             ...prev.filter(a => a.orderId !== ord.id),
             {
-              id: Date.now(), orderId: ord.id, sig,
+              id: Date.now(), orderId: ord.id, ackKey: readyAckKey(ord),
               mesa: 0, zone: 'Para Llevar',
               customerName,
               items: Array.isArray(ord.items) ? ord.items : [],
@@ -6185,7 +5912,7 @@ function App() {
             try {
               const n = new Notification(`🥡 ${customerName} — Para Llevar listo`, {
                 body: previewItems || `El pedido para llevar de ${customerName} está listo.`,
-                icon: 'img/logo/logo.png',
+                icon: 'img/logo/la-previa.png',
                 tag : `takeaway-ready-${ord.id}`,
                 renotify: true,
                 requireInteraction: true,
@@ -6200,7 +5927,7 @@ function App() {
               if (reg?.active) reg.active.postMessage({
                 type: 'KITCHEN_READY',
                 mesa: 0, zone: 'Para Llevar',
-                customerName, waiterName: waiter?.name, orderId: ord.id, sig,
+                customerName, waiterName: waiter?.name, orderId: ord.id,
                 items: Array.isArray(ord.items) ? ord.items.slice(0,3) : [],
               });
             }).catch(() => {});
@@ -6214,18 +5941,17 @@ function App() {
           const ord = payload.new;
           if (!ord || ord.kitchen_status !== 'ready') return;
           if (!['Delivery', 'Recojo en Local'].includes(ord.zone)) return;
-          const sig = kitchenAlertSig(ord);
-          if (!claimKitchenAlert(waiter.id, sig)) return; // ya aceptado / ya avisado
           let info = {};
           try { info = JSON.parse(ord.notes || '{}'); } catch(_) {}
           const customerName = info.customerName || 'Cliente';
           const zoneIcon     = ord.zone === 'Delivery' ? '🛵' : '🏪';
+          if (isReadyAcked(readyAckKey(ord))) return; // ya aceptado — no repetir
           playKitchenBell();
           speakExternalReady(customerName, ord.zone);
           setKitchenAlerts(prev => [
             ...prev.filter(a => a.orderId !== ord.id),
             {
-              id: Date.now(), orderId: ord.id, sig,
+              id: Date.now(), orderId: ord.id, ackKey: readyAckKey(ord),
               mesa: 0, zone: ord.zone,
               customerName,
               items: Array.isArray(ord.items) ? ord.items : [],
@@ -6240,7 +5966,7 @@ function App() {
             try {
               const n = new Notification(`${zoneIcon} ${customerName} — ${ord.zone} listo`, {
                 body: previewItems || `El pedido de ${ord.zone} para ${customerName} está listo para entregar.`,
-                icon: 'img/logo/logo.png',
+                icon: 'img/logo/la-previa.png',
                 tag : `external-ready-${ord.id}`,
                 renotify: true,
                 requireInteraction: true,
@@ -6255,7 +5981,7 @@ function App() {
               if (reg?.active) reg.active.postMessage({
                 type: 'KITCHEN_READY',
                 mesa: 0, zone: ord.zone,
-                customerName, waiterName: waiter?.name, orderId: ord.id, sig,
+                customerName, waiterName: waiter?.name, orderId: ord.id,
                 items: Array.isArray(ord.items) ? ord.items.slice(0,3) : [],
               });
             }).catch(() => {});
@@ -6281,6 +6007,12 @@ function App() {
        2. Re-fetch de estados de pedidos activos
        3. Detección de pedidos "ready" que el mesero perdió mientras estaba fuera
   ── */
+  // Impresoras recordadas: se reconectan solas al entrar (sin buscar ni elegir).
+  useEffect(() => {
+    if (!waiter) return;
+    PrinterRegistry.autoReconnectAll();
+  }, [waiter?.id]);
+
   useEffect(() => {
     if (!waiter) return;
 
@@ -6290,6 +6022,9 @@ function App() {
     let lastResync = 0;
     const handleVisibility = async () => {
       if (document.visibilityState !== 'visible') return;
+
+      // Impresoras recordadas que se desconectaron con la pantalla apagada
+      PrinterRegistry.autoReconnectAll();
 
       // Paso 0 — Sincronizar permisos de notificación
       if ('Notification' in window) setNotifStatus(Notification.permission);
@@ -6310,18 +6045,18 @@ function App() {
             if (m.estado === 'libre') {
               // Nunca liberar una mesa que yo tenga con ítems activos
               if (t.waiterId === w.id && t.items?.length > 0) return t;
-              return { ...t, occupied: false, waiterId: null, waiterName: null, waiterColor: null, items: [], rounds: [], packaging: 0, packagingUnit: null, packagingSaved: 0, cliente: null, descuento: null, openAt: null, supabaseOrderId: null, joinedTo: null };
+              return { ...t, occupied: false, waiterId: null, waiterName: null, waiterColor: null, items: [], rounds: [], openAt: null, supabaseOrderId: null, candidateOrderId: null, unidaA: null, pkCount: 0, pkUnit: null, pkSaved: 0 };
             }
             if (m.estado === 'ocupada') {
               const isMine = m.mesero_nombre === w.name;
-              if (isMine) return { ...t, waiterId: w.id, waiterName: w.name, waiterColor: w.color, occupied: true };
+              if (isMine && !t.occupied && mesaConCobroPendiente(t.id)) return t;
+              if (isMine) return { ...t, waiterId: w.id, waiterName: w.name, waiterColor: w.color, occupied: true, unidaA: m.unida_a ?? null };
               // Mesa de otro mesero — no sobreescribir si es mía localmente
               if (t.waiterId === w.id) return t;
-              return { ...t, occupied: true, waiterId: m.mesero_nombre ? `ext-${m.mesero_nombre}` : t.waiterId, waiterName: m.mesero_nombre || null, waiterColor: m.mesero_color || null };
+              return { ...t, occupied: true, waiterId: m.mesero_nombre ? `ext-${m.mesero_nombre}` : t.waiterId, waiterName: m.mesero_nombre || null, waiterColor: m.mesero_color || null, unidaA: m.unida_a ?? null };
             }
             return t;
           }));
-          setTables(prev => applyMesaJoins(prev, mesasData));
         }
 
         // Paso 2 — Re-fetch de estados de pedidos del mesero
@@ -6330,67 +6065,31 @@ function App() {
           .map(t => t.supabaseOrderId).filter(Boolean);
         if (myOrderIds.length) {
           const { data: ordData } = await _supabase.from('orders').select('id, status').in('id', myOrderIds);
-          fetchOrdersDescuento(myOrderIds).then(dm => {
-            if (!Object.keys(dm).length) return;
-            setTables(prev => prev.map(t => {
-              if (!t.supabaseOrderId || !(t.supabaseOrderId in dm)) return t;
-              return sameDesc(t.descuento || null, dm[t.supabaseOrderId]) ? t : { ...t, descuento: dm[t.supabaseOrderId] };
-            }));
-          });
-          fetchOrdersPackaging(myOrderIds).then(pm => {
-            if (!Object.keys(pm).length) return;
-            setTables(prev => prev.map(t => {
-              const r = t.supabaseOrderId && pm[t.supabaseOrderId];
-              if (!r || clampPackaging(t.packaging) !== clampPackaging(t.packagingSaved)) return t;
-              if (r.count === clampPackaging(t.packaging) && r.unit === (t.packagingUnit ?? null)) return t;
-              return { ...t, packaging: r.count, packagingSaved: r.count, packagingUnit: r.unit };
-            }));
-          });
           if (ordData) {
             const map = {};
             ordData.forEach(o => { map[o.id] = o.status; });
             setOrderStatuses(prev => ({ ...prev, ...map }));
-            // Pedidos anulados mientras el mesero estaba fuera: liberar sus mesas
-            const anulados = new Set(ordData.filter(o => o.status === 'anulado').map(o => o.id));
-            if (anulados.size) {
-              setTables(prev => prev.map(t => anulados.has(t.supabaseOrderId)
-                ? { ...t, items: [], rounds: [], packaging: 0, packagingUnit: null, packagingSaved: 0, cliente: null, descuento: null, occupied: false, waiterId: null, waiterName: null, waiterColor: null, openAt: null, supabaseOrderId: null }
-                : t));
-              setKitchenAlerts(prev => prev.filter(a => !anulados.has(a.orderId)));
-              toast(`🚫 ${anulados.size === 1 ? 'Un pedido fue anulado' : `${anulados.size} pedidos fueron anulados`} por administración`, 'err');
-            }
           }
         }
 
         // Paso 3 — Detectar pedidos "ready" que se perdieron mientras el WS estaba inactivo
-        // Se pide `rounds` para calcular la misma firma que Realtime; si la
-        // columna aún no existe, se reintenta sin ella (firma = pedido#0).
-        let { data: readyOrders, error: readyErr } = await _supabase
+        const { data: readyOrders } = await _supabase
           .from('orders')
           .select('id, table_number, zone, items, total, notes, rounds')
           .eq('waiter_id', w.id)
           .eq('status', 'ready');
-        if (readyErr && /rounds/i.test(readyErr.message || '')) {
-          ({ data: readyOrders } = await _supabase
-            .from('orders')
-            .select('id, table_number, zone, items, total, notes')
-            .eq('waiter_id', w.id)
-            .eq('status', 'ready'));
-        }
-        // Solo los que el mesero NO aceptó todavía (ni se avisaron en esta sesión)
-        const pendingReady = (readyOrders || []).filter(ord => claimKitchenAlert(w.id, kitchenAlertSig(ord)));
-        if (pendingReady.length) {
-          playKitchenBell();
+        if (readyOrders?.length) {
           setKitchenAlerts(prev => {
             const existingIds = new Set(prev.map(a => a.orderId));
-            const missed = pendingReady.filter(ord => !existingIds.has(ord.id));
+            const missed = readyOrders.filter(ord => !existingIds.has(ord.id) && !isReadyAcked(readyAckKey(ord)));
             if (!missed.length) return prev;
+            playKitchenBell();
             return [
               ...prev,
               ...missed.map(ord => ({
                 id:      Date.now() + Math.random(),
                 orderId: ord.id,
-                sig:     kitchenAlertSig(ord),
+                ackKey:  readyAckKey(ord),
                 mesa:    ord.table_number,
                 zone:    ord.zone || 'General',
                 items:   Array.isArray(ord.items) ? ord.items : [],
@@ -6410,44 +6109,42 @@ function App() {
 
   /* ── Derived ───────────────── */
   const currentTable = useMemo(()=>tables.find(t=>t.id===selectedTable),[tables,selectedTable]);
+  // Envases descartables de la mesa actual (solo si la base ya los soporta)
+  const pkAvail = !!bizInfo?.envasesDisponibles;
+  const curPk = currentTable ? {
+    count: clampPackagingCount(currentTable.pkCount),
+    unit:  currentTable.pkUnit ?? normalizePackagingUnit(bizInfo?.envasePrecio),
+    saved: clampPackagingCount(currentTable.pkSaved),
+  } : null;
+  const handlePackaging = n => {
+    if (!selectedTable) return;
+    setTables(prev => prev.map(t => t.id !== selectedTable ? t : {
+      ...t,
+      pkCount: clampPackagingCount(n),
+      // el precio se congela al agregar el primer envase de esta cuenta
+      pkUnit:  t.pkUnit ?? normalizePackagingUnit(BIZ.envasePrecio),
+    }));
+  };
   const cartCount    = useMemo(()=>(currentTable?.items||[]).reduce((s,i)=>s+i.qty,0),[currentTable]);
   const zone         = useMemo(()=>ZONES.find(z=>selectedTable&&z.tables.includes(selectedTable))?.name||'General',[selectedTable]);
   const occupiedCount= useMemo(()=>tables.filter(t=>t.occupied).length,[tables]);
 
   /* ── Select table ────────────── */
-  const handleSelectTable = tid0 => {
-    let tid = tid0;
-    const t0 = tables.find(x=>x.id===tid0);
-    if (t0 && t0.joinedTo && tables.some(x => x.id === t0.joinedTo)) {
-      tid = t0.joinedTo;
-      toast(`Mesa ${tid0} unida a la Mesa ${tid}`, 'info');
+  const handleSelectTable = tid => {
+    // Una mesa UNIDA abre siempre su mesa principal (ahí vive el pedido)
+    const t0 = tables.find(x=>x.id===tid);
+    if (t0 && t0.unidaA && tables.some(x => x.id === t0.unidaA)) {
+      toast(`Mesa ${tid} está unida a la Mesa ${t0.unidaA}`, 'info');
+      tid = t0.unidaA;
     }
     setSelectedTable(tid);
     const t = tables.find(x=>x.id===tid);
-    if (!t) return;
     if(t.occupied && t.waiterId !== waiter.id) {
       const name = t.waiterName || WAITERS.find(w=>w.id===t.waiterId)?.name || 'otro mesero';
       toast(`Mesa ${tid} · atendida por ${name}`,'info');
     }
     setPage('menu');
   };
-
-  /* ── Límite por stock ───────────
-     No permite pedir más unidades de las que hay en Stock (solo productos
-     con stock controlado; los "sin límite (∞)" no se tocan). Se compara
-     contra lo PENDIENTE de enviar (qty − sentQty): lo ya enviado a cocina
-     ya fue descontado del stock en la base de datos por cada ronda. El
-     stock se lee del catálogo en vivo, no de la copia guardada en el carrito. */
-  const liveCatalog = useMemo(()=>combineMenu(invMap, customItems),[invMap,customItems]);
-  const stockLimitOf = id => {
-    const p = liveCatalog.find(x => String(x.id) === String(id));
-    return p && p.stock !== null && p.stock !== undefined ? Number(p.stock) : null;
-  };
-  // Pendiente de enviar de un PRODUCTO, sumando todos sus tamaños
-  // (Fuente M. + Fuente G. del mismo plato comparten stock).
-  const pendingOf = (items, productId) => (items || []).reduce((s, x) =>
-    String(x.id) === String(productId) ? s + Math.max(0, x.qty - (x.sentQty || 0)) : s, 0);
-  const stockMsg = (name, limit) => limit > 0 ? `⚠ Solo quedan ${limit} de ${name} en stock` : `⚠ ${name} sin stock`;
 
   /* ── Add item ─────────────────── */
   const handleAddItem = prod => {
@@ -6457,25 +6154,17 @@ function App() {
     // (funciona igual para platos del menú estático y platos nuevos custom,
     // porque MenuScreen ya combina ambos con su .available correcto).
     if (prod.available === false) { toast('⚠ Este plato está agotado', 'err'); return; }
-    // Un producto con tamaños solo entra con un tamaño elegido (precio correcto)
-    if (hasVariants(prod) && !prod.variantKey) { toast('Elige el tamaño del plato', 'err'); return; }
-    const key = lineIdFromLine(prod);
-    const limit = stockLimitOf(prod.id);
-    if (limit !== null && pendingOf(currentTable?.items, prod.id) + 1 > limit) { toast(stockMsg(prod.baseName || prod.name, limit), 'err'); return; }
     setTables(prev=>prev.map(t=>{
       if(t.id!==selectedTable) return t;
-      if (limit !== null && pendingOf(t.items, prod.id) + 1 > limit) return t;
-      const ex = t.items.find(i=>lineIdFromLine(i)===key);
+      const ex = t.items.find(i=>i.id===prod.id);
       // sentQty=0 en ítems nuevos — marca que aún no se enviaron a cocina.
       // Al incrementar un ítem ya existente, sentQty NO se toca: la diferencia
       // (qty - sentQty) queda como "pendiente" y es lo único que se reenviará
       // en la próxima comanda (ver handleSendKitchen).
       const items = ex
-        ? t.items.map(i=>lineIdFromLine(i)===key?{...i,qty:i.qty+1}:i)
-        : [...t.items, {...prod, lineId:key, qty:1, note:'', sentQty:0}];
-      const fresh = !(t.items || []).length && !t.supabaseOrderId;
-      return {...t, items, occupied:true, waiterId:waiter.id, openAt:t.openAt||Date.now(),
-        ...(fresh ? { packaging: 0, packagingUnit: null, packagingSaved: 0 } : {})};
+        ? t.items.map(i=>i.id===prod.id?{...i,qty:i.qty+1}:i)
+        : [...t.items, {...prod, qty:1, note:'', sentQty:0}];
+      return {...t, items, occupied:true, waiterId:waiter.id, openAt:t.openAt||Date.now()};
     }));
     toast(`🍽️ ${prod.name}${prod.portionTag ? ' — ' + prod.portionTag : ''}`,'ok');
   };
@@ -6490,37 +6179,18 @@ function App() {
   const handleAddScanned = (mesa, entries) => {
     setShowScan(false);
     if (!selectedTable || mesa !== selectedTable) { toast('La mesa cambió — vuelve a escanear', 'err'); return; }
-    const available = (entries || []).filter(e => e && e.prod && e.prod.available !== false && Number.isInteger(e.qty) && e.qty > 0);
-    if (!available.length) { toast('⚠ No hay productos disponibles para agregar', 'err'); return; }
-    // Recorta cada producto a lo que queda en Stock (acumulando si el mismo
-    // producto viene en varias líneas del QR).
-    const used = {};
-    const trimmed = [];
-    const valid = available.map(e => {
-      const limit = stockLimitOf(e.prod.id);
-      if (limit === null) return e;
-      const key = String(e.prod.id);
-      const room = Math.max(0, limit - pendingOf(currentTable?.items, e.prod.id) - (used[key] || 0));
-      const qty = Math.min(e.qty, room);
-      used[key] = (used[key] || 0) + qty;
-      if (qty < e.qty) trimmed.push(e.prod.name);
-      return { ...e, qty };
-    }).filter(e => e.qty > 0);
-    if (trimmed.length) toast(`⚠ Stock insuficiente: ${[...new Set(trimmed)].join(', ')} — se agregó solo lo disponible`, 'err');
-    if (!valid.length) return;
+    const valid = (entries || []).filter(e => e && e.prod && e.prod.available !== false && Number.isInteger(e.qty) && e.qty > 0);
+    if (!valid.length) { toast('⚠ No hay productos disponibles para agregar', 'err'); return; }
     setTables(prev=>prev.map(t=>{
       if(t.id!==selectedTable) return t;
       let items = t.items;
       for (const { prod, qty } of valid) {
-        const key = lineIdFromLine(prod);
-        const ex = items.find(i=>lineIdFromLine(i)===key);
+        const ex = items.find(i=>i.id===prod.id);
         items = ex
-          ? items.map(i=>lineIdFromLine(i)===key?{...i,qty:i.qty+qty}:i)
-          : [...items, {...prod, lineId:key, qty, note:'', sentQty:0}];
+          ? items.map(i=>i.id===prod.id?{...i,qty:i.qty+qty}:i)
+          : [...items, {...prod, qty, note:'', sentQty:0}];
       }
-      const fresh = !(t.items || []).length && !t.supabaseOrderId;
-      return {...t, items, occupied:true, waiterId:waiter.id, openAt:t.openAt||Date.now(),
-        ...(fresh ? { packaging: 0, packagingUnit: null, packagingSaved: 0 } : {})};
+      return {...t, items, occupied:true, waiterId:waiter.id, openAt:t.openAt||Date.now()};
     }));
     const units = valid.reduce((s,e)=>s+e.qty,0);
     toast(`📲 ${units} ${units===1?'producto agregado':'productos agregados'} a la Mesa ${mesa} desde la carta`,'ok');
@@ -6528,184 +6198,25 @@ function App() {
 
   /* ── Qty ──────────────────────── */
   const handleQty = (itemId,d) => {
-    // itemId = clave de la línea (producto + tamaño); el stock es del producto
-    const line = (currentTable?.items || []).find(i => lineIdFromLine(i) === itemId);
-    if (d > 0 && line?.cortesia) { toast('La cortesía del premio es de 1 unidad', 'info'); return; }
-    const productId = line ? line.id : itemId;
-    const limit = d > 0 ? stockLimitOf(productId) : null;
-    if (limit !== null && pendingOf(currentTable?.items, productId) + d > limit) {
-      toast(stockMsg(line?.baseName || line?.name || 'este producto', limit), 'err');
-      return;
-    }
-    // Si al quitar se baja de lo YA ENVIADO a cocina, esas unidades vuelven
-    // al stock (cliente canceló algo ya pedido). Solo para pedidos guardados.
-    if (d < 0) {
-      const it = line;
-      const orderId = currentTable?.supabaseOrderId;
-      if (it && orderId) {
-        const sent = Math.min(it.sentQty || 0, it.qty);
-        const unsent = Math.max(0, Math.min(sent, it.qty + d));
-        const back = sent - unsent;
-        if (back > 0) {
-          returnItemStock(orderId, it.id, back).then(n => {
-            if (n > 0) toast(`↩ ${n} ${it.name} devuelto${n === 1 ? '' : 's'} al stock`, 'info');
-          });
-          // El pedido guardado refleja al momento lo que quedó enviado
-          // (mismo cálculo que el setTables de abajo).
-          const after = (currentTable.items || []).map(i => {
-            if (lineIdFromLine(i) !== itemId) return i;
-            const newQty = i.qty + d;
-            return { ...i, qty: newQty, sentQty: Math.min(i.sentQty || 0, newQty) };
-          }).filter(i => i.qty > 0);
-          syncSentOrderItems(orderId, after);
-        }
-      }
-    }
     setTables(prev=>prev.map(t=>{
       if(t.id!==selectedTable) return t;
-      if (limit !== null && pendingOf(t.items, productId) + d > limit) return t;
       const items = t.items.map(i=>{
-        if(lineIdFromLine(i)!==itemId) return i;
+        if(i.id!==itemId) return i;
         const newQty = i.qty+d;
         // Si la cantidad baja por debajo de lo ya enviado a cocina, sentQty
         // se recorta al nuevo tope — nunca puede quedar "enviado" más de lo
         // que hay en el carrito.
         return {...i, qty:newQty, sentQty:Math.min(i.sentQty||0, newQty)};
       }).filter(i=>i.qty>0);
-      // Sin platos (y sin pedido guardado) no quedan envases pendientes
-      const clearPack = !items.length && !t.supabaseOrderId ? { packaging: 0, packagingUnit: null, packagingSaved: 0 } : {};
-      return {...t, items, occupied:items.length>0, ...clearPack};
+      return {...t, items, occupied:items.length>0};
     }));
-  };
-
-  /* ── Envases para llevar ─────────
-     +/− en el carrito. Si el pedido ya está en cocina, se guarda solo
-     (700 ms después del último toque) para que cocina y caja lo vean. */
-  const savePackagingNow = async tableId => {
-    const t = tablesRef.current.find(x => x.id === tableId);
-    if (!t || !t.supabaseOrderId) return true;
-    const pk = tablePack(t);
-    if (pk.count === (t.packagingSaved || 0)) return true;
-    try {
-      const saved = await setOrderPackaging(t.supabaseOrderId, pk.count);
-      setTables(prev => prev.map(x => x.id !== tableId ? x : {
-        ...x,
-        packagingSaved: clampPackaging(saved.packaging_count),
-        packagingUnit: saved.packaging_unit != null ? Number(saved.packaging_unit) : x.packagingUnit,
-      }));
-      return true;
-    } catch (e) {
-      const m = String(e?.message || '');
-      toast(/PACKAGING_DISABLED/.test(m)
-        ? 'Los envases están desactivados en Ajustes del admin'
-        : `No se guardaron los envases (${m || 'sin conexión'}). Se reintentará al enviar o cobrar.`, 'err');
-      return false;
-    }
-  };
-  const handlePackaging = delta => {
-    const tableId = selectedTable;
-    const t = tables.find(x => x.id === tableId);
-    if (!t || !(t.items || []).length) return;
-    if (delta > 0 && !packCfg?.enabled) { toast('La opción de envases está desactivada', 'err'); return; }
-    const cur  = clampPackaging(t.packaging);
-    const next = clampPackaging(cur + delta);
-    if (next === cur) return;
-    // Precio congelado: el del primer envase de este pedido
-    const unit = t.packagingUnit != null ? Number(t.packagingUnit) : (packCfg?.unit ?? 0);
-    setTables(prev => prev.map(x => x.id !== tableId ? x : {
-      ...x, packaging: next,
-      packagingUnit: next > 0 || x.supabaseOrderId ? unit : null,
-    }));
-    if (t.supabaseOrderId) {
-      clearTimeout(packTimersRef.current[tableId]);
-      packTimersRef.current[tableId] = setTimeout(() => { savePackagingNow(tableId); }, 700);
-    }
-  };
-
-  /* ── Cupón de descuento (migracion-descuentos-cupones.sql) ── */
-  const cuponBusyRef = useRef(false);
-  const handleCupon = async () => {
-    const tableId = selectedTable;
-    const t = tables.find(x => x.id === tableId);
-    if (!t?.supabaseOrderId || cuponBusyRef.current) return;
-    const code = window.prompt('Código del cupón:');
-    if (code === null) return;
-    const c = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
-    if (!/^[A-Z0-9]{3,20}$/.test(c)) { toast('Cupón no válido', 'err'); return; }
-    cuponBusyRef.current = true;
-    try {
-      const { data, error } = await _supabase.rpc('aplicar_cupon', { p_order: t.supabaseOrderId, p_codigo: c });
-      if (error) throw error;
-      const desc = { pct: data.tipo === 'pct' ? Number(data.valor) : 0, fijo: data.tipo === 'monto' ? Number(data.valor) : 0, label: `Cupón ${data.codigo}` };
-      setTables(prev => prev.map(x => x.id !== tableId ? x : { ...x, descuento: desc }));
-      toast(`🎟 Cupón ${data.codigo} aplicado`, 'ok');
-    } catch (e) {
-      const m = String(e?.message || '');
-      toast(/aplicar_cupon|PGRST202|could not find/i.test(m) ? 'Los cupones aún no están activados' : crmErrorMessage(e), 'err');
-    } finally { cuponBusyRef.current = false; }
-  };
-  const handleQuitarCupon = async () => {
-    const tableId = selectedTable;
-    const t = tables.find(x => x.id === tableId);
-    if (!t?.supabaseOrderId || cuponBusyRef.current) return;
-    if (!window.confirm('¿Quitar el descuento de esta mesa?')) return;
-    cuponBusyRef.current = true;
-    try {
-      const { error } = await _supabase.rpc('quitar_descuento', { p_order: t.supabaseOrderId });
-      if (error) throw error;
-      setTables(prev => prev.map(x => x.id !== tableId ? x : { ...x, descuento: null }));
-    } catch (e) { toast(crmErrorMessage(e), 'err'); }
-    finally { cuponBusyRef.current = false; }
-  };
-
-  /* ── Cliente de la mesa (CRM, opcional) ── */
-  const handleSetCliente = async (c, opts = {}) => {
-    const tableId = selectedTable;
-    const t = tables.find(x => x.id === tableId);
-    if (!t) return;
-    const prevId = t.cliente?.id || null;
-    setTables(prev => prev.map(x => x.id !== tableId ? x : { ...x, cliente: c || null }));
-    if (opts.silent) return;
-    // Pedido ya enviado: se liga (o desliga) en el servidor
-    if (t.supabaseOrderId && (c?.id || null) !== prevId) {
-      try {
-        await crmRpc('crm_vincular_pedido', { p_order: t.supabaseOrderId, p_cliente: c?.id || null });
-      } catch (e) {
-        toast(crmErrorMessage(e), 'err');
-        setTables(prev => prev.map(x => x.id !== tableId ? x : { ...x, cliente: t.cliente || null }));
-        return;
-      }
-    }
-    if (c) toast(`👤 ${c.nombre} ligado a la Mesa ${tableId}`, 'ok');
-  };
-  const handleCanjePremio = async prod => {
-    const tableId = selectedTable;
-    const t = tables.find(x => x.id === tableId);
-    if (!t?.cliente?.id) return;
-    if (!t.supabaseOrderId) { toast('Envía primero el pedido a cocina', 'err'); return; }
-    const limit = stockLimitOf(prod.id);
-    if (limit !== null && pendingOf(t.items, prod.id) + 1 > limit) { toast(stockMsg(prod.name, limit), 'err'); return; }
-    try {
-      await crmRpc('crm_canjear_premio', { p_cliente: t.cliente.id, p_order: t.supabaseOrderId, p_producto: prod.name, p_por: waiter?.name || null });
-    } catch (e) { toast(crmErrorMessage(e), 'err'); return; }
-    const key = `${prod.id}::cortesia`;
-    setTables(prev => prev.map(x => {
-      if (x.id !== tableId) return x;
-      if ((x.items || []).some(i => lineIdFromLine(i) === key)) return x;
-      return {
-        ...x,
-        items: [...x.items, { ...prod, lineId: key, variantKey: null, variantLabel: null, name: `${prod.name} (Cortesía)`, price: 0, qty: 1, note: '', sentQty: 0, cortesia: true }],
-        cliente: x.cliente ? { ...x.cliente, stats: x.cliente.stats ? { ...x.cliente.stats, premio_disponible: false } : null } : null,
-      };
-    }));
-    toast(`🎁 ${prod.name} agregado como cortesía. Envía la ronda a cocina.`, 'ok');
   };
 
   /* ── Note ─────────────────────── */
   const handleNote = (itemId,note) => {
     setTables(prev=>prev.map(t=>{
       if(t.id!==selectedTable) return t;
-      return {...t, items:t.items.map(i=>lineIdFromLine(i)===itemId?{...i,note}:i)};
+      return {...t, items:t.items.map(i=>i.id===itemId?{...i,note}:i)};
     }));
   };
 
@@ -6725,12 +6236,98 @@ function App() {
   const cleanRoundItems = items => items.map(i => ({
     id: i.id, name: i.name, price: i.price,
     qty: i.qty, note: i.note || '', portionTag: i.portionTag,
-    lineId: lineIdFromLine(i), variantKey: i.variantKey || null, variantLabel: i.variantLabel || null,
-    ...(i.cortesia ? { cortesia: true } : {}),
   }));
 
+  /* ── Pedido anulado por el admin → limpiar la mesa local ──
+     Solo si ese pedido sigue siendo el de la mesa (si el mesero ya abrió uno
+     nuevo, no se toca nada). Usada por el aviso en tiempo real y por la
+     verificación previa a cobrar / enviar ronda. */
+  const discardAnulledOrder = useCallback((tableId, orderId) => {
+    setOrderStatuses(prev => { const n = { ...prev }; delete n[orderId]; return n; });
+    setKitchenAlerts(prev => prev.filter(a => a.orderId !== orderId));
+    setTables(prev => {
+      const principal = prev.find(t => t.id === tableId && t.supabaseOrderId === orderId);
+      if (!principal) return prev;
+      return prev.map(t =>
+        t.id === tableId || t.unidaA === tableId
+          ? { ...t, items:[], rounds:[], occupied:false, waiterId:null, waiterName:null, waiterColor:null, openAt:null, supabaseOrderId:null, candidateOrderId: null, unidaA:null, pkCount: 0, pkUnit: null, pkSaved: 0 }
+          : t
+      );
+    });
+    toast(`🚫 Mesa ${tableId} — el administrador ANULÓ el pedido`, 'err');
+  }, [toast]);
+  discardAnulledOrderRef.current = discardAnulledOrder;
+
+  /* Etiqueta de la mesa para tickets: "5 (+6,+7)" si tiene mesas unidas. */
+  const mesaLabelOf = useCallback(tid => {
+    const extra = tables.filter(t => t.unidaA === tid).map(t => t.id).sort((a, b) => a - b);
+    return extra.length ? `${tid} (+${extra.join(',+')})` : tid;
+  }, [tables]);
+
+  /* ── Unir / separar mesas (RPC atómicas en la base de datos) ── */
+  const joinErrorMsg = error => {
+    const m = String(error?.message || '');
+    if (isMissingRpc(error)) return 'Falta activar "Unir mesas": el administrador debe ejecutar migracion-mejoras-local.sql.';
+    if (/MESAS_NO_LIBRES/.test(m))    return 'Alguna de esas mesas ya no está libre (otro mesero la tomó).';
+    if (/MESA_DE_OTRO/.test(m))       return 'Esta mesa la atiende otro mesero.';
+    if (/PRINCIPAL_ES_UNIDA/.test(m)) return 'Esta mesa ya está unida a otra.';
+    if (/MESAS_INVALIDAS/.test(m))    return 'Selección de mesas no válida (máximo 6).';
+    if (/NO_ESTA_UNIDA/.test(m))      return 'Esa mesa ya no está unida.';
+    return 'No se pudo completar: ' + (m || 'error de conexión');
+  };
+  const handleJoinTables = useCallback(async otras => {
+    const principal = selectedTable;
+    if (!principal || !waiter || !Array.isArray(otras) || !otras.length) return false;
+    try {
+      const { error } = await _supabase.rpc('unir_mesas', {
+        p_principal: principal, p_otras: otras, p_mesero: waiter.name,
+        p_color: /^#[0-9A-Fa-f]{6}$/.test(waiter.color || '') ? waiter.color : null,
+      });
+      if (error) { toast(joinErrorMsg(error), 'err'); return false; }
+    } catch (e) { toast(joinErrorMsg(e), 'err'); return false; }
+    setTables(prev => prev.map(t => {
+      if (t.id === principal) return { ...t, occupied: true, waiterId: waiter.id, waiterName: waiter.name, waiterColor: waiter.color, openAt: t.openAt || Date.now(), unidaA: null };
+      if (otras.includes(t.id)) return { ...t, occupied: true, waiterId: waiter.id, waiterName: waiter.name, waiterColor: waiter.color, items: [], rounds: [], supabaseOrderId: null, candidateOrderId: null, openAt: null, unidaA: principal, pkCount: 0, pkUnit: null, pkSaved: 0 };
+      return t;
+    }));
+    toast(`Mesas ${otras.join(', ')} unidas a la Mesa ${principal}`, 'ok');
+    return true;
+  }, [selectedTable, waiter, toast]);
+  const handleSeparateTable = useCallback(async tid => {
+    try {
+      const { error } = await _supabase.rpc('separar_mesa', { p_mesa: tid, p_mesero: waiter?.name || '' });
+      if (error) { toast(joinErrorMsg(error), 'err'); return false; }
+    } catch (e) { toast(joinErrorMsg(e), 'err'); return false; }
+    setTables(prev => prev.map(t => t.id === tid
+      ? { ...t, occupied: false, waiterId: null, waiterName: null, waiterColor: null, items: [], rounds: [], supabaseOrderId: null, candidateOrderId: null, openAt: null, unidaA: null, pkCount: 0, pkUnit: null, pkSaved: 0 }
+      : t));
+    toast(`Mesa ${tid} separada (libre)`, 'ok');
+    return true;
+  }, [waiter, toast]);
+
+  /* Comanda: por red si está activa; si no (o si falla al encolar), por
+     Bluetooth / navegador. Si se encoló pero a los 15 s no salió, se avisa
+     (sin reimprimir solo, para no duplicar tickets en cocina). */
+  const printComandaSmart = useCallback(async (orderId, roundN, mesa, fallback) => {
+    if (!_netPrintActive || !orderId) { fallback(); return; }
+    const r = await enqueueNetPrint(orderId, 'comanda', roundN);
+    if (!r.ok) {
+      toast('Impresora de red no disponible — se imprime por Bluetooth / navegador', 'info');
+      fallback();
+      return;
+    }
+    setTimeout(async () => {
+      const st = await netPrintStatus(orderId, 'comanda', roundN);
+      if (st === 'pendiente' || st === 'error') {
+        toast(BIZ.soloTiquetera === true
+          ? `⚠ La comanda de la Mesa ${mesa} NO salió y la cocina no tiene pantalla — avisa a cocina y revisa la tiketera o la PC del local`
+          : `⚠ La comanda de la Mesa ${mesa} aún no se imprime — revisa la tiketera o la PC del local`, 'err');
+      }
+    }, 15000);
+  }, [toast]);
+
   /* ── Send kitchen ──────────────── */
-  const handleSendKitchenInner = async () => {
+  const handleSendKitchen = async () => {
     // Armar el carrito (agregar/quitar productos) siempre está permitido;
     // solo se bloquea el envío a cocina mientras la caja está cerrada.
     // Defensa extra — el botón ya queda deshabilitado, esto cubre
@@ -6739,7 +6336,13 @@ function App() {
     const items      = currentTable?.items || [];
     if(!items.length) { toast('Carrito vacío','err'); return; }
     const zone       = ZONES.find(z=>z.tables.includes(selectedTable))?.name || 'General';
-    const existingId = currentTable?.supabaseOrderId;
+    let existingId   = currentTable?.supabaseOrderId;
+    // Si el pedido de esta mesa aún se está guardando (señal lenta), se espera
+    // a que termine: así la ronda nueva se agrega a ESE pedido en vez de crear
+    // un segundo pedido duplicado para la misma mesa.
+    if (!existingId && pendingSavesRef.current[selectedTable]) {
+      existingId = await pendingSavesRef.current[selectedTable].promise;
+    }
 
     if (existingId) {
       // ── AMPLIACIÓN/ADICIONAL de un pedido ya enviado ──────────────
@@ -6753,6 +6356,11 @@ function App() {
 
       if (!pending.length) {
         toast('No hay ítems nuevos para enviar a cocina', 'info');
+        return;
+      }
+
+      if (await fetchOrderAnulado(existingId)) {
+        discardAnulledOrder(selectedTable, existingId);
         return;
       }
 
@@ -6783,9 +6391,13 @@ function App() {
         toast(`✏️ Ronda ${confirmedRound.n} enviada (pedido estaba ${statusLabel}) — Cocina notificada`, 'ok');
         // Imprime SOLO los ítems nuevos de esta ronda — no el pedido completo.
         // Se reparte por estación (Cocina/Barra/...) según la categoría de cada ítem.
-        clearTimeout(packTimersRef.current[selectedTable]);
-        await savePackagingNow(selectedTable);
-        printComandaToStations({ mesa: selectedTable, items: pending, waiter, zone, isModification: true, roundN: confirmedRound.n, packaging: tablePack(currentTable).count, aviso: currentTable?.cliente?.stats?.aviso || null });
+        const mesaR = selectedTable, roundR = confirmedRound.n;
+        const pkR = pkAvail && curPk ? curPk : null;
+        if (pkR && pkR.count !== pkR.saved && await savePackaging(existingId, pkR)) {
+          setTables(prev => prev.map(t => t.id === mesaR ? { ...t, pkSaved: pkR.count } : t));
+        }
+        printComandaSmart(existingId, roundR, mesaR,
+          () => printComandaToStations({ mesa: mesaLabelOf(mesaR), items: pending, waiter, zone, isModification: true, roundN: roundR, packagingCount: pkR ? pkR.count : 0 }));
       } catch(e) {
         toast(e.message, 'err');
         return;
@@ -6812,59 +6424,51 @@ function App() {
       startedAt: null,
       readyAt: null,
     };
-    // 1) GUARDAR primero. Solo si la base de datos lo confirma se imprime la
-    //    comanda. Antes se imprimía primero y el guardado iba en segundo plano:
-    //    si fallaba (sin internet), cocina tenía el papel pero el pedido no
-    //    existía en el sistema (no se cobraba ni descontaba stock).
-    // 0) Si esta mesa tiene un cobro anterior guardado en el celular que aún no
-    //    llega al servidor, se registra PRIMERO. Si no, la base vería todavía el
-    //    pedido viejo abierto y la mesa "ocupada" (se mezclarían las cuentas).
-    if (pendingCobroMesas().has(selectedTable)) {
-      try { await Promise.race([processPayOutbox({ force: true }), new Promise(r => setTimeout(r, 10_000))]); } catch (_) {}
-      if (pendingCobroMesas().has(selectedTable)) {
-        toast(`Mesa ${selectedTable}: el cobro anterior aún no se registra en el sistema (sin conexión). Espera a que vuelva la señal y envía de nuevo. No se envió ni se imprimió nada.`, 'err');
-        return;
-      }
-    }
-    let orderId = null;
-    try {
-      orderId = await saveOrderToSupabase(selectedTable, items, waiter, zone, round1, tablePack(currentTable), currentTable?.cliente?.id || null);
-    } catch (e) {
-      if (e && e.message === 'MESA_UNIDA') {
-        toast(`Mesa ${selectedTable} está unida a la Mesa ${e.principal}: agrega el pedido en esa mesa. No se envió ni se imprimió nada.`, 'err');
-        setTables(prev => applyMesaJoins(prev, [{ numero_mesa: selectedTable, unida_a: e.principal }]));
-        return;
-      }
-      if (e && e.message === 'MESA_OCUPADA') {
-        // Otro envío ya abrió esta mesa (otro mesero, u otro celular del mismo)
-        let open = null;
-        try { open = await fetchOpenOrderForTable(selectedTable); } catch (_) { /* sin datos: solo se avisa */ }
-        if (open && open.waiter_id === waiter.id) {
-          adoptOpenOrder(open);
-          toast(`Mesa ${selectedTable}: se recuperó tu pedido abierto. Pulsa "Enviar" otra vez para mandar lo nuevo como otra ronda.`, 'info');
-        } else {
-          toast(`Mesa ${selectedTable} ya tiene un pedido abierto${open && open.waiter_name ? ' de ' + open.waiter_name : ''}. No se envió ni se imprimió nada.`, 'err');
-        }
-        return;
-      }
-      console.warn('Supabase:', e?.message);
-    }
-    if (!orderId) {
-      toast('No se pudo enviar a cocina (revisa la conexión). No se imprimió nada: inténtalo de nuevo.', 'err');
-      return;
-    }
-
-    // 2) Confirmado: se registra la ronda, se imprime y se marca la mesa
-    appendRoundLocally(selectedTable, round1);
-    const sentPack = tablePack(currentTable).count;
-    setTables(prev => prev.map(t =>
-      t.id === selectedTable ? { ...t, supabaseOrderId: orderId, packagingSaved: sentPack } : t
-    ));
     // Reparte la comanda por estación (Cocina/Barra/...) según la categoría de cada ítem.
-    printComandaToStations({ mesa: selectedTable, items, waiter, zone, isModification: false, roundN: 1, packaging: sentPack, aviso: currentTable?.cliente?.stats?.aviso || null });
-    // Descuento de stock de la Ronda 1 — en segundo plano, no frena nada
-    deductRoundStock(orderId, 1).then(agotados => {
-      if (agotados.length) toast(`⚠ Se agotó: ${agotados.join(', ')}`, 'info');
+    // Con impresión por red, se imprime cuando el pedido ya está guardado (el
+    // agente lo lee de la base de datos); si algo falla, sale por Bluetooth.
+    const mesaN = selectedTable;
+    const pkNow = pkAvail && curPk ? curPk : null;
+    const printLocal = () => printComandaToStations({ mesa: mesaLabelOf(mesaN), items, waiter, zone, isModification: false, roundN: 1, packagingCount: pkNow ? pkNow.count : 0 });
+    const useNet = _netPrintActive;
+    if (!useNet) printLocal();
+
+    appendRoundLocally(selectedTable, round1);
+
+    // Guardar pedido + marcar mesa ocupada en Supabase.
+    // `saveToken` identifica ESTE guardado: el id que devuelva la base solo se
+    // asigna a la mesa si sigue siendo el mismo pedido (si la mesa ya se cobró
+    // o se liberó entretanto, no se le pega un id viejo al siguiente cliente).
+    const saveToken = `${mesaN}_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    // ID del pedido reservado en el teléfono: si la señal se corta y la
+    // respuesta se pierde, el cobro busca/crea el pedido con ESTE id
+    // (nunca un segundo pedido duplicado para la misma mesa).
+    const candidateOrderId = newUUID();
+    setTables(prev => prev.map(t => t.id === mesaN ? { ...t, saveToken, candidateOrderId } : t));
+    const savePromise = saveOrderToSupabase(selectedTable, items, waiter, zone, round1, pkNow, { id: candidateOrderId })
+      .catch(err => { console.warn('Supabase:', err); return null; });
+    pendingSavesRef.current[mesaN] = { token: saveToken, promise: savePromise };
+    savePromise.then(orderId => {
+      if (pendingSavesRef.current[mesaN]?.token === saveToken) delete pendingSavesRef.current[mesaN];
+      if (useNet) {
+        if (orderId) printComandaSmart(orderId, 1, mesaN, printLocal);
+        else printLocal();
+      }
+      if(orderId) {
+        setTables(prev => prev.map(t =>
+          t.id === mesaN && t.saveToken === saveToken && !t.supabaseOrderId
+            ? { ...t, supabaseOrderId: orderId, pkSaved: pkNow ? pkNow.count : 0 }
+            : t
+        ));
+        // Descuento de stock de la Ronda 1 — en segundo plano, no frena nada
+        deductRoundStock(orderId, 1).then(agotados => {
+          if (agotados.length) toast(`⚠ Se agotó: ${agotados.join(', ')}`, 'info');
+        });
+      } else {
+        // Antes este fallo era silencioso y la venta terminaba sin registrarse
+        // en el panel administrativo. Ahora se avisa, y el cobro lo registra.
+        toast(`⚠ El pedido de la Mesa ${mesaN} no llegó al sistema (revisa tu conexión). Se registrará al cobrar.`, 'err');
+      }
     });
     updateMesaEstado(selectedTable, 'ocupada', { mesero_nombre: waiter.name, mesero_color: waiter.color }).catch(() => {});
 
@@ -6872,57 +6476,49 @@ function App() {
     setShowSuccess(`Comanda Mesa ${selectedTable} enviada a cocina`);
   };
 
-  /* Un solo envío a la vez: un doble toque en "Enviar" no crea dos pedidos
-     ni dos rondas (el segundo toque se ignora mientras el primero termina). */
-  const sendingRef = useRef(false);
-  const handleSendKitchen = async () => {
-    if (sendingRef.current) return;
-    sendingRef.current = true;
-    try { await handleSendKitchenInner(); }
-    finally { sendingRef.current = false; }
-  };
-
-  /* La mesa ya tenía un pedido abierto de ESTE mesero (p. ej. desde otro
-     celular): se toma ese pedido con todo lo ya enviado (marcado como
-     enviado) y se le suma lo que este carrito tenía sin enviar. Así el cobro
-     incluye TODO y no se duplica nada. */
-  const adoptOpenOrder = open => {
-    const remote = (Array.isArray(open.items) ? open.items : [])
-      .map(i => { const q = Math.max(0, Number(i.qty) || 0); return { ...i, note: i.note || '', qty: q, sentQty: q, lineId: lineIdFromLine(i) }; })
-      .filter(i => i.qty > 0);
-    setTables(prev => prev.map(t => {
-      if (t.id !== selectedTable) return t;
-      const merged = remote.map(r => ({ ...r }));
-      for (const l of (t.items || [])) {
-        const unsent = Math.max(0, (l.qty || 0) - (l.sentQty || 0));
-        if (!unsent) continue;
-        const ex = merged.find(m => lineIdFromLine(m) === lineIdFromLine(l));
-        if (ex) ex.qty += unsent;
-        else merged.push({ ...l, qty: unsent, sentQty: 0 });
-      }
-      return {
-        ...t, items: merged,
-        rounds: Array.isArray(open.rounds) ? open.rounds : (t.rounds || []),
-        supabaseOrderId: open.id, occupied: true, waiterId: waiter.id,
-      };
-    }));
-  };
-
   /* ── Print ticket ────────────── */
-  const handlePrintTicket = async text => {
+  // text = ticket con comandos ESC/POS (Bluetooth); plainText = el mismo
+  // ticket sin comandos, para la ventana de impresión del navegador.
+  const handlePrintTicket = async (text, plainText) => {
+    const webText = plainText || stripEscPos(text);
+    // Por red: solo si TODO el carrito ya está guardado (enviado a cocina),
+    // porque el agente imprime los datos reales del pedido en la base.
+    const tNow = tables.find(x => x.id === selectedTable);
+    const ordId = tNow?.supabaseOrderId;
+    const allSent = !!(tNow?.items?.length) && tNow.items.every(i => (i.sentQty || 0) >= i.qty);
+    if (_netPrintActive && ordId && allSent) {
+      // El agente imprime desde la base: si cambiaron los envases, se guardan antes.
+      if (pkAvail && curPk && curPk.count !== curPk.saved && await savePackaging(ordId, curPk)) {
+        setTables(prev => prev.map(t => t.id === selectedTable ? { ...t, pkSaved: curPk.count } : t));
+      }
+      const r = await enqueueNetPrint(ordId, 'precuenta');
+      if (r.ok) {
+        toast('🖨 Pre-cuenta enviada a la tiketera', 'ok');
+        setShowTicket(false);
+        return;
+      }
+      if (/MUY_SEGUIDO/.test(r.reason || '')) {
+        toast('La pre-cuenta ya se envió hace unos segundos', 'info');
+        setShowTicket(false);
+        return;
+      }
+      toast('Impresora de red no disponible — se usa Bluetooth / navegador', 'info');
+    } else if (_netPrintActive && !allSent) {
+      toast('Hay productos sin enviar a cocina: la pre-cuenta se imprime por Bluetooth / navegador', 'info');
+    }
     // La pre-cuenta no se reparte por estación — siempre va a la impresora predeterminada.
     const printer = PrinterRegistry.getDefault();
     // Cadena de impresión: Bluetooth → Ventana del navegador (fallback)
     if (printer.connected) {
       try {
-        await printer.print(text, 'precuenta', waiter?.name);
-        toast(printer.kind === 'red' ? 'Pre-cuenta enviada a la impresora de red' : 'Pre-cuenta impresa (BT)','ok');
+        await printer.print(text);
+        toast('Pre-cuenta impresa (BT)','ok');
       } catch(e) {
-        toast(`${printer.kind === 'red' ? (e?.message || 'Impresora de red') : 'BT error'} — abriendo ventana`,'err');
-        printTextWeb(text, 'Pre-cuenta');
+        toast('BT error — abriendo ventana','err');
+        printTextWeb(webText, 'Pre-cuenta');
       }
     } else {
-      printTextWeb(text, 'Pre-cuenta');
+      printTextWeb(webText, 'Pre-cuenta');
       toast('Pre-cuenta lista para imprimir','info');
     }
     setShowTicket(false);
@@ -6952,207 +6548,230 @@ function App() {
      así el reporte de turno y el panel Personal, que ya suman por
      metodo_pago, no necesitan ningún cambio para contar bien un cobro
      dividido. */
-  const payingRef = useRef(false);
   const handlePayment = async (methodOrSplit) => {
-    if (payingRef.current) return; // evita registrar el mismo cobro dos veces (doble toque)
+    if (payingRef.current) return; // ya hay un cobro en curso (doble toque)
     payingRef.current = true;
     try {
-    const items   = currentTable?.items || [];
-    const pack    = tablePack(currentTable);
-    // Envases: se manda la cantidad final si hay (o hubo) envases en el pedido
-    const packForDb = (pack.count > 0 || (currentTable?.packagingSaved || 0) > 0) ? pack.count : null;
-    if (currentTable) clearTimeout(packTimersRef.current[currentTable.id]);
-    const total   = tableGrandTotal(currentTable);
-    const orderId = currentTable?.supabaseOrderId;
-    const zona    = ZONES.find(z=>z.tables.includes(selectedTable))?.name || 'General';
-    const isSplit = methodOrSplit && typeof methodOrSplit === 'object';
-    // Revalida por si el total cambió entre que se abrió el modal y se confirmó.
-    const legs    = isSplit ? validateBreakdownM(methodOrSplit.legs, total).legs : null;
-    if (isSplit && !legs) { toast('⚠ El desglose del pago ya no coincide con el total — vuelve a intentar', 'err'); return; }
-    const method  = isSplit ? 'mixto' : methodOrSplit;
-    const itemsSnap = items.map(i => ({ id: i.id, name: i.name, price: i.price, qty: i.qty }));
-    const legsParaOptimista = isSplit ? legs : [{ metodo: method, monto: total }];
-    const ahoraISO = new Date().toISOString();
-
-    // 1. El cobro se guarda PRIMERO en este celular (cola de cobros) y después
-    //    se registra en el sistema: pedido pagado → mesa libre → venta(s) del
-    //    mesero (una fila por método si el pago fue dividido). Si no hay
-    //    internet, queda en la cola y se registra solo al volver la conexión.
-    const entry = {
-      opId:       newOpId(),
-      paidAt:     ahoraISO,
-      waiterId:   waiter.id,
-      waiterName: waiter.name,
-      mesa:       selectedTable,
-      zona,
-      orderId:    orderId || null,
-      method,
-      breakdown:  isSplit ? legs : null,
-      items:      JSON.parse(JSON.stringify(items)),
-      packCount:  packForDb,
-      total,
-      ventas:     legsParaOptimista.map(l => ({ metodo: l.metodo, monto: Math.round(Number(l.monto) * 100) / 100 })),
-      ventaItems: itemsSnap,
-      done:       { order: !orderId, mesa: false, ventas: legsParaOptimista.map(() => false) },
-      attempts:   0,
-      lastError:  null,
-      nextTryAt:  0,
-      conflict:   null,
-    };
-    const queued = addToPayOutbox(entry);
-    let synced = false, conflict = null;
-    if (queued) {
-      // Se espera como máximo 10 s; si la red está lenta el cobro sigue en
-      // segundo plano (y en la cola) — el mesero no se queda bloqueado.
-      const r = await Promise.race([
-        processPayOutbox({ only: entry.opId, force: true }).then(res => res.find(x => x.opId === entry.opId) || null),
-        new Promise(res => setTimeout(() => res(null), 10_000)),
-      ]);
-      synced   = r?.status === 'ok' || r?.status === 'gone';
-      conflict = r?.conflict || null;
-    } else {
-      // No se pudo guardar en el celular (almacenamiento lleno o bloqueado):
-      // se intenta registrar directo. Si tampoco se puede, la mesa NO se
-      // libera para que el cobro pueda repetirse — nunca se pierde en silencio.
-      let mem = entry;
-      const r = await runCobroSteps(entry, fn => (mem = fn(mem)));
-      synced = r.complete; conflict = r.conflict;
-      if (!synced) {
-        toast(`⚠ Mesa ${selectedTable}: no se pudo registrar el cobro (sin conexión) y el celular no permite guardarlo. Inténtalo de nuevo cuando vuelva la señal.`, 'err');
-        return;
-      }
-    }
-
-    // 2. Update optimista del turno — refleja la venta en el estado local
-    // inmediatamente, sin esperar confirmación de Supabase. Si la suscripción
-    // Realtime recibe el/los INSERT reales, reemplazará estas entradas (_opt:true).
-    setVentasTurno(prev => [
-      ...legsParaOptimista.map((leg, idx) => ({
-        id:            `opt_${Date.now()}_${idx}`,
-        client_op_id:  `${entry.opId}:${idx}`,
-        _opt:          true, // marcador para que el dedup del Realtime lo reemplace
-        _pendiente:    !synced,
-        mesero_id:     waiter.id,
-        mesero_nombre: waiter.name,
-        mesa_nro:      selectedTable,
-        total:         parseFloat(Number(leg.monto).toFixed(2)),
-        metodo_pago:   leg.metodo,
-        zona:          zona,
-        fecha_hora:    ahoraISO,
-        items:         itemsSnap,
-      })),
-      ...prev,
-    ]);
-
-    // 4. Liberar mesa en estado local (optimistic — siempre ejecuta)
-    //    junto con sus mesas unidas (en la BD las libera el trigger).
-    setTables(prev => prev.map(t =>
-      t.id === selectedTable || t.joinedTo === selectedTable
-        ? { ...t, items:[], rounds:[], packaging: 0, packagingUnit: null, packagingSaved: 0, cliente: null, descuento: null, occupied:false, waiterId:null, waiterName:null, waiterColor:null, openAt:null, supabaseOrderId:null, joinedTo:null }
-        : t
-    ));
-    // Limpiar el badge de estado del pedido cerrado
-    if (orderId) setOrderStatuses(prev => { const n={...prev}; delete n[orderId]; return n; });
-
-    const label = isSplit
-      ? legs.map(l => `${PAYMENT_METHODS_M.find(m => m.key === l.metodo)?.label || l.metodo} S/${l.monto.toFixed(2)}`).join(' + ')
-      : `${PAYMENT_METHODS_M.find(m => m.key === method)?.label || 'Efectivo'} ${PAYMENT_METHODS_M.find(m => m.key === method)?.icon || '💵'}`;
-    if (synced) {
-      toast(`Mesa ${selectedTable} cerrada · ${fmt(total)} · ${label}`, 'ok');
-    } else {
-      toast(`Mesa ${selectedTable} cobrada · ${fmt(total)} · ${label}. Sin conexión: el cobro quedó GUARDADO en este celular y se registrará solo al volver internet.`, 'info');
-    }
-    if (conflict) toast(`⚠ ${conflict}. La venta se registró igual — avisa al administrador.`, 'err');
-    setShowPayment(false);
-    // Facturación electrónica (VITE_FACTURACION_ELECTRONICA=1): ofrecer boleta/factura
-    // (solo si el pago ya está en el servidor; sin conexión no se puede emitir)
-    if (FACTURACION_ACTIVA && orderId && synced) setComprobantePara({ orderId, mesa: selectedTable, total });
-    setSelectedTable(null);
-    setPage('mesas');
+      await processPayment(methodOrSplit);
     } finally {
       payingRef.current = false;
     }
   };
 
-  /* ── Cola de cobros: sincronización automática ──────────────────────────
-     Reintenta los cobros guardados en el celular al abrir la app, al volver
-     internet, al volver a la pestaña y cada 20 s mientras haya pendientes. */
-  const [cobrosPendientes, setCobrosPendientes] = useState(() => readPayOutbox());
-  const syncCobros = useCallback(async (force = false) => {
-    if (!readPayOutbox().length) return;
-    if (!force && typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    const results = await processPayOutbox({ force });
-    const ok = results.filter(r => r.status === 'ok');
-    if (ok.length) toast(`✓ ${ok.length} cobro${ok.length > 1 ? 's' : ''} pendiente${ok.length > 1 ? 's' : ''} registrado${ok.length > 1 ? 's' : ''} en el sistema (mesa ${ok.map(r => r.mesa).join(', ')})`, 'ok');
-    ok.filter(r => r.conflict).forEach(r => toast(`⚠ ${r.conflict}. La venta se registró igual — avisa al administrador.`, 'err'));
-  }, [toast]);
-  useEffect(() => {
-    const refresh = () => {
-      const list = readPayOutbox();
-      setCobrosPendientes(list);
-      // Ventas del turno que ya llegaron al servidor dejan de marcarse "sin sincronizar"
-      const pend = new Set();
-      list.forEach(e => e.ventas.forEach((_, i) => { if (!e.done.ventas[i]) pend.add(`${e.opId}:${i}`); }));
-      setVentasTurno(prev => prev.some(v => v._pendiente && !pend.has(v.client_op_id))
-        ? prev.map(v => (v._pendiente && !pend.has(v.client_op_id)) ? { ...v, _pendiente: false } : v)
-        : prev);
-    };
-    const onStorage = ev => { if (ev.key === PAY_OUTBOX_KEY) refresh(); };
-    const onOnline  = () => { syncCobros(true); };
-    const onVisible = () => { if (document.visibilityState === 'visible') syncCobros(true); };
-    window.addEventListener(PAY_OUTBOX_EVT, refresh);
-    window.addEventListener('storage', onStorage);
-    window.addEventListener('online', onOnline);
-    document.addEventListener('visibilitychange', onVisible);
-    const iv = setInterval(() => { syncCobros(false); }, 20_000);
-    syncCobros(true);
-    return () => {
-      window.removeEventListener(PAY_OUTBOX_EVT, refresh);
-      window.removeEventListener('storage', onStorage);
-      window.removeEventListener('online', onOnline);
-      document.removeEventListener('visibilitychange', onVisible);
-      clearInterval(iv);
-    };
-  }, [syncCobros]);
-
-  /* ── Unir / separar mesas ───── */
-  const joinBusyRef = useRef(false);
-  const handleJoinTables = async mesasSel => {
-    if (joinBusyRef.current || !selectedTable || !mesasSel?.length) return false;
-    joinBusyRef.current = true;
-    const principal = selectedTable;
-    try {
-      const { data, error } = await _supabase.rpc('unir_mesas', { p_principal: principal, p_mesas: mesasSel });
-      if (error) { toast(joinErrorMessage(error), 'err'); return false; }
-      const unidas = Array.isArray(data) ? data : mesasSel;
-      setTables(prev => prev.map(t => unidas.includes(t.id)
-        ? { ...t, occupied: true, waiterId: waiter.id, waiterName: waiter.name, waiterColor: waiter.color, joinedTo: principal, items: [], rounds: [], packaging: 0, packagingUnit: null, packagingSaved: 0, cliente: null, descuento: null, supabaseOrderId: null }
-        : t));
-      toast(`Mesa ${unidas.join(', ')} unida${unidas.length > 1 ? 's' : ''} a la Mesa ${principal}`, 'ok');
-      return true;
-    } catch (e) {
-      toast(joinErrorMessage(e), 'err');
-      return false;
-    } finally {
-      joinBusyRef.current = false;
-    }
+  /* Libera la mesa en el teléfono (y sus unidas) tras un cobro. */
+  const liberarMesaLocal = (mesa, orderId) => {
+    setTables(prev => prev.map(t =>
+      t.id === mesa || t.unidaA === mesa
+        ? { ...t, items:[], rounds:[], occupied:false, waiterId:null, waiterName:null, waiterColor:null, openAt:null, supabaseOrderId:null, candidateOrderId: null, unidaA:null, pkCount: 0, pkUnit: null, pkSaved: 0 }
+        : t
+    ));
+    if (orderId) setOrderStatuses(prev => { const n={...prev}; delete n[orderId]; return n; });
   };
-  const handleUnjoinTables = async (mesa = null) => {
-    if (joinBusyRef.current || !selectedTable) return;
-    joinBusyRef.current = true;
-    const principal = selectedTable;
-    try {
-      const { error } = await _supabase.rpc('separar_mesas', { p_principal: principal, p_mesa: mesa });
-      if (error) { toast(joinErrorMessage(error), 'err'); return; }
-      setTables(prev => prev.map(t => t.joinedTo === principal && (mesa === null || t.id === mesa)
-        ? { ...t, occupied: false, waiterId: null, waiterName: null, waiterColor: null, joinedTo: null, items: [], rounds: [], packaging: 0, packagingUnit: null, packagingSaved: 0, cliente: null, descuento: null, openAt: null, supabaseOrderId: null }
-        : t));
-      toast(mesa ? `Mesa ${mesa} separada` : `Mesas separadas de la Mesa ${principal}`, 'ok');
-    } catch (e) {
-      toast(joinErrorMessage(e), 'err');
-    } finally {
-      joinBusyRef.current = false;
+
+  /* REGLA CLAVE (corrige "las ventas del mesero no cuadran con el panel"):
+     la venta del mesero (`ventas_meseros`) se registra SOLO cuando el pedido
+     quedó marcado como PAGADO en `orders`, que es lo que lee el panel
+     administrativo. Antes se registraba siempre — aunque el pedido no se
+     hubiera guardado, aunque marcarlo pagado fallara — y la mesa se liberaba
+     igual: la venta aparecía en el turno del mesero pero en el panel el
+     pedido quedaba "pendiente" o ni existía.
+
+     COBRO CON SEÑAL INESTABLE (migracion-cobro-offline.sql): el cobro se
+     registra con registrar_cobro_mesero() — pedido pagado + venta del
+     mesero + mesa libre en UNA transacción, con un ID de cobro que evita
+     duplicados. Si la señal falla en cualquier punto, el cobro se guarda en
+     el teléfono y se envía solo al volver la conexión (syncCobros). Si la
+     base RECHAZA el cobro (dato inválido, pedido anulado), la mesa sigue
+     abierta y el mesero ve el motivo, como antes. */
+  const processPayment = async (methodOrSplit) => {
+    const mesa    = selectedTable;
+    const table   = currentTable;
+    const items   = table?.items || [];
+    // Nunca cobrar un carrito vacío (p. ej. si el admin anuló el pedido
+    // mientras la ventana de cobro estaba abierta).
+    if (!items.length) { setShowPayment(false); toast('No hay productos para cobrar en esta mesa', 'err'); return; }
+    const pkPay   = pkAvail && curPk ? curPk : null;
+    const total   = Math.round((itemsTotal(items) + (pkPay ? packagingTotal(pkPay.count, pkPay.unit) : 0)) * 100) / 100;
+    const zona    = ZONES.find(z=>z.tables.includes(mesa))?.name || 'General';
+    const isSplit = methodOrSplit && typeof methodOrSplit === 'object';
+    // Revalida por si el total cambió entre que se abrió el modal y se confirmó.
+    const legs    = isSplit ? validateBreakdownM(methodOrSplit.legs, total).legs : null;
+    if (isSplit && !legs) { toast('⚠ El desglose del pago ya no coincide con el total — vuelve a intentar', 'err'); return; }
+    const method  = isSplit ? 'mixto' : methodOrSplit;
+    if (!isSplit && !PAYMENT_METHODS_M.some(m => m.key === method)) { toast('Elige un método de pago', 'err'); return; }
+
+    // Esta mesa ya tiene un cobro guardado sin señal → nunca cobrar dos veces.
+    if (cobroPendienteDeMesa(mesa, table?.supabaseOrderId || table?.candidateOrderId || null, table?.openAt)) {
+      setShowPayment(false);
+      toast(`⚠ La Mesa ${mesa} ya tiene un cobro guardado esperando señal — no se cobra de nuevo`, 'err');
+      return;
     }
+
+    const cobro = {
+      id:               newUUID(),
+      waiterId:         waiter.id,
+      waiterName:       waiter.name,
+      mesa, zona, method, total,
+      legs:             isSplit ? legs.map(l => ({ metodo: l.metodo, monto: Math.round(Number(l.monto) * 100) / 100 })) : null,
+      items:            items.map(i => ({ id: i.id, name: i.name, price: i.price, qty: i.qty, note: i.note || '', portionTag: i.portionTag, sentQty: i.qty })),
+      roundItems:       cleanRoundItems(items),
+      pk:               pkPay && (clampPackagingCount(pkPay.count) > 0 || clampPackagingCount(pkPay.saved) > 0)
+                          ? { count: clampPackagingCount(pkPay.count), unit: normalizePackagingUnit(pkPay.unit), saved: clampPackagingCount(pkPay.saved) } : null,
+      orderId:          table?.supabaseOrderId || null,
+      // Solo si esta sesión de la mesa ya envió su pedido (nunca un id viejo)
+      candidateOrderId: (table?.rounds?.length && table?.candidateOrderId) || null,
+      openAt:           table?.openAt || null,
+      paidAt:           new Date().toISOString(),
+      createdAt:        Date.now(),
+      status:           'pendiente',
+      attempts:         0,
+      lastError:        null,
+    };
+
+    // Toast + venta optimista + mesa libre en el teléfono (cobro aceptado)
+    const cerrarMesaCobrada = (orderIdFinal, offline) => {
+      const ahoraISO  = cobro.paidAt;
+      const itemsSnap = items.map(i => ({ id: i.id, name: i.name, price: i.price, qty: i.qty }));
+      const legsOpt   = isSplit ? cobro.legs : [{ metodo: method, monto: total }];
+      setVentasTurno(prev => [
+        ...legsOpt.map((leg, idx) => ({
+          id:            `opt_${cobro.id}_${idx}`,
+          _opt:          true, // marcador para que el dedup del Realtime lo reemplace
+          _cobroId:      cobro.id,
+          _offline:      !!offline,
+          mesero_id:     waiter.id,
+          mesero_nombre: waiter.name,
+          mesa_nro:      mesa,
+          total:         parseFloat(Number(leg.monto).toFixed(2)),
+          metodo_pago:   leg.metodo,
+          zona:          zona,
+          fecha_hora:    ahoraISO,
+          items:         itemsSnap,
+        })),
+        ...prev,
+      ]);
+      liberarMesaLocal(mesa, orderIdFinal);
+      const label = isSplit
+        ? cobro.legs.map(l => `${PAYMENT_METHODS_M.find(m => m.key === l.metodo)?.label || l.metodo} S/${l.monto.toFixed(2)}`).join(' + ')
+        : `${PAYMENT_METHODS_M.find(m => m.key === method)?.label || 'Efectivo'} ${PAYMENT_METHODS_M.find(m => m.key === method)?.icon || '💵'}`;
+      if (offline) {
+        toast(`📶 Sin señal: cobro de Mesa ${mesa} (${fmt(total)} · ${label}) GUARDADO en el teléfono. Se enviará solo al volver la conexión.`, 'info');
+      } else {
+        toast(`Mesa ${mesa} cerrada · ${fmt(total)} · ${label}`, 'ok');
+      }
+      setShowPayment(false);
+      setSelectedTable(null);
+      setPage('mesas');
+    };
+
+    // Sin señal en cualquier punto → se guarda el cobro en el teléfono
+    const guardarSinSenal = () => {
+      if (!upsertCobroPendiente(cobro)) {
+        toast('⚠ Sin conexión y el teléfono no pudo guardar el cobro: NO se registró. La mesa sigue abierta — vuelve a intentar.', 'err');
+        return;
+      }
+      refreshCobros();
+      cerrarMesaCobrada(cobro.orderId, true);
+    };
+
+    // 1. Pedido de la mesa (si el guardado original sigue en camino, se espera — con límite)
+    if (!cobro.orderId && pendingSavesRef.current[mesa]) {
+      const waited = await Promise.race([
+        pendingSavesRef.current[mesa].promise,
+        new Promise(r => setTimeout(() => r(null), PAY_TIMEOUT_MS)),
+      ]).catch(() => null);
+      if (waited) cobro.orderId = waited;
+    }
+    const rp = await resolverPedidoCobro(cobro);
+    if (rp.net === false) { guardarSinSenal(); return; }
+    if (!rp.orderId) {
+      toast(`⚠ El cobro NO se registró en el sistema (${rp.error || 'error'}). La mesa sigue abierta — vuelve a intentar.`, 'err');
+      return;
+    }
+    cobro.orderId = rp.orderId;
+    if (rp.created) deductRoundStock(rp.orderId, 1).catch(() => {});
+    if (rp.orderId !== table?.supabaseOrderId) {
+      setTables(prev => prev.map(t => t.id === mesa && !t.supabaseOrderId ? { ...t, supabaseOrderId: rp.orderId } : t));
+    }
+
+    const yaCobradoEnCaja = async () => {
+      // Lo cobró Caja/admin: la venta ya está en el panel. No se registra un
+      // segundo cobro en el turno del mesero (sería una venta duplicada).
+      await updateMesaEstado(mesa, 'libre', { mesero_nombre: null, mesero_color: null });
+      liberarMesaLocal(mesa, cobro.orderId);
+      toast(`ℹ La Mesa ${mesa} ya estaba cobrada en Caja — no se registró un segundo cobro`, 'info');
+      setShowPayment(false);
+      setSelectedTable(null);
+      setPage('mesas');
+    };
+
+    // 2. Cobro atómico e idempotente en la base
+    const res = await registrarCobroRPC(cobro, true);
+    if (res.ok) {
+      if (res.resultado === 'ya_cobrado') { await yaCobradoEnCaja(); return; }
+      cerrarMesaCobrada(cobro.orderId, false);
+      return;
+    }
+    if (res.network) { guardarSinSenal(); return; }
+    if (!res.missing) {
+      if (/ORDER_CANCELLED/.test(res.raw || '')) {
+        setShowPayment(false);
+        discardAnulledOrder(mesa, cobro.orderId);
+        return;
+      }
+      toast(`⚠ El cobro NO se registró en el sistema (${res.error}). La mesa sigue abierta — vuelve a intentar.`, 'err');
+      return;
+    }
+
+    // 3. Respaldo: la migración del cobro atómico aún no se ejecutó → método anterior
+    await processPaymentLegacy({ mesa, items, total, zona, isSplit, legs: cobro.legs, method, pkPay, orderId: cobro.orderId, yaCobradoEnCaja, cerrarMesaCobrada, guardarSinSenal });
+  };
+
+  /* Método anterior (pasos separados) — solo si registrar_cobro_mesero() no
+     existe todavía en la base. Igual que antes, pero sin perder la venta del
+     mesero ni el cobro si la señal falla. */
+  const processPaymentLegacy = async ({ mesa, items, total, zona, isSplit, legs, method, pkPay, orderId, yaCobradoEnCaja, cerrarMesaCobrada, guardarSinSenal }) => {
+    const st0 = await fetchOrderStatusNet(orderId);
+    if (st0.net === false) { guardarSinSenal(); return; }
+    let st = st0.exists ? { ok: true, status: st0.status } : { ok: true, missing: true };
+    if (st.missing) {
+      toast('⚠ El pedido de esta mesa no está en el sistema. La mesa sigue abierta — vuelve a intentar.', 'err');
+      return;
+    }
+    if (st.status === 'anulado') {
+      setShowPayment(false);
+      discardAnulledOrder(mesa, orderId);
+      return;
+    }
+    if (isOrderCharged(st.status)) { await yaCobradoEnCaja(); return; }
+
+    // Marcar el pedido como PAGADO. Si la base lo rechaza, no se libera la
+    // mesa ni se registra la venta del mesero: ambos reportes nunca se separan.
+    const payErr = await updateOrderPayment(orderId, method, isSplit ? legs : null, items, total, pkPay)
+      .catch(e => { console.warn('Supabase pay:', e); return e?.message || 'error'; });
+    if (payErr) {
+      const again = await fetchOrderStatusNet(orderId);
+      if (again.net === false) { guardarSinSenal(); return; }
+      if (!(again.exists && isOrderCharged(again.status))) {
+        toast(`⚠ El cobro NO se registró en el sistema (${payErr}). La mesa sigue abierta — vuelve a intentar.`, 'err');
+        return;
+      }
+      // Ya figura pagado: si el error fue de conexión, fue ESTE cobro (solo se
+      // perdió la respuesta) y se sigue; si no, lo cobró Caja.
+      if (!/fetch|network|abort|load failed|timeout/i.test(String(payErr))) { await yaCobradoEnCaja(); return; }
+    }
+
+    // Liberar mesa en Supabase — esto dispara el Realtime del panel admin
+    await updateMesaEstado(mesa, 'libre', { mesero_nombre: null, mesero_color: null });
+
+    // Venta(s) personal(es) del mesero — una fila por método si fue dividido.
+    const legsVenta = isSplit ? legs : [{ metodo: method, monto: total }];
+    await Promise.all(legsVenta.map(leg =>
+      saveVentaMesero(waiter.id, waiter.name, mesa, Number(leg.monto), leg.metodo, zona, items)
+        .catch(e => console.warn('saveVentaMesero:', e?.message))
+    ));
+
+    cerrarMesaCobrada(orderId, false);
   };
 
   /* ── Impresoras (abre el panel de 1 o más impresoras Bluetooth) ── */
@@ -7163,17 +6782,14 @@ function App() {
 
   /* ── Cerrar Turno: liberar mesas propias + limpiar sesión + recargar página ── */
   const handleLogoutWaiter = useCallback(async () => {
-    // Paso 0 — Cobros guardados en el celular: intentar registrarlos antes de salir.
-    // Si siguen pendientes NO se pierden (la cola no se borra al cerrar turno),
-    // pero se avisa para que el mesero no borre los datos del navegador.
-    if (readPayOutbox().length) {
-      try { await Promise.race([processPayOutbox({ force: true }), new Promise(r => setTimeout(r, 10_000))]); } catch (_) {}
-      const quedan = readPayOutbox().length;
-      if (quedan && !window.confirm(
-        `Hay ${quedan} cobro${quedan > 1 ? 's' : ''} guardado${quedan > 1 ? 's' : ''} en este celular que aún no se registraron (sin conexión).\n\n` +
-        'Se registrarán solos cuando vuelva internet, siempre que abras la app en ESTE celular y NO borres los datos del navegador.\n\n¿Cerrar turno de todos modos?'
-      )) return;
-    }
+    // Cobros aún sin enviar: se avisa (quedan guardados en el teléfono y se
+    // envían solos aunque se cierre el turno — NO se borran al salir).
+    const pendientes = loadCobrosPendientes().length;
+    if (pendientes > 0 && !window.confirm(
+      `Hay ${pendientes} cobro(s) guardados sin señal que aún no llegan al sistema.\n\n` +
+      'Quedan guardados en ESTE teléfono y se enviarán solos al volver la conexión. ' +
+      'No borres los datos del navegador ni desinstales la app.\n\n¿Cerrar el turno igual?'
+    )) return;
     // Paso 1 — Liberar en Supabase todas las mesas propias del mesero
     try {
       const myTables = tables.filter(t => t.waiterId === waiter.id && t.occupied);
@@ -7184,6 +6800,11 @@ function App() {
     } catch(e) {
       console.warn('[CerrarTurno] error liberando mesas:', e);
     }
+
+    // Paso 1b — Cerrar la sesión de este equipo en el servidor. Si quedan
+    // cobros guardados sin señal NO se cierra: esos cobros necesitan la
+    // sesión para enviarse (vence sola en unas horas).
+    if (pendientes === 0) await closeDeviceSession(_supabase);
 
     // Paso 2 — Detener polling del SW antes de limpiar el storage
     try {
@@ -7222,8 +6843,9 @@ function App() {
   if(!waiter) return <Login onLogin={w=>{
     setWaiter(w);
     persistWaiter(w);
-    // Bitácora — registra el inicio de turno (best-effort, no bloquea el login)
-    logMeseroSesionInicio(w).catch(()=>{});
+    // Bitácora — registra el inicio de turno (best-effort, no bloquea el login).
+    // Con sesión de dispositivo el servidor ya lo registró al validar el PIN.
+    if (!_deviceSessionMode) logMeseroSesionInicio(w).catch(()=>{});
     // Inicializar turno para este mesero (consume marcador 'nuevo_turno' si existe)
     const ts = computeTurnoStart(w.id);
     setTurnoStart(ts);
@@ -7237,7 +6859,11 @@ function App() {
           waiterName:  w.name,
           supabaseUrl: SUPABASE_URL,
           supabaseKey: SUPABASE_KEY,
+          ackedOrderIds: ackedReadyOrderIds(), // ya aceptados → no volver a notificar
         });
+        // Token de la sesión del equipo: con el modo estricto, la clave
+        // pública sola ya no puede leer pedidos.
+        currentAccessToken(_supabase).then(t => reg.active?.postMessage({ type: 'SET_TOKEN', accessToken: t })).catch(() => {});
       }).catch(() => {});
     }
   }}/>;
@@ -7246,53 +6872,56 @@ function App() {
     <div style={{height:'100%',display:'flex',flexDirection:'column',position:'relative',zIndex:1}}>
       <Toasts list={toasts} remove={removeToast}/>
 
-      {/* COBROS GUARDADOS EN EL CELULAR, AÚN SIN REGISTRAR EN EL SISTEMA */}
-      {cobrosPendientes.length > 0 && (() => {
-        const n = cobrosPendientes.length;
-        const monto = cobrosPendientes.reduce((s, e) => s + (Number(e.total) || 0), 0);
-        const conError = cobrosPendientes.some(e => (e.attempts || 0) >= 3 && e.lastError);
-        const ultimoError = cobrosPendientes.find(e => e.lastError)?.lastError || '';
-        return (
-          <div role="status" title={ultimoError}
-            style={{position:'fixed',left:12,right:12,bottom:12,zIndex:9998,display:'flex',alignItems:'center',gap:10,
-              background: conError ? '#7F1D1D' : '#78350F', color:'#fff', borderRadius:12, padding:'10px 12px',
-              boxShadow:'0 6px 20px rgba(0,0,0,.35)', fontSize:12.5, lineHeight:1.35}}>
-            <span style={{fontSize:18}}>{conError ? '⚠' : '⏳'}</span>
-            <span style={{flex:1}}>
-              <strong>{n} cobro{n > 1 ? 's' : ''} ({fmt(monto)}) guardado{n > 1 ? 's' : ''} en este celular</strong>
-              {' — '}{conError
-                ? 'no se pudo registrar aún. Revisa la conexión; si sigue, avisa al administrador. NO borres los datos del navegador.'
-                : 'se registrará solo al volver la conexión. No borres los datos del navegador.'}
-            </span>
-            <button onClick={() => syncCobros(true)}
-              style={{background:'#fff',color:'#111',border:0,borderRadius:8,padding:'6px 10px',fontWeight:700,fontSize:12,cursor:'pointer'}}>
-              Reintentar
+      {/* COBROS GUARDADOS SIN SEÑAL — visibles hasta que lleguen al sistema */}
+      {cobrosPend.length > 0 && (
+        <div role="status" aria-live="polite" style={{
+          margin:'6px 10px 0', padding:'8px 10px', borderRadius:10, fontSize:12,
+          background: cobrosPend.some(c => c.status === 'error') ? 'rgba(220,38,38,.12)' : 'rgba(217,119,6,.12)',
+          border: `1px solid ${cobrosPend.some(c => c.status === 'error') ? 'rgba(220,38,38,.45)' : 'rgba(217,119,6,.45)'}`,
+          color: 'var(--text, inherit)',
+        }}>
+          <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+            <strong style={{flex:'1 1 auto'}}>
+              📶 {cobrosPend.length} cobro{cobrosPend.length !== 1 ? 's' : ''} guardado{cobrosPend.length !== 1 ? 's' : ''} en el teléfono
+              {' '}({fmt(cobrosPend.reduce((s, c) => s + (Number(c.total) || 0), 0))})
+              {syncingCobros ? ' · enviando…' : ' · se enviarán solos al volver la señal'}
+            </strong>
+            <button type="button" disabled={syncingCobros} onClick={() => syncCobros(true)}
+              style={{padding:'5px 10px',borderRadius:8,border:'none',fontWeight:700,fontSize:11,cursor:syncingCobros?'not-allowed':'pointer',background:'#d9810f',color:'#fff',opacity:syncingCobros?.6:1}}>
+              Reintentar ahora
             </button>
           </div>
-        );
-      })()}
+          {cobrosPend.filter(c => c.status === 'error').map(c => (
+            <div key={c.id} style={{display:'flex',alignItems:'center',gap:8,marginTop:6,flexWrap:'wrap'}}>
+              <span style={{flex:'1 1 auto',color:'#DC2626'}}>
+                ⚠ Mesa {c.mesa} · {fmt(c.total)} · {c.waiterName}: {c.lastError || 'no se pudo registrar'} — avisa a Caja
+              </span>
+              <button type="button" onClick={() => descartarCobro(c.id)}
+                style={{padding:'4px 8px',borderRadius:8,border:'1px solid rgba(220,38,38,.5)',background:'transparent',color:'#DC2626',fontSize:11,cursor:'pointer'}}>
+                Descartar
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* KITCHEN READY ALERT */}
       {kitchenAlerts.length > 0 && (
         <KitchenReadyAlert
-          key={kitchenAlerts[0].orderId}   // cada aviso con su propio temporizador (1 aviso por pedido en la cola)
           alert={kitchenAlerts[0]}
           onDismiss={() => {
-            // Guardar como aceptado en este celular: no vuelve a aparecer
-            // aunque se salga del perfil, se cierre turno o se recargue la app.
-            const current = kitchenAlerts[0];
-            if (!current) return;
-            if (current) ackKitchenAlert(waiter?.id, current.sig || `${current.orderId}#0`);
+            // Guardar en el dispositivo que este aviso ya se aceptó: no reaparece
+            // al salir y volver a entrar al perfil.
+            const cur = kitchenAlerts[0];
+            if (cur?.orderId) markReadyAcked(cur.ackKey || `${cur.orderId}:0`);
             // Avisar al SW que la alerta fue vista: no repetir la notificación nativa
             const ordId = kitchenAlerts[0]?.orderId;
             if (ordId && 'serviceWorker' in navigator) {
               navigator.serviceWorker.ready
-                .then(reg => reg.active?.postMessage({ type: 'ORDER_ACK', orderId: ordId, sig: current?.sig || `${ordId}#0` }))
+                .then(reg => reg.active?.postMessage({ type: 'ORDER_ACK', orderId: ordId }))
                 .catch(() => {});
             }
-            // Se quita ESTE aviso por su id (no "el primero de la cola"):
-            // un doble toque o un aviso anulado a la vez no borra otro.
-            setKitchenAlerts(p => p.filter(a => a.orderId !== current.orderId));
+            setKitchenAlerts(p => p.slice(1));
           }}
         />
       )}
@@ -7328,51 +6957,37 @@ function App() {
           items={currentTable.items}
           waiter={waiter}
           zone={ZONES.find(z=>z.tables.includes(selectedTable))?.name || 'General'}
+          packaging={pkAvail && curPk ? curPk : null}
           onConfirm={handlePayment}
           onClose={()=>setShowPayment(false)}
-          packaging={tablePack(currentTable)}
-          descuento={tableDiscount(currentTable)}
         />
       )}
 
-      {/* COMPROBANTE ELECTRÓNICO (boleta / factura) — después de cobrar */}
-      {comprobantePara && (
-        <ComprobanteModal
-          sb={_supabase}
-          orderId={comprobantePara.orderId}
-          total={comprobantePara.total}
-          titulo={`Mesa ${comprobantePara.mesa}`}
-          emitidoPor={waiter?.name}
-          onClose={() => setComprobantePara(null)}
+      {/* UNIR MESAS */}
+      {showJoin && selectedTable && waiter && (
+        <JoinTablesModal
+          principal={selectedTable}
+          tables={tables}
+          waiter={waiter}
+          onJoin={handleJoinTables}
+          onSeparate={handleSeparateTable}
+          onClose={() => setShowJoin(false)}
         />
       )}
 
       {/* TICKET MODAL */}
       {showTicket && currentTable && (
         <TicketModal
-          mesa={selectedTable}
+          mesa={mesaLabelOf(selectedTable)}
           items={currentTable.items}
           waiter={waiter}
           zone={zone}
           btConnected={PrinterRegistry.getDefault().connected}
+          netActive={netPrint}
+          packaging={pkAvail && curPk ? curPk : null}
           cols={PrinterRegistry.getDefault().cols}
           onPrint={handlePrintTicket}
           onClose={()=>setShowTicket(false)}
-          packaging={tablePack(currentTable)}
-          descuento={tableDiscount(currentTable)}
-        />
-      )}
-
-      {/* CLIENTE DE LA MESA */}
-      {showCliente && currentTable && (
-        <ClienteModal
-          cliente={currentTable.cliente || null}
-          hasOrder={!!currentTable.supabaseOrderId}
-          catalog={liveCatalog}
-          waiterName={waiter?.name}
-          onSet={handleSetCliente}
-          onCanjear={handleCanjePremio}
-          onClose={() => setShowCliente(false)}
         />
       )}
 
@@ -7401,102 +7016,92 @@ function App() {
           onPrintTicket={()=>{ setShowCart(false); setShowTicket(true); }}
           onCloseTable={handleCloseTable}
           cajaAbierta={cajaAbierta}
-          joinedTables={tables.filter(t => t.joinedTo === selectedTable).map(t => t.id)}
-          freeTables={tables.filter(t => t.id !== selectedTable && !t.occupied && !t.joinedTo && !(t.items || []).length).map(t => t.id)}
-          onJoin={currentTable.waiterId === waiter.id ? handleJoinTables : null}
-          onUnjoin={handleUnjoinTables}
-          cliente={currentTable.cliente || null}
-          onOpenCliente={_crmAvailable ? () => setShowCliente(true) : null}
-          descuento={tableDiscount(currentTable).monto > 0 ? tableDiscount(currentTable) : null}
-          onCupon={handleCupon}
-          onQuitarCupon={handleQuitarCupon}
-          packaging={(packCfg || clampPackaging(currentTable.packaging) > 0) ? {
-            ...tablePack(currentTable),
-            unit: tablePack(currentTable).count > 0 ? tablePack(currentTable).unit : (currentTable.packagingUnit != null ? Number(currentTable.packagingUnit) : (packCfg?.unit ?? 0)),
-            enabled: !!packCfg?.enabled,
-            onChange: handlePackaging,
-          } : null}
+          packaging={pkAvail && curPk ? curPk : null}
+          onPackaging={handlePackaging}
         />
       )}
 
       {/* ── TOPBAR ── */}
+      {/* Rediseño v21: marca + (mesa · hora) a la izquierda; acciones como
+          botones de ícono de 40 px a la derecha — antes eran 7 chips con
+          texto que se desbordaban en un teléfono de 390 px. Mismos
+          manejadores que antes (notificaciones, impresoras, tema, perfil). */}
       <div className="topbar">
         <div className="tb-brand">
-          <img className="tb-logo" src="img/logo/logo.png" alt="" onError={e => { e.currentTarget.style.visibility = 'hidden'; }}/>
+          <img className="tb-logo" src="img/logo/la-previa.png" alt=""/>
           <div className="tb-titles">
             <div className="tb-name" title={bizName(bizInfo)}>{bizName(bizInfo)}</div>
-            <div className="tb-sub">{selectedTable ? <>Mesa {selectedTable} · </> : null}<Clock plain/></div>
+            <div className="tb-sub">
+              {selectedTable ? `Mesa ${selectedTable} · ` : ''}<Clock/>
+            </div>
           </div>
         </div>
         <div className="tb-right">
-          {/* Notificaciones — punto verde: activas · rojo: bloqueadas · sin punto: sin pedir */}
+          {/* Notificaciones — el punto indica si las alertas en segundo plano están activas */}
           {'Notification' in window && (
             <button
               type="button"
-              className="tb-icon"
+              className="tb-icon-btn"
               onClick={handleNotifRequest}
-              aria-label="Notificaciones"
               title={notifStatus==='granted'?'Notificaciones activas':notifStatus==='denied'?'Notificaciones bloqueadas — toca para ver cómo activarlas':'Toca para activar alertas en segundo plano'}
+              aria-label={notifStatus==='granted'?'Notificaciones activas':notifStatus==='denied'?'Notificaciones bloqueadas':'Activar notificaciones'}
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
                 <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
                 {notifStatus==='denied' && <line x1="2" y1="2" x2="22" y2="22"/>}
               </svg>
-              {notifStatus==='granted' && <span className="tb-dot ok"/>}
-              {notifStatus==='denied' && <span className="tb-dot err"/>}
+              {notifStatus==='granted' && <span className="tb-dot on"/>}
+              {notifStatus==='denied' && <span className="tb-dot off"/>}
             </button>
           )}
 
-          {/* Impresoras — abre el panel de 1 o más impresoras (Bluetooth / red) */}
+          {/* Impresoras Bluetooth — el punto verde indica una impresora conectada */}
           {(() => {
             const list = PrinterRegistry.list();
             const n = list.filter(p => p.connected).length;
-            const tag = list.every(p => p.kind === 'red') ? 'Red' : list.some(p => p.kind === 'red') ? 'Impresoras' : 'Bluetooth';
+            const lbl = list.length > 1 ? `Impresoras Bluetooth: ${n} de ${list.length} conectadas` : (n ? 'Impresora Bluetooth conectada' : 'Impresoras Bluetooth');
             return (
-              <button
-                type="button"
-                className="tb-icon"
-                onClick={handleOpenPrinters}
-                aria-label="Impresoras"
-                title={`${tag}: ${n}/${list.length} conectada${list.length !== 1 ? 's' : ''}`}
-              >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
-                {n > 0 && <span className="tb-dot ok"/>}
+              <button type="button" className="tb-icon-btn" onClick={handleOpenPrinters} title={lbl} aria-label={lbl}>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
+                {PrinterRegistry.anyConnected() && <span className="tb-dot on"/>}
               </button>
             );
           })()}
 
-          {/* Modo claro / oscuro — muestra el modo al que se cambia */}
+          {/* Modo oscuro */}
           <button
             type="button"
-            className="tb-icon"
+            className="tb-icon-btn"
             onClick={toggleDark}
-            aria-label="Cambiar tema"
             title={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
-          >{darkMode ? <Sun size={21} strokeWidth={1.7}/> : <Moon size={21} strokeWidth={1.7}/>}</button>
+            aria-label={darkMode ? 'Cambiar a modo claro' : 'Cambiar a modo oscuro'}
+          >{darkMode ? <Sun size={19} strokeWidth={1.8}/> : <Moon size={19} strokeWidth={1.8}/>}</button>
 
-          {/* Ajustes (impresoras / etiquetera) */}
+          {/* Ajustes (impresoras) */}
           <button
             type="button"
-            className={`tb-icon ${page==='ajustes'?'active':''}`}
-            onClick={()=>setPage('ajustes')}
-            aria-label="Ajustes"
+            className="tb-icon-btn"
+            onClick={handleOpenPrinters}
             title="Ajustes"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            {PrinterRegistry.list().some(p => p.deviceId && !p.connected) && <span className="tb-dot warn"/>}
-          </button>
+            aria-label="Ajustes"
+          ><Settings size={19} strokeWidth={1.8}/></button>
 
-          {/* Avatar del mesero — tocar para cambiar de mesero (igual que antes) */}
+          {/* Perfil — tocar para cambiar de mesero (igual que antes) */}
           <button
             type="button"
-            className="tb-avatar av-adapt"
-            style={{background:waiter.bg,color:waiter.color}}
-            onClick={()=>{ setWaiter(null); persistWaiter(null); }}
-            aria-label={`Mesero: ${waiter.name}. Cambiar mesero`}
-            title={`${waiter.name} · toca para cambiar de mesero`}
-          >{waiter.initial}</button>
+            className="waiter-chip"
+            onClick={()=>{
+              setWaiter(null); persistWaiter(null);
+              try { navigator.serviceWorker?.ready.then(reg => reg.active?.postMessage({ type: 'CLEAR_WAITER' })).catch(()=>{}); } catch(_) {}
+              if (loadCobrosPendientes().length === 0) closeDeviceSession(_supabase);
+            }}
+            title={`${waiter.name} · cambiar de perfil`}
+            aria-label={`${waiter.name} · cambiar de perfil`}
+          >
+            <div className="waiter-chip-avatar" style={{background:waiter.bg,color:waiter.color}}>{waiter.initial}</div>
+            <div className="waiter-chip-name">{waiter.name}</div>
+          </button>
         </div>
       </div>
 
@@ -7509,7 +7114,7 @@ function App() {
           {id:'turno',label:'Turno',icon:<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="M6 7h4M6 11h8M6 15h2"/></svg>,badge:null},
         ].map(t=>(
           <div key={t.id} className={`nav-tab ${page===t.id?'active':''}`} onClick={()=>setPage(t.id)}>
-            {t.badge!=null && (t.badge==='!' || t.badge>0) && <div className="tab-badge">{t.badge}</div>}
+            {t.badge!=null && t.badge>0 && <div className="tab-badge">{t.badge}</div>}
             {t.icon}
             {t.label}
           </div>
@@ -7535,6 +7140,7 @@ function App() {
             invMap={invMap}
             customItems={customItems}
             onScanOrder={() => setShowScan(true)}
+            onJoinTables={() => setShowJoin(true)}
           />
         )}
         {page==='status' && (
@@ -7554,9 +7160,6 @@ function App() {
             onLogout={handleLogoutWaiter}
           />
         )}
-        {page==='ajustes' && (
-          <AjustesScreen categories={printerCats} />
-        )}
       </div>
 
       {/* ── CART FAB ── */}
@@ -7572,11 +7175,11 @@ function App() {
 
       {/* ── FOOTER ── */}
       <div className="app-footer">
-        <span className="footer-brand" style={{display:'flex',alignItems:'center',gap:7}}>
-          <img src="img/logo/logo.png" alt="" style={{width:20,height:20,objectFit:'contain',borderRadius:'50%',background:'#fff'}}/>
+        <span className="footer-brand" style={{display:'flex',alignItems:'center',gap:5}}>
+          <img src="img/logo/la-previa.png" alt="" style={{width:16,height:16,objectFit:'contain',borderRadius:'50%'}}/>
           {bizName(bizInfo)}
         </span>
-        <span className="footer-line">{' · '}{[bizAddress(bizInfo), 'App Mesero Pro', `${TABLE_LAYOUT.length} Mesas`].filter(Boolean).join(' · ')}</span>
+        {' · '}{[bizAddress(bizInfo), 'App Mesero Pro', `${TABLE_LAYOUT.length} Mesas`].filter(Boolean).join(' · ')}
       </div>
     </div>
   );

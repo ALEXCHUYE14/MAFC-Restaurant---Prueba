@@ -5,7 +5,7 @@ import { formatDate } from '@/utils/dates'
 import { Skeleton } from '@/components/Loader'
 import {
   Tag, Unlock, Lock, Receipt, Pencil, Trash2, PlusCircle, EyeOff, Store,
-  Armchair, ChefHat, KeyRound, Circle, AlertTriangle, ShieldAlert, Info,
+  Armchair, ChefHat, KeyRound, Circle, AlertTriangle, ShieldAlert, Info, ArrowLeftRight,
 } from 'lucide-react'
 
 /* ══════════════════════════════════════════════════════════════════
@@ -19,26 +19,30 @@ import {
    ══════════════════════════════════════════════════════════════════ */
 
 const ACTION_META = {
-  price_change:     { label: 'Cambio de precio',  icon: Tag,      color: '#B5832A' },
-  caja_open:        { label: 'Apertura de caja',  icon: Unlock,   color: '#2E8B57' },
+  price_change:     { label: 'Cambio de precio',  icon: Tag,      color: '#B7791F' },
+  caja_open:        { label: 'Apertura de caja',  icon: Unlock,   color: '#2E8556' },
   caja_close:       { label: 'Cierre de caja',    icon: Lock,     color: '#C0392B' },
   expense_create:   { label: 'Egreso registrado', icon: Receipt,  color: '#C0392B' },
-  expense_update:   { label: 'Egreso editado',    icon: Pencil,   color: '#B5832A' },
+  expense_update:   { label: 'Egreso editado',    icon: Pencil,   color: '#B7791F' },
   expense_delete:   { label: 'Egreso eliminado',  icon: Trash2,   color: '#C0392B' },
-  menu_item_create: { label: 'Plato creado',      icon: PlusCircle, color: '#2E8B57' },
-  menu_item_update: { label: 'Plato editado',     icon: Pencil,   color: '#B5832A' },
+  menu_item_create: { label: 'Plato creado',      icon: PlusCircle, color: '#2E8556' },
+  menu_item_update: { label: 'Plato editado',     icon: Pencil,   color: '#B7791F' },
   menu_item_delete: { label: 'Plato eliminado',   icon: Trash2,   color: '#C0392B' },
   menu_item_hide:   { label: 'Plato ocultado',    icon: EyeOff,   color: '#C0392B' },
-  stock_add:        { label: 'Stock sumado (compra)', icon: PlusCircle, color: '#2E8B57' },
-  order_cancel:     { label: 'Pedido anulado',     icon: Trash2,   color: '#C0392B' },
-  kitchen_access_change: { label: 'Acceso de cocina cambiado', icon: KeyRound, color: '#B5832A' },
-  cost_change:      { label: 'Cambio de costo',   icon: Tag,      color: '#B5832A' },
-  business_config_update: { label: 'Datos del negocio editados', icon: Store, color: '#8C6D2C' },
-  table_add:         { label: 'Mesas agregadas',    icon: Armchair, color: '#2E8B57' },
+  business_config_update: { label: 'Datos del negocio editados', icon: Store, color: '#9A6F1F' },
+  table_add:         { label: 'Mesas agregadas',    icon: Armchair, color: '#2E8556' },
   table_remove:      { label: 'Mesa quitada',       icon: Armchair, color: '#C0392B' },
-  waiter_create:     { label: 'Mesero creado',      icon: ChefHat,  color: '#2E8B57' },
-  waiter_update:     { label: 'Mesero editado',     icon: ChefHat,  color: '#B5832A' },
-  waiter_pin_change: { label: 'PIN de mesero cambiado', icon: KeyRound, color: '#B5832A' },
+  waiter_create:     { label: 'Mesero creado',      icon: ChefHat,  color: '#2E8556' },
+  waiter_update:     { label: 'Mesero editado',     icon: ChefHat,  color: '#B7791F' },
+  waiter_pin_change: { label: 'PIN de mesero cambiado', icon: KeyRound, color: '#B7791F' },
+  kitchen_access_change: { label: 'Clave de cocina cambiada', icon: KeyRound, color: '#B7791F' },
+  printer_net_save:  { label: 'Impresora de red guardada', icon: Pencil, color: '#9A6F1F' },
+  print_agent_token: { label: 'Token de agente de impresión generado', icon: KeyRound, color: '#B7791F' },
+  order_cancel:      { label: 'Pedido anulado',     icon: Trash2,     color: '#C0392B' },
+  table_transfer:    { label: 'Mesa transferida',   icon: ArrowLeftRight, color: '#9A6F1F' },
+  insumo_create:     { label: 'Insumo creado',      icon: PlusCircle, color: '#2E8556' },
+  insumo_update:     { label: 'Insumo editado',     icon: Pencil,     color: '#B7791F' },
+  insumo_delete:     { label: 'Insumo eliminado',   icon: Trash2,     color: '#C0392B' },
 }
 
 const RANGES = [
@@ -75,14 +79,6 @@ function describe(entry) {
     case 'menu_item_delete':
     case 'menu_item_hide':
       return d.plato || d.name || 'Plato'
-    case 'cost_change':
-      return `${d.plato || 'Producto'}: ${d.antes == null ? '—' : formatPEN(d.antes)} → ${d.despues == null ? '—' : formatPEN(d.despues)}`
-    case 'kitchen_access_change':
-      return `Usuario: ${d.usuario || '—'}`
-    case 'order_cancel':
-      return `${d.mesa ? `Mesa ${d.mesa}` : (d.zona || 'Pedido')} · ${formatPEN(d.total)}${d.motivo ? ` · ${d.motivo}` : ''}${d.stockDevuelto ? ` · ${d.stockDevuelto} u. devueltas al stock` : ''}`
-    case 'stock_add':
-      return `${d.plato || 'Producto'}: ${d.antes ?? '∞'} + ${d.sumado} → ${d.despues}`
     case 'table_add':
       return d.hasta > d.desde ? `Mesas ${d.desde} a ${d.hasta} · ${d.zona}` : `Mesa ${d.desde} · ${d.zona}`
     case 'table_remove':
@@ -94,6 +90,22 @@ function describe(entry) {
       return d.activo === undefined ? `${d.nombre}: color` : `${d.nombre}: ${d.activo ? 'activado' : 'desactivado'}`
     case 'waiter_pin_change':
       return d.nombre || 'Mesero'
+    case 'printer_net_save':
+      return d.nombre ? `${d.nombre} (${d.ip})` : 'Impresora de red'
+    case 'kitchen_access_change':
+      return d.usuario ? `Usuario: ${d.usuario}` : 'Acceso de cocina'
+    case 'order_cancel': {
+      const donde = d.mesa ? `Mesa ${d.mesa}` : (d.zona || 'Pedido')
+      return `${donde} · ${formatPEN(d.total || 0)}${d.motivo ? ` — ${d.motivo}` : ''}`
+    }
+    case 'table_transfer': {
+      const donde = d.mesa ? `Mesa ${d.mesa}` : (d.zona || 'Pedido')
+      return `${donde}: ${d.de || '¿?'} → ${d.a || '¿?'}${d.motivo ? ` — ${d.motivo}` : ''}`
+    }
+    case 'insumo_create':
+    case 'insumo_update':
+    case 'insumo_delete':
+      return d.nombre || 'Insumo'
     case 'business_config_update':
       return Array.isArray(d.campos) && d.campos.length
         ? `${d.quitado ? 'Se quitó' : 'Cambió'}: ${d.campos.join(', ')}`
@@ -157,7 +169,7 @@ export default function AuditPanel() {
             style={{
               padding: '6px 14px', borderRadius: 20, cursor: 'pointer',
               border: `1px solid ${range === r.key ? 'var(--amber)' : 'var(--line2)'}`,
-              background: range === r.key ? 'rgba(181,131,42,.12)' : 'transparent',
+              background: range === r.key ? 'rgba(183,121,31,.12)' : 'transparent',
               color: range === r.key ? 'var(--amber)' : 'var(--fog)',
               fontSize: 12, fontWeight: 700,
             }}
@@ -210,7 +222,7 @@ export default function AuditPanel() {
       {!loading && !error && entries.length === 0 && (
         <div style={{
           margin: '10px 14px 0', padding: '9px 12px', flexShrink: 0,
-          background: 'rgba(168,162,158,.10)', border: '1px solid var(--line2)',
+          background: 'rgba(168,161,150,.10)', border: '1px solid var(--line2)',
           borderRadius: 8, fontSize: 11, color: 'var(--fog)', lineHeight: 1.5,
           display: 'flex', gap: 6,
         }}>

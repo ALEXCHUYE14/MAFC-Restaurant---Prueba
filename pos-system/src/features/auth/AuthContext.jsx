@@ -89,8 +89,8 @@ export const ROLE_LABELS = {
 }
 
 export const ROLE_COLORS = {
-  admin:   '#8C6D2C',
-  waiter:  '#8C6D2C',
-  kitchen: '#C8612A',
-  cashier: '#2E8B57',
+  admin:   '#9A6F1F',
+  waiter:  '#9A6F1F',
+  kitchen: '#B5651D',
+  cashier: '#2E8556',
 }

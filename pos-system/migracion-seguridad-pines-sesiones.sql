@@ -22,7 +22,7 @@
 -- ══════════════════════════════════════════════════════════════════
 
 -- pgcrypto — necesaria para crypt()/gen_salt() (hash de PINes)
-create extension if not exists pgcrypto with schema extensions;
+create extension if not exists pgcrypto;
 
 
 -- ── 1. TABLA mesero_pins — PIN hasheado por mesero ───────────────────────────

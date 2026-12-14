@@ -12,12 +12,6 @@
                 fácil desde la pantalla del cliente.
      otro id  → "s" + id (solo [A-Za-z0-9_-], p. ej. ids numéricos)
    Ningún separador ('.', ',', '*') aparece dentro de un id codificado.
-
-   Tamaño (Fuente P./M./G.): opcional, va pegado al id con "~":
-     <id>~<tamaño>*<cant>   p. ej.  uAbC…~M*2
-   El tamaño es solo su clave ([A-Za-z0-9], hasta 8): el PRECIO de ese
-   tamaño lo pone la app del mesero desde su catálogo, nunca el QR.
-   Los QR sin tamaño (formato anterior) se siguen leyendo igual.
 ══════════════════════════════════════════════════════════════════ */
 
 export const ORDER_QR_PREFIX = 'CPED1'
@@ -28,7 +22,6 @@ const MAX_TEXT = 2000
 const UUID_RE  = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const PLAIN_RE = /^[A-Za-z0-9_-]{1,40}$/
 const B64U_RE  = /^[A-Za-z0-9_-]{22}$/
-const VKEY_RE  = /^[A-Za-z0-9]{1,8}$/
 
 function uuidToB64u(uuid) {
   const hex = uuid.replace(/-/g, '').toLowerCase()
@@ -45,14 +38,28 @@ function b64uToUuid(s) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-function encodeId(id) {
-  const s = String(id ?? '')
+// Tamaño del plato (Fuente P./M./G.): el id llega como '<id>~m' y viaja
+// en el QR como '<token>~m'. '~' no es separador del formato, y los QR sin
+// tamaño (los de siempre) se leen exactamente igual que antes.
+const SIZE_RE = /^[a-z]$/
+
+function encodeBaseId(s) {
   if (UUID_RE.test(s)) return 'u' + uuidToB64u(s)
   if (PLAIN_RE.test(s)) return 's' + s
   return null // id con caracteres no soportados — se omite
 }
 
-function decodeId(token) {
+function encodeId(id) {
+  const s = String(id ?? '')
+  const i = s.indexOf('~')
+  if (i === -1) return encodeBaseId(s)
+  const size = s.slice(i + 1)
+  if (!SIZE_RE.test(size)) return null
+  const base = encodeBaseId(s.slice(0, i))
+  return base ? `${base}~${size}` : null
+}
+
+function decodeBaseId(token) {
   if (token.length < 2) return null
   const kind = token[0], body = token.slice(1)
   if (kind === 'u') return B64U_RE.test(body) ? b64uToUuid(body) : null
@@ -60,16 +67,22 @@ function decodeId(token) {
   return null
 }
 
-/* lines: [{ id, qty, v? }] → texto del QR (v = clave del tamaño). Ignora líneas inválidas.
+function decodeId(token) {
+  const i = token.indexOf('~')
+  if (i === -1) return decodeBaseId(token)
+  const size = token.slice(i + 1)
+  if (!SIZE_RE.test(size)) return null
+  const base = decodeBaseId(token.slice(0, i))
+  return base ? `${base}~${size}` : null
+}
+
+/* lines: [{ id, qty }] → texto del QR. Ignora líneas inválidas.
    Devuelve { text, included, omitted } — `omitted` > 0 si la lista
    superaba el máximo de productos distintos (la carta lo avisa). */
 export function encodeOrderQr(lines, now = Date.now()) {
   const merged = new Map()
   for (const l of lines || []) {
-    const idToken = encodeId(l?.id)
-    const v = l?.v == null || l.v === '' ? null : String(l.v)
-    if (v !== null && !VKEY_RE.test(v)) continue          // tamaño inválido → línea omitida
-    const token = idToken ? (v ? `${idToken}~${v}` : idToken) : null
+    const token = encodeId(l?.id)
     const qty = Math.floor(Number(l?.qty))
     if (!token || !(qty > 0)) continue
     merged.set(token, Math.min(ORDER_QR_MAX_QTY, (merged.get(token) || 0) + qty))
@@ -84,7 +97,7 @@ export function encodeOrderQr(lines, now = Date.now()) {
   }
 }
 
-/* Texto escaneado → { ok:true, createdAt, lines:[{id, qty, v}] }  (v = tamaño o null)
+/* Texto escaneado → { ok:true, createdAt, lines:[{id, qty}] }
                     | { ok:false, reason }
    Estricto: cualquier cosa fuera de formato se rechaza entera (no se
    "rescatan" partes de un código dañado o ajeno). */
@@ -101,19 +114,16 @@ export function decodeOrderQr(text) {
   if (tokens.length > ORDER_QR_MAX_LINES) return { ok: false, reason: 'invalid' }
   const merged = new Map()
   for (const tk of tokens) {
-    const m = /^([A-Za-z0-9_-]{2,41})(?:~([A-Za-z0-9]{1,8}))?\*([1-9][0-9]{0,2})$/.exec(tk)
+    const m = /^([A-Za-z0-9_-]{2,41}(?:~[a-z])?)\*([1-9][0-9]{0,2})$/.exec(tk)
     if (!m) return { ok: false, reason: 'invalid' }
     const id = decodeId(m[1])
-    const v = m[2] || null
-    const qty = parseInt(m[3], 10)
+    const qty = parseInt(m[2], 10)
     if (!id || qty > ORDER_QR_MAX_QTY) return { ok: false, reason: 'invalid' }
-    const key = v ? `${id}~${v}` : id
-    const prev = merged.get(key)
-    merged.set(key, { id, v, qty: Math.min(ORDER_QR_MAX_QTY, (prev ? prev.qty : 0) + qty) })
+    merged.set(id, Math.min(ORDER_QR_MAX_QTY, (merged.get(id) || 0) + qty))
   }
   return {
     ok: true,
     createdAt: isFinite(createdAt) ? createdAt : null,
-    lines: [...merged.values()],
+    lines: [...merged.entries()].map(([id, qty]) => ({ id, qty })),
   }
 }

@@ -137,7 +137,7 @@ export default function CustomersPanel() {
             style={{
               padding: '6px 14px', borderRadius: 20, cursor: 'pointer',
               border: `1px solid ${range === r.key ? 'var(--amber)' : 'var(--line2)'}`,
-              background: range === r.key ? 'rgba(181,131,42,.12)' : 'transparent',
+              background: range === r.key ? 'rgba(183,121,31,.12)' : 'transparent',
               color: range === r.key ? 'var(--amber)' : 'var(--fog)',
               fontSize: 12, fontWeight: 700,
             }}
@@ -161,8 +161,8 @@ export default function CustomersPanel() {
         borderBottom: '1px solid var(--line)', flexShrink: 0, flexWrap: 'wrap',
       }}>
         {[
-          { label: 'Clientes identificados', val: roster.length, color: '#8C6D2C' },
-          { label: 'Recurrentes (2+ pedidos)', val: recurrentes, color: '#2E8B57' },
+          { label: 'Clientes identificados', val: roster.length, color: '#9A6F1F' },
+          { label: 'Recurrentes (2+ pedidos)', val: recurrentes, color: '#2E8556' },
           { label: 'Gasto total del rango', val: formatPEN(roster.reduce((s, c) => s + c.totalGastado, 0)), color: 'var(--amber)' },
         ].map(s => (
           <div key={s.label} style={{
@@ -221,7 +221,7 @@ export default function CustomersPanel() {
               <div key={c.phone} style={{
                 display: 'flex', alignItems: 'center', gap: 10,
                 background: 'var(--ink2)', border: '1px solid var(--line)',
-                borderLeft: `3px solid ${c.pedidosTotal >= 2 ? '#2E8B57' : 'var(--line2)'}`,
+                borderLeft: `3px solid ${c.pedidosTotal >= 2 ? '#2E8556' : 'var(--line2)'}`,
                 borderRadius: 'var(--r2)', padding: '10px 12px',
               }}>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -229,8 +229,8 @@ export default function CustomersPanel() {
                     <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--snow)' }}>{c.name}</span>
                     {c.pedidosTotal >= 2 && (
                       <span style={{
-                        fontSize: 8, fontWeight: 800, letterSpacing: .5, color: '#2E8B57',
-                        background: 'rgba(46,139,87,.12)', border: '1px solid rgba(46,139,87,.3)',
+                        fontSize: 8, fontWeight: 800, letterSpacing: .5, color: '#2E8556',
+                        background: 'rgba(46,133,86,.12)', border: '1px solid rgba(46,133,86,.3)',
                         borderRadius: 10, padding: '2px 7px',
                         display: 'inline-flex', alignItems: 'center', gap: 3,
                       }}><RotateCw size={9}/> RECURRENTE</span>
@@ -247,7 +247,7 @@ export default function CustomersPanel() {
                   </div>
                 </div>
                 <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                  <div style={{ fontFamily: 'var(--mono)', fontSize: 15, fontWeight: 800, color: '#2E8B57' }}>
+                  <div style={{ fontFamily: 'var(--mono)', fontSize: 15, fontWeight: 800, color: '#2E8556' }}>
                     {formatPEN(c.totalGastado)}
                   </div>
                   <div style={{ fontSize: 9, color: 'var(--fog)', marginTop: 2 }}>

@@ -96,8 +96,8 @@ export default function WaiterView() {
           }}>
             <div style={{
               width: 28, height: 28, borderRadius: '50%',
-              background: (user?.color || '#8C6D2C') + '22',
-              color: user?.color || '#8C6D2C',
+              background: (user?.color || '#9A6F1F') + '22',
+              color: user?.color || '#9A6F1F',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               fontSize: 14, fontWeight: 800,
             }}>

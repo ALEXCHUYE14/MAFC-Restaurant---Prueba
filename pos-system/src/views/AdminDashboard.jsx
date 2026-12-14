@@ -1,5 +1,4 @@
-import PayIcon from '@/components/PayIcon'
-import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
+import { useState, useMemo, useCallback, useRef, useEffect, Suspense } from 'react'
 import ErrorBoundary from '@/components/ErrorBoundary'
 import { useAuth } from '@/features/auth/AuthContext'
 import { useOrders } from '@/features/orders/OrdersContext'
@@ -7,53 +6,67 @@ import { useTables } from '@/features/tables/TablesContext'
 import { useInventory } from '@/features/inventory/InventoryContext'
 import { useExpenses } from '@/features/expenses/ExpensesContext'
 import { useCaja } from '@/features/cashier/CajaContext'
-import { DB } from '@/services/supabase'
-import OrderPanel from '@/features/orders/OrderPanel'
-import TableMap from '@/features/tables/TableMap'
-import InventoryPanel from '@/features/inventory/InventoryPanel'
-import CashierPanel from '@/features/cashier/CashierPanel'
-import DayReportPanel from '@/features/cashier/DayReportPanel'
-import ClienteQuickPicker from '@/features/customers/ClienteQuickPicker'
-import PremioPicker, { premioProducts } from '@/features/customers/PremioPicker'
-import { crmErrorMessage } from '@/utils/crm'
-import ExpensesPanel from '@/features/expenses/ExpensesPanel'
-import StaffPanel from '@/features/staff/StaffPanel'
-import AuditPanel from '@/features/audit/AuditPanel'
-import CrmPanel from '@/features/customers/CrmPanel'
-import CrmSettings from '@/features/customers/CrmSettings'
-import ReservationsPanel from '@/features/reservations/ReservationsPanel'
-import PurchasesPanel from '@/features/purchases/PurchasesPanel'
-import InsumosPanel from '@/features/insumos/InsumosPanel'
-import BusinessSettings from '@/features/settings/BusinessSettings'
-import PrinterSettings from '@/features/settings/PrinterSettings'
-import NetworkPrintersSettings from '@/features/settings/NetworkPrintersSettings'
-import EnvasesSettings from '@/features/envases/EnvasesSettings'
-import { usePackagingConfig } from '@/features/envases/usePackagingConfig'
-import { clampPackaging, packagingTotal, PACKAGING_MAX } from '@/utils/packaging'
-import TablesSettings from '@/features/settings/TablesSettings'
-import WaitersSettings from '@/features/settings/WaitersSettings'
-import DigitalMenuSettings from '@/features/settings/DigitalMenuSettings'
-import KitchenAccessSettings from '@/features/settings/KitchenAccessSettings'
-import { hasVariants, applyVariant, minVariantPrice } from '@/utils/variants'
-import { useBusiness, startBusinessSync, getBusiness } from '@/services/businessConfig'
+import { useBusiness, startBusinessSync, getBusiness, isSoloTiquetera } from '@/services/businessConfig'
 import { tryAutoReconnect } from '@/services/btPrinter'
 import { groupTablesByZone } from '@/data/zones'
-import { PAYMENT_METHODS, validateBreakdown, buildOrderPaymentFields, buildPayStatus, summarizeBreakdown } from '@/utils/payments'
+import { PAYMENT_METHODS, validateBreakdown, buildOrderPaymentFields, buildPayStatus } from '@/utils/payments'
 import { CAT_ICONS } from '@/data/menu'
 import { IMG_PLACEHOLDER, handleImgError } from '@/utils/image'
+import { hasVariants, makeVariantItem, variantLineId, priceLabel } from '@/utils/variants'
+import { clampPackagingCount, normalizePackagingUnit, packagingTotal, itemsTotal, packagingFields } from '@/utils/packaging'
 import { formatPEN } from '@/utils/currency'
 import { formatFullDate } from '@/utils/dates'
 import { escHtml, printReceipt } from '@/utils/print'
-import { generateDailySalesReport } from '@/utils/pdf'
+import { sendComandaToKitchen, COMANDA_VIA_LABEL } from '@/utils/comanda'
+import { DB } from '@/services/supabase'
+import { lazyPanel } from '@/utils/lazyPanel'
 import {
   UtensilsCrossed, Bike, LayoutDashboard, ClipboardList, Map, CalendarDays,
   Package, Wallet, Users, Contact, ShoppingCart, Receipt, ShieldCheck, Settings,
-  Store, Truck, Lock, Unlock, Printer, Banknote, CreditCard, Smartphone,
-  X, Split, AlertTriangle, Check, Loader2, Flame, Moon, Sun,
+  Store, Lock, Printer, Banknote, CreditCard, Smartphone,
+  X, Split, AlertTriangle, Check, Loader2, Flame, Keyboard, Moon, Sun,
   Inbox, Phone, MapPin, Clock, ShoppingBag, Trash2,
-  Palette, ChefHat, Bluetooth, Info, Wrench, Carrot, Wifi,
+  Palette, ChefHat, Bluetooth, Info, Wrench,
   Bell, CheckCircle2, Armchair, Calculator, FileText, ChevronDown, LogOut, QrCode,
+  Carrot, KeyRound, CalendarCheck, ChartColumn,
 } from 'lucide-react'
+
+/* Pestañas en trozos de JS aparte (React.lazy): el panel abre más rápido y
+   cada sección se descarga recién al entrar. jsPDF también se carga a pedido. */
+const OrderPanel = lazyPanel(() => import('@/features/orders/OrderPanel'))
+const TableMap = lazyPanel(() => import('@/features/tables/TableMap'))
+const InventoryPanel = lazyPanel(() => import('@/features/inventory/InventoryPanel'))
+/* Estado inicial de un pedido Para Llevar / Delivery / Recojo creado desde
+   el panel. Normal: 'pending' (cocina lo ve en pantalla y lo marca "Listo").
+   Modo solo tiquetera (Ajustes): nace "Listo" — así pasa directo a "Por
+   Cobrar" en caja y se archiva normalmente al cerrar caja (el cierre solo
+   archiva externos con kitchen_status = 'ready'). Se lee al momento de crear. */
+function estadoInicialExterno() {
+  return isSoloTiquetera()
+    ? { status: 'ready',   kitchen_status: 'ready' }
+    : { status: 'pending', kitchen_status: 'pending' }
+}
+
+const CashierPanel = lazyPanel(() => import('@/features/cashier/CashierPanel'))
+const DailyReportPanel = lazyPanel(() => import('@/features/cashier/DailyReportPanel'))
+const ExpensesPanel = lazyPanel(() => import('@/features/expenses/ExpensesPanel'))
+const StaffPanel = lazyPanel(() => import('@/features/staff/StaffPanel'))
+const AuditPanel = lazyPanel(() => import('@/features/audit/AuditPanel'))
+const ReportsPanel = lazyPanel(() => import('@/features/reports/ReportsPanel'))
+const CustomersPanel = lazyPanel(() => import('@/features/customers/CustomersPanel'))
+const ReservationsPanel = lazyPanel(() => import('@/features/reservations/ReservationsPanel'))
+const PurchasesPanel = lazyPanel(() => import('@/features/purchases/PurchasesPanel'))
+const InsumosPanel = lazyPanel(() => import('@/features/insumos/InsumosPanel'))
+const BusinessSettings = lazyPanel(() => import('@/features/settings/BusinessSettings'))
+const PrinterSettings = lazyPanel(() => import('@/features/settings/PrinterSettings'))
+const TablesSettings = lazyPanel(() => import('@/features/settings/TablesSettings'))
+const WaitersSettings = lazyPanel(() => import('@/features/settings/WaitersSettings'))
+const KitchenAccessSettings = lazyPanel(() => import('@/features/settings/KitchenAccessSettings'))
+const NetworkPrintSettings = lazyPanel(() => import('@/features/settings/NetworkPrintSettings'))
+const DigitalMenuSettings = lazyPanel(() => import('@/features/settings/DigitalMenuSettings'))
+const FacturacionSettings = lazyPanel(() => import('@/features/settings/FacturacionSettings'))
+const ComandaModoSettings = lazyPanel(() => import('@/features/settings/ComandaModoSettings'))
+const generateDailySalesReport = (...a) => import('@/utils/pdf').then(m => m.generateDailySalesReport(...a))
 
 // ── Dark Mode — persiste en localStorage, transición suave vía clase CSS ──────
 function useDarkMode() {
@@ -78,14 +91,26 @@ function useDarkMode() {
 // El campo `icon` (emoji) de PAYMENT_METHODS sigue usándose en texto plano
 // (resúmenes de pago, tickets) — este mapa es solo para los botones/tarjetas
 // visuales (JSX) de los modales de cobro.
-const PAYMENT_ICON_SVG = { efectivo: Banknote, tarjeta: CreditCard, yape: Smartphone, plin: Smartphone }
+// Efectivo, Yape y Plin usan sus imágenes reales (img/pagos/, las mismas de
+// mesero.html); Tarjeta sigue con el ícono de línea. Misma interfaz que un
+// ícono de lucide-react (size, style; color/strokeWidth se ignoran en las
+// imágenes). Ruta ABSOLUTA: el panel vive en /admin y una relativa no cargaría.
+const payImgIcon = (src, kind) => function PayImgIcon({ size = 16, style }) {
+  return <img className={`pay-icon ${kind}`} src={src} alt="" width={size} height={size} style={style} draggable={false} />
+}
+const PAYMENT_ICON_SVG = {
+  efectivo: payImgIcon('/img/pagos/efectivo.png', 'mono'),
+  tarjeta:  CreditCard,
+  yape:     payImgIcon('/img/pagos/yape.png', 'brand'),
+  plin:     payImgIcon('/img/pagos/plin.png', 'brand'),
+}
 
 // Nombre legible por pestaña — solo para el mensaje del ErrorBoundary,
 // no afecta la navegación ni el estado.
 const TAB_LABELS = {
   pos: 'POS', external: 'Pedidos Externos', dashboard: 'Resumen',
-  orders: 'Pedidos', tables: 'Mesas', reservations: 'Reservas', inventory: 'Stock', insumos: 'Insumos',
-  cashier: 'Caja', staff: 'Personal', customers: 'Clientes', purchases: 'Compras', expenses: 'Egresos', audit: 'Auditoría', settings: 'Configuración',
+  orders: 'Pedidos', tables: 'Mesas', reservations: 'Reservas', inventory: 'Stock',
+  cashier: 'Caja', dayreport: 'Reporte del día', staff: 'Personal', customers: 'Clientes', purchases: 'Compras', insumos: 'Insumos', expenses: 'Egresos', reports: 'Reportes', audit: 'Auditoría', settings: 'Configuración',
 }
 
 // ── Reporte diario de ventas ──────────────────────────────────────────────────
@@ -120,10 +145,10 @@ async function printDailyReport(todaySales) {
       <table>
         <thead><tr><th>#</th><th>Zona</th><th>Mesa</th><th>Mesero</th><th>Productos</th><th>Total</th><th>Pago</th></tr></thead>
         <tbody>${todaySales.map((o, i) => `<tr>
-          <td>${i+1}</td><td>${escHtml(o.zone||'—')}</td><td>${o.table_number||'—'}</td>
+          <td>${i+1}</td><td>${escHtml(o.zone||'—')}</td><td>${escHtml(o.table_number||'—')}</td>
           <td>${escHtml(o.waiter_name||'Admin')}</td>
-          <td>${(o.items||[]).map(it=>`${escHtml(String(it.qty ?? ''))}× ${escHtml(it.name)}`).join(', ')}</td>
-          <td>S/${(o.total||0).toFixed(2)}</td>
+          <td>${(Array.isArray(o.items) ? o.items : []).map(it=>`${escHtml(it?.qty)}× ${escHtml(it?.name)}`).join(', ')}</td>
+          <td>S/${(Number(o.total)||0).toFixed(2)}</td>
           <td>${escHtml(o.status||'—')}</td>
         </tr>`).join('')}</tbody>
       </table>`}
@@ -149,13 +174,14 @@ const NAV = [
   { key: 'tables',    icon: Map,             label: 'Mesas'    },
   { key: 'reservations', icon: CalendarDays, label: 'Reservas' },
   { key: 'inventory', icon: Package,         label: 'Stock'    },
-  { key: 'insumos',   icon: Carrot,          label: 'Insumos'  },
   { key: 'cashier',   icon: Wallet,          label: 'Caja'     },
-  { key: 'dayreport', icon: FileText,        label: 'Reporte día' },
+  { key: 'dayreport', icon: CalendarCheck,   label: 'Reporte del día' },
   { key: 'staff',     icon: Users,           label: 'Personal' },
   { key: 'customers', icon: Contact,         label: 'Clientes' },
   { key: 'purchases', icon: ShoppingCart,    label: 'Compras'  },
+  { key: 'insumos',   icon: Carrot,          label: 'Insumos'  },
   { key: 'expenses',  icon: Receipt,         label: 'Egresos'  },
+  { key: 'reports',   icon: ChartColumn,     label: 'Reportes' },
   { key: 'audit',     icon: ShieldCheck,     label: 'Auditoría' },
   { key: 'settings',  icon: Settings,        label: 'Ajustes' },
 ]
@@ -174,19 +200,18 @@ export default function AdminDashboard() {
   useEffect(() => { startBusinessSync(); tryAutoReconnect() }, [])
 
   const [tab,         setTab]         = useState('pos')
+  // Barra inferior (móvil): al cambiar de sección se desplaza para que la
+  // sección activa quede siempre a la vista.
   const bottomNavRef = useRef(null)
-
-  // Barra inferior (celular): al cambiar de sección, desplazarla para que la
-  // sección elegida quede visible (sin mover la página entera).
   useEffect(() => {
     const nav = bottomNavRef.current
-    if (!nav || nav.scrollWidth <= nav.clientWidth) return
+    if (!nav) return
     const btn = nav.querySelector(`[data-tab="${tab}"]`)
     if (!btn) return
-    const target = btn.offsetLeft - (nav.clientWidth - btn.offsetWidth) / 2
-    try { nav.scrollTo({ left: Math.max(0, target), behavior: 'smooth' }) }
-    catch { nav.scrollLeft = Math.max(0, target) }
+    const left = btn.offsetLeft - (nav.clientWidth - btn.offsetWidth) / 2
+    try { nav.scrollTo({ left: Math.max(0, left), behavior: 'smooth' }) } catch (_) { nav.scrollLeft = Math.max(0, left) }
   }, [tab])
+  const [showKeyboard, setShowKeyboard] = useState(false)
 
   const totalRevenue = useMemo(() =>
     todaySales.reduce((s, o) => s + (o.total || 0), 0), [todaySales])
@@ -201,25 +226,23 @@ export default function AdminDashboard() {
         borderRight: '1px solid var(--line)',
         display: 'flex', flexDirection: 'column', alignItems: 'center',
         padding: '12px 0', gap: 2, position: 'relative', zIndex: 10,
-        // En tablet acostada no entran las 15 secciones: se desliza vertical
-        overflowY: 'auto', overflowX: 'hidden',
       }}>
         <div style={{
           width: 38, height: 38, borderRadius: '50%', marginBottom: 8,
           background: 'radial-gradient(circle at 35% 35%, var(--amber), var(--flame) 60%, var(--crimson))',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          boxShadow: '0 0 12px rgba(140,109,44,.2)', flexShrink: 0,
+          boxShadow: '0 0 12px rgba(154,111,31,.2)', flexShrink: 0,
         }}><Flame size={16} color="#fff" fill="#fff" strokeWidth={0}/></div>
 
         {NAV.map(n => {
           const badge = n.key === 'orders' ? pending.length : n.key === 'external' ? orders.filter(o => ['Delivery','Recojo en Local'].includes(o.zone) && o.status === 'pending').length : 0
           return (
             <button key={n.key} onClick={() => setTab(n.key)} title={n.label} style={{
-              width: 48, height: 46, borderRadius: 'var(--r2)', flexShrink: 0,
+              width: 48, height: 46, borderRadius: 'var(--r2)',
               display: 'flex', flexDirection: 'column', alignItems: 'center',
               justifyContent: 'center', gap: 2, border: 'none', cursor: 'pointer',
               transition: 'all .18s', position: 'relative',
-              background: tab === n.key ? 'rgba(140,109,44,.12)' : 'transparent',
+              background: tab === n.key ? 'rgba(154,111,31,.12)' : 'transparent',
               borderLeft: `2px solid ${tab === n.key ? 'var(--amber)' : 'transparent'}`,
             }}>
               <n.icon size={17} strokeWidth={1.75}/>
@@ -237,7 +260,6 @@ export default function AdminDashboard() {
             </button>
           )
         })}
-        {/* Cerrar sesión: desde el menú del usuario (chip de la cabecera) */}
       </nav>
 
       {/* ── Contenido ── */}
@@ -250,10 +272,10 @@ export default function AdminDashboard() {
           flexShrink: 0, position: 'relative',
         }} className="topline">
           <div>
-            <h1 style={{ fontFamily: 'var(--body)', fontSize: 19, fontWeight: 600, color: 'var(--snow)', letterSpacing: '-0.01em', lineHeight: 1.15 }}>
+            <h1 style={{ fontSize: 17, fontWeight: 600, color: 'var(--snow)', letterSpacing: '-0.01em', lineHeight: 1.2 }}>
               {NAV.find(n => n.key === tab)?.label}
             </h1>
-            <p style={{ fontSize: 13, color: 'var(--mist)', marginTop: 2 }}>
+            <p style={{ fontSize: 12, color: 'var(--mist)', marginTop: 1 }}>
               {formatFullDate(new Date())}
             </p>
           </div>
@@ -271,7 +293,7 @@ export default function AdminDashboard() {
               style={{
                 padding: '3px 10px', borderRadius: 20, cursor: 'pointer',
                 border: '1px solid var(--line2)',
-                background: darkMode ? 'rgba(168,162,158,.1)' : 'transparent',
+                background: darkMode ? 'rgba(168,161,150,.1)' : 'transparent',
                 color: darkMode ? 'var(--mist)' : 'var(--fog)',
                 fontSize: 14, fontWeight: 700, transition: 'all .15s',
                 display: 'inline-flex', alignItems: 'center', gap: 4,
@@ -281,12 +303,13 @@ export default function AdminDashboard() {
           </div>
         </div>
 
-        <div className="admin-content-area">
+        <div className={`admin-content-area${showKeyboard ? ' keyboard-open' : ''}`}>
           {/* ErrorBoundary por pestaña, con `key={tab}` — si una sección
               falla al renderizar, solo se rompe ESA pestaña; el header y
               la navegación siguen vivos y cambiar de pestaña limpia el
               error automáticamente (el key distinto remonta el boundary). */}
           <ErrorBoundary key={tab} label={TAB_LABELS[tab] || tab}>
+           <Suspense fallback={<div style={{ padding: 40, textAlign: 'center', color: 'var(--fog)', fontSize: 13 }}>Cargando…</div>}>
             {tab === 'pos'       && <POSSection />}
             {tab === 'external'  && <ExternalOrdersSection />}
             {tab === 'dashboard' && (
@@ -300,31 +323,33 @@ export default function AdminDashboard() {
             {tab === 'tables'    && <TableMap />}
             {tab === 'reservations' && <ReservationsPanel />}
             {tab === 'inventory' && <InventoryPanel />}
-            {tab === 'cashier'   && <CashierPanel />}
-            {tab === 'dayreport' && <DayReportPanel />}
+            {tab === 'cashier'   && <CashierPanel onGoTo={setTab} />}
+            {tab === 'dayreport' && <DailyReportPanel />}
             {tab === 'staff'     && <StaffPanel />}
-            {tab === 'customers' && <CrmPanel />}
+            {tab === 'customers' && <CustomersPanel />}
             {tab === 'purchases' && <PurchasesPanel />}
             {tab === 'insumos'   && <InsumosPanel />}
             {tab === 'expenses'  && <ExpensesPanel />}
+            {tab === 'reports'   && <ReportsPanel />}
             {tab === 'audit'     && <AuditPanel />}
             {tab === 'settings'  && <SettingsSection darkMode={darkMode} onToggleDark={toggleDark} />}
+           </Suspense>
           </ErrorBoundary>
         </div>
       </div>
 
       {/* ── Bottom Nav (solo móvil, oculto en desktop) ── */}
-      <nav ref={bottomNavRef} className="admin-bottomnav" aria-label="Secciones" style={{
+      {/* Deslizable a los lados: con 15 secciones no caben todas en un
+          celular, así cada botón conserva un tamaño cómodo para el dedo.
+          Cerrar sesión está en el menú del usuario (arriba a la derecha). */}
+      <nav ref={bottomNavRef} className="admin-bottomnav admin-bottomnav-scroll" aria-label="Secciones" style={{
         position: 'fixed', bottom: 0, left: 0, right: 0,
         height: 62, zIndex: 200,
         background: 'var(--ink1)',
         borderTop: '1px solid var(--line)',
         boxShadow: '0 -4px 20px rgba(0,0,0,.08)',
-        // Se desliza con el dedo hacia los costados: con 15 secciones no
-        // entran todas a lo ancho de un celular.
         justifyContent: 'flex-start', alignItems: 'stretch',
-        overflowX: 'auto', overflowY: 'hidden',
-        padding: '0 4px',
+        padding: 0,
       }}>
         {NAV.map(n => {
           const badge = n.key === 'orders'
@@ -354,11 +379,11 @@ export default function AdminDashboard() {
             >
               <n.icon size={20} strokeWidth={1.75}/>
               <span style={{
-                fontSize: 9, fontWeight: 700, letterSpacing: .3,
-                lineHeight: 1, textTransform: 'uppercase', whiteSpace: 'nowrap',
+                fontSize: 8, fontWeight: 700, letterSpacing: .4,
+                lineHeight: 1, textTransform: 'uppercase',
                 color: isActive ? 'var(--amber)' : 'var(--fog)',
               }}>
-                {n.label}
+                {n.label.substring(0, 6)}
               </span>
               {badge > 0 && (
                 <span style={{
@@ -374,10 +399,9 @@ export default function AdminDashboard() {
             </button>
           )
         })}
-
-        {/* Cerrar sesión en móvil: menú del usuario (arriba a la derecha) */}
       </nav>
 
+      {showKeyboard && <VirtualKeyboard onClose={() => setShowKeyboard(false)} />}
     </div>
   )
 }
@@ -418,7 +442,7 @@ function AdminUserMenu({ user, onLogout }) {
     }
   }
 
-  const color = user?.color || '#8C6D2C'
+  const color = user?.color || '#9A6F1F'
 
   return (
     <div ref={wrapRef} style={{ position: 'relative' }}>
@@ -444,7 +468,7 @@ function AdminUserMenu({ user, onLogout }) {
           display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12,
         }}>{user?.avatar}</div>
         <span className="admin-user-name" style={{ fontSize: 11, fontWeight: 700 }}>{user?.name}</span>
-        <span style={{ fontSize: 9, color: 'var(--amber)', fontWeight: 800, letterSpacing: 1, background: 'rgba(140,109,44,.1)', borderRadius: 10, padding: '1px 6px', flexShrink: 0 }}>
+        <span style={{ fontSize: 9, color: 'var(--amber)', fontWeight: 800, letterSpacing: 1, background: 'rgba(154,111,31,.1)', borderRadius: 10, padding: '1px 6px', flexShrink: 0 }}>
           ADMIN
         </span>
         <ChevronDown size={13} style={{
@@ -502,107 +526,11 @@ function AdminUserMenu({ user, onLogout }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 const TAKEAWAY_KEY = '__TAKEAWAY__'
 
-// Stock vigente de un producto (del catálogo en vivo, no de la copia guardada
-// en el carrito). null = sin límite (∞) → no se limita la cantidad.
-function stockLimitOf(effectiveMenu, itemId) {
-  const m = effectiveMenu.find(x => x.id === itemId)
-  return m && m.stock !== null && m.stock !== undefined ? Number(m.stock) : null
-}
-
-// Cada línea del carrito se identifica por producto + tamaño (lineId). Un
-// producto sin tamaños usa su propio id, igual que siempre.
-function cartKeyOf(item) {
-  return item?.lineId || String(item?.id)
-}
-// Unidades de un PRODUCTO en el carrito sumando todos sus tamaños (el stock
-// es del producto: Fuente M. + Fuente G. del mismo plato comparten stock).
-function productQtyInCart(cart, productId) {
-  return Object.values(cart || {}).reduce((s, c) => s + (c && c.item && c.item.id === productId ? (c.qty || 0) : 0), 0)
-}
-
-// Envases descartables del carrito: cantidad válida mientras la opción esté
-// activa (si se desactiva en Ajustes, cuenta como 0 — la base lo rechazaría).
-function usePackagingState() {
-  const cfg = usePackagingConfig()
-  const [count, setCount] = useState(0)
-  const enabled = !!cfg?.enabled
-  const unit    = enabled ? cfg.unit : 0
-  const n       = enabled ? clampPackaging(count) : 0
-  return { enabled, unit, count: n, total: packagingTotal(n, unit), setCount }
-}
-// Suma en céntimos (sin errores de coma flotante)
-const addMoney = (a, b) => Math.round((Number(a) || 0) * 100 + (Number(b) || 0) * 100) / 100
-
-/* ── Cliente del pedido + premio de fidelidad (migracion-clientes-crm.sql) ──
-   El premio se agrega como línea de cortesía a S/ 0 (cocina lo prepara y el
-   stock se descuenta). El canje se registra en el servidor ANTES de crear el
-   pedido (así nunca hay cortesía sin canje válido) y luego se liga al pedido;
-   si el pedido no se pudo crear, el canje se anula. */
-/* ── Descuento del pedido (migracion-descuentos-cupones.sql) ──
-   Se aplica con el pedido YA creado (el carrito queda bloqueado), así el
-   total definitivo es el que devuelve la base de datos. */
-function useDescuentoPedido(orderId, notify) {
-  const [descuento, setDescuento] = useState(null)   // { monto, total, label }
-  const [busy, setBusy] = useState(false)
-  async function aplicarCupon(code) {
-    const c = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
-    if (!orderId || busy || !c) return
-    setBusy(true)
-    try {
-      const r = await DB.aplicarCupon(orderId, c)
-      setDescuento({ monto: Number(r.descuento_monto) || 0, total: Number(r.total) || 0, label: `Cupón ${r.codigo}` })
-    } catch (e) { notify(crmErrorMessage(e)) }
-    finally { setBusy(false) }
-  }
-  async function manual() {
-    if (!orderId || busy) return
-    const v = window.prompt('Descuento manual: escribe un % (ej. 10%) o un monto en soles (ej. 5)')
-    if (v === null) return
-    const txt = String(v).trim().replace(',', '.')
-    const isPct = txt.endsWith('%')
-    const n = Number(txt.replace('%', ''))
-    if (!(n > 0) || (isPct && n > 100)) { notify('Descuento no válido.'); return }
-    const motivo = window.prompt('Motivo del descuento (obligatorio, queda registrado):')
-    if (motivo === null) return
-    if (!motivo.trim()) { notify('Escribe el motivo del descuento.'); return }
-    setBusy(true)
-    try {
-      const r = await DB.aplicarDescuentoManual(orderId, { pct: isPct ? n : 0, fijo: isPct ? 0 : n, motivo: motivo.trim() })
-      setDescuento({ monto: Number(r.descuento_monto) || 0, total: Number(r.total) || 0, label: motivo.trim().slice(0, 30) })
-    } catch (e) { notify(crmErrorMessage(e)) }
-    finally { setBusy(false) }
-  }
-  async function quitar() {
-    if (!orderId || busy || !descuento) return
-    setBusy(true)
-    try { await DB.quitarDescuento(orderId); setDescuento(null) }
-    catch (e) { notify(crmErrorMessage(e)) }
-    finally { setBusy(false) }
-  }
-  return { descuento, setDescuento, busy, aplicarCupon, manual, quitar }
-}
-
-const CORTESIA_SUFFIX = '::cortesia'
-function cortesiaEntry(prod) {
-  const key = `${prod.id}${CORTESIA_SUFFIX}`
-  return { key, entry: { item: { ...prod, lineId: key, name: `${prod.name} (Cortesía)`, price: 0, cortesia: true }, qty: 1 } }
-}
-const cartHasCortesia = cartObj => Object.values(cartObj || {}).some(c => c?.item?.cortesia && c.qty > 0)
-function cartWithoutCortesia(cartObj) {
-  return Object.fromEntries(Object.entries(cartObj || {}).filter(([, c]) => !c?.item?.cortesia))
-}
-const cortesiaName = cartObj => Object.values(cartObj || {}).find(c => c?.item?.cortesia)?.item?.name || null
-// Línea del pedido para la base de datos (marca la cortesía)
-const orderLineOf = c => ({
-  id: c.item.id, name: c.item.name, price: c.item.price, qty: c.qty,
-  ...(c.item.cortesia ? { cortesia: true, lineId: c.item.lineId } : {}),
-})
-
 function POSSection() {
-  const { user } = useAuth()
-  const { addOrder, updateOrder } = useOrders()
-  const { deductStock, effectiveMenu } = useInventory()
+  const { orders, addOrder, updateOrder, anularOrder } = useOrders()
+  const { deductStock }           = useInventory()
   const { cajaAbierta }           = useCaja()
+  const { user: authUser }        = useAuth()
 
   const [cartsByTable,           setCartsByTable]           = useState({})
   const [showPayModal,           setShowPayModal]           = useState(false)
@@ -611,87 +539,50 @@ function POSSection() {
   const [takeawayCustomerName,   setTakeawayCustomerName]   = useState('')
   const [takeawayNameError,      setTakeawayNameError]      = useState(false)
   const [takeawayKitchenOrderId, setTakeawayKitchenOrderId] = useState(null)
+  // Evita el doble pedido por doble clic: el estado de arriba recién cambia
+  // DESPUÉS del await, así que un segundo clic rápido pasaba el guard.
+  const sendingRef  = useRef(false)
+  const comandaRef  = useRef(null)   // datos de la última comanda (para reimprimir)
 
   const cart      = cartsByTable[TAKEAWAY_KEY] || {}
-  const cartItems = Object.values(cart).filter(c => c.qty > 0)
-  const cartTotal = cartItems.reduce((s, c) => s + c.item.price * c.qty, 0)
+  const cartItems = useMemo(() => Object.values(cart).filter(c => c.qty > 0), [cart])
+  // Envases descartables (utils/packaging.js): contador en el carrito × precio
+  // fijo de Ajustes. NO es un producto: no toca stock. El precio por envase
+  // se congela al agregar el primero (si el dueño lo cambia, este pedido no).
+  const { business: bizCfg } = useBusiness()
+  const pkAvailable = !!bizCfg?.envasesDisponibles
+  const [packaging, setPackaging] = useState({ count: 0, unit: null })
+  const pkUnit  = packaging.unit ?? normalizePackagingUnit(bizCfg?.envasePrecio)
+  const pkTotal = packagingTotal(packaging.count, pkUnit)
+  const platosTotal = itemsTotal(cartItems.map(c => ({ price: c.item.price, qty: c.qty })))
+  const changePackaging = n => setPackaging(p => ({
+    count: clampPackagingCount(n),
+    unit:  p.unit ?? normalizePackagingUnit(bizCfg?.envasePrecio),
+  }))
+  const cartTotal = Math.round((platosTotal + pkTotal) * 100) / 100
   const cartCount = cartItems.reduce((s, c) => s + c.qty, 0)
 
-  // Envases descartables (precio fijo de Ajustes; no tocan el stock)
-  const pack       = usePackagingState()
-  const grandTotal = addMoney(cartTotal, pack.total)
-  function changePack(delta) {
-    if (takeawayKitchenOrderId) { lockedMsg(); return }
-    pack.setCount(n => clampPackaging(n + delta))
-  }
-
-  // Descuento / cupón (con el pedido ya enviado)
-  const desc = useDescuentoPedido(takeawayKitchenOrderId, m => { setSuccessMsg('⚠ ' + m); setTimeout(() => setSuccessMsg(''), 4000) })
-  const payTotal = desc.descuento ? desc.descuento.total : grandTotal
-
-  // Cliente del pedido (opcional) + premio de fidelidad
-  const [cliente, setCliente]       = useState(null)
-  const [showPremio, setShowPremio] = useState(false)
-  const premioProds = cliente?.stats ? premioProducts(effectiveMenu, cliente.stats.premio_categoria) : []
-  function onClienteChange(c) {
-    if (takeawayKitchenOrderId) { lockedMsg(); return }
-    if (!c) setCartsByTable(prev => ({ ...prev, [TAKEAWAY_KEY]: cartWithoutCortesia(prev[TAKEAWAY_KEY]) }))
-    setCliente(c)
-    if (c && !takeawayCustomerName.trim()) { setTakeawayCustomerName(String(c.nombre || '').slice(0, 60)); setTakeawayNameError(false) }
-  }
-  function pickPremio(prod) {
-    setShowPremio(false)
-    if (takeawayKitchenOrderId) { lockedMsg(); return }
-    if (!cliente?.stats?.premio_disponible || cartHasCortesia(cart)) return
-    const limit = stockLimitOf(effectiveMenu, prod.id)
-    if (limit !== null && productQtyInCart(cart, prod.id) + 1 > limit) { warnStockLimit(prod.name, limit); return }
-    const { key, entry } = cortesiaEntry(prod)
-    setCartsByTable(prev => ({ ...prev, [TAKEAWAY_KEY]: { ...(prev[TAKEAWAY_KEY] || {}), [key]: entry } }))
-  }
-
-  function warnStockLimit(name, limit) {
-    setSuccessMsg(limit > 0 ? `⚠ Solo quedan ${limit} de ${name} en stock` : `⚠ ${name} sin stock`)
-    setTimeout(() => setSuccessMsg(''), 3000)
-  }
-
-  // Tras "Enviar a cocina" el carrito queda BLOQUEADO: lo que se cobra es
-  // exactamente lo que cocina recibió (el cobro no actualiza los ítems del
-  // pedido, así que cambiarlos después descuadraba el total guardado).
-  function lockedMsg() {
-    setSuccessMsg('⚠ Pedido ya enviado a cocina: no se puede modificar. Cóbralo y crea otro pedido para lo adicional.')
-    setTimeout(() => setSuccessMsg(''), 4000)
-  }
+  // Ya enviado a cocina: el pedido guardado NO cambia, así que el carrito
+  // tampoco (si no, se cobraría un total distinto y se descontaría stock de
+  // platos que cocina nunca recibió). Para agregar algo: cobrar y hacer otro pedido.
+  function lockedMsg() { setSuccessMsg('⚠ Pedido ya enviado a cocina — cóbralo y crea otro pedido para agregar productos'); setTimeout(() => setSuccessMsg(''), 4000) }
 
   function addToCart(item) {
     if (item.available === false) return // defensa extra — el grid ya bloquea el click
     if (takeawayKitchenOrderId) { lockedMsg(); return }
-    // No vender más de lo que hay en Stock (productos con stock controlado)
-    const key   = cartKeyOf(item)
-    const limit = stockLimitOf(effectiveMenu, item.id)
-    if (limit !== null && productQtyInCart(cart, item.id) + 1 > limit) { warnStockLimit(item.baseName || item.name, limit); return }
     setCartsByTable(prev => {
       const tc  = prev[TAKEAWAY_KEY] || {}
-      if (limit !== null && productQtyInCart(tc, item.id) + 1 > limit) return prev
-      const cur = tc[key]?.qty || 0
-      return { ...prev, [TAKEAWAY_KEY]: { ...tc, [key]: { item, qty: cur + 1 } } }
+      const cur = tc[item.id]?.qty || 0
+      return { ...prev, [TAKEAWAY_KEY]: { ...tc, [item.id]: { item, qty: cur + 1 } } }
     })
     if (mobileTab !== 'menu') setMobileTab('menu')
   }
 
   function changeQty(itemId, delta) {
     if (takeawayKitchenOrderId) { lockedMsg(); return }
-    if (delta > 0 && cart[itemId]?.item?.cortesia) return   // la cortesía es 1 sola unidad
-    // itemId = clave de la línea (producto + tamaño)
-    const productId = cart[itemId]?.item?.id
-    const limit = delta > 0 && productId != null ? stockLimitOf(effectiveMenu, productId) : null
-    if (limit !== null && productQtyInCart(cart, productId) + delta > limit) {
-      warnStockLimit(cart[itemId]?.item?.baseName || cart[itemId]?.item?.name || 'este producto', limit)
-      return
-    }
     setCartsByTable(prev => {
       const tc   = prev[TAKEAWAY_KEY] || {}
       const cur  = tc[itemId]?.qty || 0
-      if (limit !== null && productQtyInCart(tc, productId) + delta > limit) return prev
       const next = Math.max(0, cur + delta)
       if (next === 0) {
         const { [itemId]: _, ...rest } = tc
@@ -702,14 +593,11 @@ function POSSection() {
   }
 
   async function clearCart() {
-    if (takeawayKitchenOrderId && !window.confirm('Este pedido YA está en cocina y aún no se cobró.\n\nSi lo limpias, quedará pendiente en cocina: tendrás que cobrarlo o anularlo desde Pedidos.\n\n¿Limpiar de todos modos?')) return
     setCartsByTable(prev => { const { [TAKEAWAY_KEY]: _, ...rest } = prev; return rest })
     setTakeawayKitchenOrderId(null)
     setTakeawayCustomerName('')
     setTakeawayNameError(false)
-    pack.setCount(0)
-    setCliente(null)
-    desc.setDescuento(null)
+    setPackaging({ count: 0, unit: null })
   }
 
   async function handleSendToKitchen() {
@@ -718,53 +606,60 @@ function POSSection() {
     if (!cajaAbierta) { setSuccessMsg('🔒 Caja Cerrada — se requiere abrir la caja para enviar el pedido a cocina'); return }
     if (cartItems.length === 0) { alert('Agrega al menos un producto al pedido'); return }
     if (!takeawayCustomerName.trim()) { setTakeawayNameError(true); return }
-    if (takeawayKitchenOrderId) return  // ya enviado, no duplicar
+    if (takeawayKitchenOrderId || sendingRef.current) return  // ya enviado / enviándose, no duplicar
+    sendingRef.current = true
 
-    // Premio de fidelidad: se registra el canje antes de crear el pedido
-    let canjeId = null
-    if (cartHasCortesia(cart)) {
-      if (!cliente) { setSuccessMsg('⚠ Quita la cortesía: el pedido no tiene cliente'); return }
-      try {
-        const r = await DB.crmCanjear({ clienteId: cliente.id, producto: cortesiaName(cart), por: user?.name || 'Admin' })
-        canjeId = r?.canje_id || null
-      } catch (e) {
-        setSuccessMsg(`⚠ ${crmErrorMessage(e)} Quita la cortesía del pedido.`)
-        return
-      }
-    }
-
-    const orderId = await addOrder({
+    let orderId = null
+    try {
+    orderId = await addOrder({
       table_number:   0,
       zone:           'Para Llevar',
       waiter_name:    null,
-      items: cartItems.map(orderLineOf),
-      ...(cliente ? { cliente_id: cliente.id } : {}),
-      status:         'pending',
-      kitchen_status: 'pending',
-      total:          grandTotal,
-      // Envases: la base recalcula el monto y el total (no se confía en la app)
-      ...(pack.count > 0 ? { packaging_count: pack.count, packaging_unit: pack.unit, packaging_total: pack.total } : {}),
+      items: cartItems.map(c => ({ id: c.item.id, name: c.item.name, price: c.item.price, qty: c.qty })),
+      ...estadoInicialExterno(),
+      total:          cartTotal,
+      ...packagingFields(packaging.count, pkUnit),
       payment_method: null,
       paid_at:        null,
       notes:          JSON.stringify({ customerName: takeawayCustomerName.trim() }),
     }).catch(() => null)
-
-    if (!orderId) {
-      if (canjeId) DB.crmAnularCanje(canjeId).catch(() => {})
-      setSuccessMsg('⚠ Error al enviar a cocina — intenta de nuevo')
-      return
+    } finally {
+      sendingRef.current = false
     }
-    if (canjeId) DB.crmVincularCanje(canjeId, orderId).catch(() => {})
+
+    if (!orderId) { setSuccessMsg('⚠ Error al enviar a cocina — intenta de nuevo'); return }
 
     setTakeawayKitchenOrderId(orderId)
     const name = takeawayCustomerName.trim()
     setSuccessMsg(`✓ Enviado a cocina · ${name} — Ahora puedes cobrar`)
     setTimeout(() => setSuccessMsg(''), 5000)
+
+    // Ticket de comanda (red → Bluetooth → navegador). La pantalla de cocina
+    // ya lo recibió; si el ticket falla, se avisa y queda "Reimprimir comanda".
+    comandaRef.current = {
+      orderId, zone: 'Para Llevar', customerName: name,
+      items: cartItems.map(c => ({ name: c.item.name, qty: c.qty })),
+      packagingCount: packaging.count,
+    }
+    const via = await sendComandaToKitchen(comandaRef.current, {
+      onLate: () => setSuccessMsg(`⚠ La comanda de ${name} aún no sale en la tiketera — revisa la impresora o la PC del local`),
+    })
+    setSuccessMsg(via === 'bloqueado'
+      ? `⚠ Enviado a cocina · ${name} — ${COMANDA_VIA_LABEL.bloqueado}`
+      : `✓ Enviado a cocina · ${name} — ${COMANDA_VIA_LABEL[via]}`)
+    setTimeout(() => setSuccessMsg(''), 6000)
+  }
+
+  async function handleReprintComanda() {
+    if (!comandaRef.current) return
+    const via = await sendComandaToKitchen({ ...comandaRef.current, reprint: true }, { forceLocal: true })
+    setSuccessMsg(via === 'bloqueado' ? `⚠ ${COMANDA_VIA_LABEL.bloqueado}` : `✓ Reimpresión: ${COMANDA_VIA_LABEL[via]}`)
+    setTimeout(() => setSuccessMsg(''), 5000)
   }
 
   async function handlePay(methodOrSplit) {
     const items = cartItems
-    const total = payTotal
+    const total = cartTotal
     // methodOrSplit: string (pago simple) o { mixto:true, legs } (pago dividido,
     // ya validado en el modal — se revalida igual aquí por si el total cambió
     // entre que se abrió el modal y se confirmó).
@@ -779,13 +674,29 @@ function POSSection() {
     const payStatus = buildPayStatus(paymentMethod)
 
     if (!takeawayKitchenOrderId) return
+    // Si el admin anuló este pedido (pestaña Pedidos) antes de cobrarlo, no se
+    // cobra sobre un pedido anulado: se suelta para poder reenviarlo a cocina.
+    if (orders.find(o => o.id === takeawayKitchenOrderId)?.status === 'anulado') {
+      setTakeawayKitchenOrderId(null)
+      setSuccessMsg('⚠ Este pedido fue ANULADO. Si el cliente aún lo quiere, envíalo a cocina de nuevo.')
+      return
+    }
 
-    await updateOrder(takeawayKitchenOrderId, {
-      status:             payStatus,
-      payment_method:     paymentMethod,
-      payment_breakdown:  paymentBreakdown,
-      paid_at:            new Date().toISOString(),
-    }).catch(() => {})
+    // Si el servidor RECHAZA el cobro (ya cobrado, anulado, desglose que no
+    // cuadra) se avisa y NO se imprime ni se limpia. Sin conexión, el cobro
+    // queda guardado en la cola local y se envía solo (updateOrder no falla).
+    try {
+      await updateOrder(takeawayKitchenOrderId, {
+        status:             payStatus,
+        payment_method:     paymentMethod,
+        payment_breakdown:  paymentBreakdown,
+        paid_at:            new Date().toISOString(),
+      })
+    } catch (err) {
+      setShowPayModal(false)
+      setSuccessMsg('⚠ ' + (err?.message || 'No se pudo registrar el cobro — intenta de nuevo'))
+      return
+    }
 
     deductStock(items.map(c => ({ id: c.item.id, qty: c.qty })))
 
@@ -794,21 +705,18 @@ function POSSection() {
       items: items.map(c => ({ name: c.item.name, price: c.item.price, qty: c.qty })),
       total, paymentMethod,
       paymentBreakdown,
-      packagingCount: pack.count, packagingUnit: pack.unit,
-      descuentoMonto: desc.descuento?.monto || 0, descuentoLabel: desc.descuento?.label || null,
       customerName: takeawayCustomerName.trim() || null,
+      packaging: { count: packaging.count, unit: pkUnit, total: pkTotal },
     })
 
     const name = takeawayCustomerName.trim()
     setCartsByTable(prev => { const { [TAKEAWAY_KEY]: _, ...rest } = prev; return rest })
     setTakeawayKitchenOrderId(null)
+    setPackaging({ count: 0, unit: null })
     setShowPayModal(false)
     setMobileTab('menu')
     setTakeawayCustomerName('')
     setTakeawayNameError(false)
-    pack.setCount(0)
-    setCliente(null)
-    desc.setDescuento(null)
     setSuccessMsg(`✓ Cobrado · ${name ? name + ' · ' : ''}S/${total.toFixed(2)}`)
     setTimeout(() => setSuccessMsg(''), 3000)
   }
@@ -842,32 +750,12 @@ function POSSection() {
         </div>
         {successMsg && (
           <div style={{
-            marginLeft: 'auto', background: 'rgba(46,139,87,.15)',
-            border: '1px solid rgba(46,139,87,.35)', borderRadius: 20,
-            padding: '3px 12px', fontSize: 11, fontWeight: 800, color: '#2E8B57',
+            marginLeft: 'auto', background: 'rgba(46,133,86,.15)',
+            border: '1px solid rgba(46,133,86,.35)', borderRadius: 20,
+            padding: '3px 12px', fontSize: 11, fontWeight: 800, color: '#2E8556',
           }}>{successMsg}</div>
         )}
       </div>
-
-      {/* Cliente del pedido (opcional — no frena la venta) */}
-      <div style={{ background: 'var(--ink2)', borderBottom: '1px solid var(--line)', padding: '6px 14px', flexShrink: 0 }}>
-        <ClienteQuickPicker
-          value={cliente}
-          onChange={onClienteChange}
-          disabled={!!takeawayKitchenOrderId}
-          onCanjear={() => setShowPremio(true)}
-          canjeHecho={cartHasCortesia(cart)}
-        />
-      </div>
-      {showPremio && (
-        <PremioPicker
-          products={premioProds}
-          premioTexto={cliente?.stats?.premio_texto}
-          categoria={cliente?.stats?.premio_categoria}
-          onPick={pickPremio}
-          onClose={() => setShowPremio(false)}
-        />
-      )}
 
       {/* Mobile tabs */}
       <div style={{ display: 'flex', background: 'var(--ink1)', borderBottom: '1px solid var(--line)', flexShrink: 0 }}>
@@ -878,7 +766,7 @@ function POSSection() {
           <button key={t.key} onClick={() => setMobileTab(t.key)} style={{
             flex: 1, padding: '9px 4px', border: 'none', cursor: 'pointer',
             fontWeight: 700, fontSize: 11, transition: 'all .15s',
-            background: mobileTab === t.key ? 'rgba(140,109,44,.08)' : 'transparent',
+            background: mobileTab === t.key ? 'rgba(154,111,31,.08)' : 'transparent',
             color: mobileTab === t.key ? 'var(--amber)' : 'var(--fog)',
             borderBottom: `2px solid ${mobileTab === t.key ? 'var(--amber)' : 'transparent'}`,
             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
@@ -906,18 +794,24 @@ function POSSection() {
         }} className="pos-panel-cart">
           <CartPanel
             cartItems={cartItems}
-            cartTotal={payTotal}
-            discount={desc}
+            cartTotal={cartTotal}
             label="Para Llevar"
             subLabel={takeawayCustomerName || null}
-            subColor="#742EFF"
+            subColor="#5B7A99"
             onChangeQty={changeQty}
-            onClear={clearCart}
+            onClear={async () => {
+              const ok = await confirmarLimpiezaPedidoEnviado({
+                orderId: takeawayKitchenOrderId, orders, anularOrder, user: authUser,
+                onMsg: m => { setSuccessMsg(m); setTimeout(() => setSuccessMsg(''), 5000) },
+              })
+              if (ok) clearCart()
+            }}
             takeawayMode={true}
             kitchenSent={!!takeawayKitchenOrderId}
             cajaAbierta={cajaAbierta}
-            packaging={pack.enabled ? { count: pack.count, unit: pack.unit, total: pack.total, onChange: changePack } : null}
+            packaging={pkAvailable ? { count: packaging.count, unit: pkUnit, total: pkTotal, platos: platosTotal, onChange: changePackaging } : null}
             onSendToKitchen={handleSendToKitchen}
+            onReprintComanda={takeawayKitchenOrderId ? handleReprintComanda : null}
             onPay={() => {
               if (cartItems.length === 0) { alert('Agrega productos al pedido'); return }
               if (!takeawayCustomerName.trim()) { setTakeawayNameError(true); return }
@@ -944,7 +838,7 @@ function POSSection() {
           zone="Para Llevar"
           waiter={null}
           customerName={takeawayCustomerName.trim() || null}
-          total={payTotal}
+          total={cartTotal}
           onConfirm={handlePay}
           onClose={() => setShowPayModal(false)}
         />
@@ -957,64 +851,36 @@ function POSSection() {
 // PEDIDOS EXTERNOS — Delivery + Recojo en Local
 // ═══════════════════════════════════════════════════════════════════════════════
 function ExternalOrdersSection() {
-  const { user } = useAuth()
-  const { orders, addOrder, updateOrder } = useOrders()
-  const { deductStock, effectiveMenu }    = useInventory()
+  const { orders, addOrder, updateOrder, anularOrder } = useOrders()
+  const { deductStock }                   = useInventory()
   const { cajaAbierta }                   = useCaja()
+  const { user: authUser }                = useAuth()
 
   const [orderType,      setOrderType]      = useState('delivery')
   const [form,           setForm]           = useState({ customerName: '', phone: '', address: '', pickupTime: '' })
   const [cart,           setCart]           = useState({})
   const [kitchenOrderId, setKitchenOrderId] = useState(null)  // null = aún no enviado a cocina
+  const sendingRef = useRef(false)   // guard anti doble clic (ver POSSection)
+  const comandaRef = useRef(null)
   const [showPayModal,   setShowPayModal]   = useState(false)
   const [error,          setError]          = useState('')
   const [mobileTab,      setMobileTab]      = useState('form')
   const [savedMsg,       setSavedMsg]       = useState('')
 
-  const cartItems = Object.values(cart).filter(c => c.qty > 0)
-  const cartTotal = cartItems.reduce((s, c) => s + c.item.price * c.qty, 0)
+  const cartItems = useMemo(() => Object.values(cart).filter(c => c.qty > 0), [cart])
+  // Envases descartables (utils/packaging.js) — mismo control que el POS
+  const { business: bizCfg } = useBusiness()
+  const pkAvailable = !!bizCfg?.envasesDisponibles
+  const [packaging, setPackaging] = useState({ count: 0, unit: null })
+  const pkUnit  = packaging.unit ?? normalizePackagingUnit(bizCfg?.envasePrecio)
+  const pkTotal = packagingTotal(packaging.count, pkUnit)
+  const platosTotal = itemsTotal(cartItems.map(c => ({ price: c.item.price, qty: c.qty })))
+  const changePackaging = n => setPackaging(p => ({
+    count: clampPackagingCount(n),
+    unit:  p.unit ?? normalizePackagingUnit(bizCfg?.envasePrecio),
+  }))
+  const cartTotal = Math.round((platosTotal + pkTotal) * 100) / 100
   const cartCount = cartItems.reduce((s, c) => s + c.qty, 0)
-
-  // Envases descartables (precio fijo de Ajustes; no tocan el stock)
-  const pack       = usePackagingState()
-  const grandTotal = addMoney(cartTotal, pack.total)
-  function changePack(delta) {
-    if (kitchenOrderId) { lockedMsg(); return }
-    pack.setCount(n => clampPackaging(n + delta))
-  }
-
-  // Descuento / cupón (con el pedido ya enviado)
-  const desc = useDescuentoPedido(kitchenOrderId, m => { setSavedMsg('⚠ ' + m); setTimeout(() => setSavedMsg(''), 4000) })
-  const payTotal = desc.descuento ? desc.descuento.total : grandTotal
-
-  // Cliente del pedido (opcional) + premio de fidelidad
-  const [cliente, setCliente]       = useState(null)
-  const [showPremio, setShowPremio] = useState(false)
-  const premioProds = cliente?.stats ? premioProducts(effectiveMenu, cliente.stats.premio_categoria) : []
-  function onClienteChange(c) {
-    if (kitchenOrderId) { lockedMsg(); return }
-    if (!c) setCart(prev => cartWithoutCortesia(prev))
-    setCliente(c)
-    if (c) {
-      // Autocompleta solo los campos vacíos (no pisa lo que ya se escribió)
-      setForm(prev => ({
-        ...prev,
-        customerName: prev.customerName.trim() ? prev.customerName : String(c.nombre || '').slice(0, 80),
-        phone:        prev.phone.trim() ? prev.phone : (c.celular || ''),
-        address:      prev.address.trim() ? prev.address : (c.direccion || ''),
-      }))
-      setError('')
-    }
-  }
-  function pickPremio(prod) {
-    setShowPremio(false)
-    if (kitchenOrderId) { lockedMsg(); return }
-    if (!cliente?.stats?.premio_disponible || cartHasCortesia(cart)) return
-    const limit = stockLimitOf(effectiveMenu, prod.id)
-    if (limit !== null && productQtyInCart(cart, prod.id) + 1 > limit) { warnStockLimit(prod.name, limit); return }
-    const { key, entry } = cortesiaEntry(prod)
-    setCart(prev => ({ ...prev, [key]: entry }))
-  }
 
   const pendingExternal = useMemo(() =>
     orders.filter(o => {
@@ -1023,14 +889,15 @@ function ExternalOrdersSection() {
         ['Delivery', 'Recojo en Local'].includes(o.zone) &&
         !s.startsWith('Pagado') &&
         o.status !== 'paid' &&
+        o.status !== 'anulado' &&
         !s.startsWith('archivado')
       )
     })
   , [orders])
 
   const typeConfig = {
-    delivery: { icon: '🛵', label: 'Delivery', zone: 'Delivery',       color: '#8C6D2C' },
-    pickup:   { icon: '🏪', label: 'Recojo',   zone: 'Recojo en Local', color: '#742EFF' },
+    delivery: { icon: '🛵', label: 'Delivery', zone: 'Delivery',       color: '#9A6F1F' },
+    pickup:   { icon: '🏪', label: 'Recojo',   zone: 'Recojo en Local', color: '#5B7A99' },
   }
   const cfg = typeConfig[orderType]
 
@@ -1039,45 +906,20 @@ function ExternalOrdersSection() {
     setError('')
   }
 
-  function warnStockLimit(name, limit) {
-    setSavedMsg(limit > 0 ? `⚠ Solo quedan ${limit} de ${name} en stock` : `⚠ ${name} sin stock`)
-    setTimeout(() => setSavedMsg(''), 3000)
-  }
-
-  // Tras "Enviar a cocina" el carrito queda BLOQUEADO (ver POSSection)
-  function lockedMsg() {
-    setSavedMsg('⚠ Pedido ya enviado a cocina: no se puede modificar. Cóbralo y crea otro pedido para lo adicional.')
-    setTimeout(() => setSavedMsg(''), 4000)
-  }
-
   function addToCart(item) {
     if (item.available === false) return // defensa extra — el grid ya bloquea el click
-    if (kitchenOrderId) { lockedMsg(); return }
-    // No vender más de lo que hay en Stock (productos con stock controlado)
-    const key   = cartKeyOf(item)
-    const limit = stockLimitOf(effectiveMenu, item.id)
-    if (limit !== null && productQtyInCart(cart, item.id) + 1 > limit) { warnStockLimit(item.baseName || item.name, limit); return }
+    if (kitchenOrderId) { setSavedMsg('⚠ Pedido ya enviado a cocina — cóbralo y crea otro pedido para agregar productos'); return }
     setCart(prev => {
-      if (limit !== null && productQtyInCart(prev, item.id) + 1 > limit) return prev
-      const cur = prev[key]?.qty || 0
-      return { ...prev, [key]: { item, qty: cur + 1 } }
+      const cur = prev[item.id]?.qty || 0
+      return { ...prev, [item.id]: { item, qty: cur + 1 } }
     })
     setMobileTab('form')
   }
 
   function changeQty(itemId, delta) {
-    if (kitchenOrderId) { lockedMsg(); return }
-    if (delta > 0 && cart[itemId]?.item?.cortesia) return   // la cortesía es 1 sola unidad
-    // itemId = clave de la línea (producto + tamaño)
-    const productId = cart[itemId]?.item?.id
-    const limit = delta > 0 && productId != null ? stockLimitOf(effectiveMenu, productId) : null
-    if (limit !== null && productQtyInCart(cart, productId) + delta > limit) {
-      warnStockLimit(cart[itemId]?.item?.baseName || cart[itemId]?.item?.name || 'este producto', limit)
-      return
-    }
+    if (kitchenOrderId) return
     setCart(prev => {
       const cur  = prev[itemId]?.qty || 0
-      if (limit !== null && productQtyInCart(prev, productId) + delta > limit) return prev
       const next = Math.max(0, cur + delta)
       if (next === 0) { const { [itemId]: _, ...r } = prev; return r }
       return { ...prev, [itemId]: { ...prev[itemId], qty: next } }
@@ -1096,12 +938,10 @@ function ExternalOrdersSection() {
 
   function clearForm() {
     setCart({})
+    setPackaging({ count: 0, unit: null })
     setForm({ customerName: '', phone: '', address: '', pickupTime: '' })
     setKitchenOrderId(null)
     setError('')
-    pack.setCount(0)
-    setCliente(null)
-    desc.setDescuento(null)
   }
 
   // Paso 1 — Enviar a cocina (crea el pedido en Supabase con kitchen_status:'pending')
@@ -1110,20 +950,8 @@ function ExternalOrdersSection() {
     // pero esto cubre cualquier otra vía de invocación.
     if (!cajaAbierta) { setError('🔒 Caja Cerrada — se requiere abrir la caja para enviar el pedido a cocina'); return }
     if (!validate()) { setMobileTab('form'); return }
-    if (kitchenOrderId) return  // ya enviado, no duplicar
-
-    // Premio de fidelidad: se registra el canje antes de crear el pedido
-    let canjeId = null
-    if (cartHasCortesia(cart)) {
-      if (!cliente) { setError('Quita la cortesía: el pedido no tiene cliente'); return }
-      try {
-        const r = await DB.crmCanjear({ clienteId: cliente.id, producto: cortesiaName(cart), por: user?.name || 'Admin' })
-        canjeId = r?.canje_id || null
-      } catch (e) {
-        setError(`${crmErrorMessage(e)} Quita la cortesía del pedido.`)
-        return
-      }
-    }
+    if (kitchenOrderId || sendingRef.current) return  // ya enviado / enviándose, no duplicar
+    sendingRef.current = true
 
     const notes = JSON.stringify({
       customerName: form.customerName,
@@ -1132,40 +960,65 @@ function ExternalOrdersSection() {
       pickupTime:   form.pickupTime || null,
     })
 
-    const orderId = await addOrder({
+    let orderId = null
+    try {
+    orderId = await addOrder({
       table_number:   0,
       zone:           cfg.zone,
       waiter_name:    'Admin',
-      items: cartItems.map(orderLineOf),
-      ...(cliente ? { cliente_id: cliente.id } : {}),
-      status:         'pending',
-      kitchen_status: 'pending',
-      total:          grandTotal,
-      // Envases: la base recalcula el monto y el total (no se confía en la app)
-      ...(pack.count > 0 ? { packaging_count: pack.count, packaging_unit: pack.unit, packaging_total: pack.total } : {}),
+      items: cartItems.map(c => ({ id: c.item.id, name: c.item.name, price: c.item.price, qty: c.qty })),
+      ...estadoInicialExterno(),
+      total:          cartTotal,
+      ...packagingFields(packaging.count, pkUnit),
       payment_method: null,
       paid_at:        null,
       notes,
     }).catch(() => null)
-
-    if (!orderId) {
-      if (canjeId) DB.crmAnularCanje(canjeId).catch(() => {})
-      setError('Error al enviar a cocina. Intenta de nuevo.')
-      return
+    } finally {
+      sendingRef.current = false
     }
-    if (canjeId) DB.crmVincularCanje(canjeId, orderId).catch(() => {})
+
+    if (!orderId) { setError('Error al enviar a cocina. Intenta de nuevo.'); return }
 
     setKitchenOrderId(orderId)
-    setSavedMsg(`✓ Enviado a cocina · ${form.customerName}`)
-    setTimeout(() => setSavedMsg(''), 4000)
+    const name = form.customerName
+    setSavedMsg(`✓ Enviado a cocina · ${name}`)
+
+    comandaRef.current = {
+      orderId, zone: cfg.zone, customerName: name,
+      phone:      orderType === 'delivery' ? form.phone : null,
+      address:    orderType === 'delivery' ? form.address : null,
+      pickupTime: orderType === 'pickup' ? (form.pickupTime || null) : null,
+      items: cartItems.map(c => ({ name: c.item.name, qty: c.qty })),
+      packagingCount: packaging.count,
+    }
+    const via = await sendComandaToKitchen(comandaRef.current, {
+      onLate: () => setSavedMsg(`⚠ La comanda de ${name} aún no sale en la tiketera — revisa la impresora o la PC del local`),
+    })
+    setSavedMsg(via === 'bloqueado'
+      ? `⚠ Enviado a cocina · ${name} — ${COMANDA_VIA_LABEL.bloqueado}`
+      : `✓ Enviado a cocina · ${name} — ${COMANDA_VIA_LABEL[via]}`)
+    setTimeout(() => setSavedMsg(''), 6000)
+  }
+
+  async function handleReprintComanda() {
+    if (!comandaRef.current) return
+    const via = await sendComandaToKitchen({ ...comandaRef.current, reprint: true }, { forceLocal: true })
+    setSavedMsg(via === 'bloqueado' ? `⚠ ${COMANDA_VIA_LABEL.bloqueado}` : `✓ Reimpresión: ${COMANDA_VIA_LABEL[via]}`)
+    setTimeout(() => setSavedMsg(''), 5000)
   }
 
   // Paso 2 — Cobrar (actualiza el pedido ya existente en cocina)
   async function handleConfirm(method) {
     if (!kitchenOrderId) return  // guard — no debería llegar aquí
+    if (orders.find(o => o.id === kitchenOrderId)?.status === 'anulado') {
+      setKitchenOrderId(null)
+      setSavedMsg('⚠ Este pedido fue ANULADO. Si el cliente aún lo quiere, envíalo a cocina de nuevo.')
+      return
+    }
 
     const items = cartItems
-    const total = payTotal
+    const total = cartTotal
     const zone  = cfg.zone
     const isSplit = method && typeof method === 'object'
     if (isSplit) {
@@ -1178,12 +1031,19 @@ function ExternalOrdersSection() {
     const payStatus = buildPayStatus(paymentMethod)
 
     // Solo actualiza status/pago — kitchen_status NO se toca (cocina lo ve hasta marcarlo 'Listo')
-    await updateOrder(kitchenOrderId, {
-      status:             payStatus,
-      payment_method:     paymentMethod,
-      payment_breakdown:  paymentBreakdown,
-      paid_at:            new Date().toISOString(),
-    }).catch(() => {})
+    // Rechazo del servidor → se avisa y no se imprime ni se limpia (ver arriba).
+    try {
+      await updateOrder(kitchenOrderId, {
+        status:             payStatus,
+        payment_method:     paymentMethod,
+        payment_breakdown:  paymentBreakdown,
+        paid_at:            new Date().toISOString(),
+      })
+    } catch (err) {
+      setShowPayModal(false)
+      setSavedMsg('⚠ ' + (err?.message || 'No se pudo registrar el cobro — intenta de nuevo'))
+      return
+    }
 
     deductStock(items.map(c => ({ id: c.item.id, qty: c.qty })))
 
@@ -1192,9 +1052,8 @@ function ExternalOrdersSection() {
       items: items.map(c => ({ name: c.item.name, price: c.item.price, qty: c.qty })),
       total, paymentMethod,
       paymentBreakdown,
-      packagingCount: pack.count, packagingUnit: pack.unit,
-      descuentoMonto: desc.descuento?.monto || 0, descuentoLabel: desc.descuento?.label || null,
       customerName: form.customerName, customerPhone: form.phone,
+      packaging: { count: packaging.count, unit: pkUnit, total: pkTotal },
     })
 
     const name = form.customerName
@@ -1234,9 +1093,9 @@ function ExternalOrdersSection() {
         )}
         {savedMsg && (
           <div style={{
-            marginLeft: 'auto', background: 'rgba(46,139,87,.15)',
-            border: '1px solid rgba(46,139,87,.35)', borderRadius: 20,
-            padding: '3px 12px', fontSize: 11, fontWeight: 800, color: '#2E8B57',
+            marginLeft: 'auto', background: 'rgba(46,133,86,.15)',
+            border: '1px solid rgba(46,133,86,.35)', borderRadius: 20,
+            padding: '3px 12px', fontSize: 11, fontWeight: 800, color: '#2E8556',
           }}>{savedMsg}</div>
         )}
       </div>
@@ -1252,7 +1111,7 @@ function ExternalOrdersSection() {
           <button key={t.key} onClick={() => setMobileTab(t.key)} style={{
             flex: 1, padding: '9px 2px', border: 'none', cursor: 'pointer',
             fontWeight: 700, fontSize: 10, transition: 'all .15s',
-            background: mobileTab === t.key ? 'rgba(140,109,44,.08)' : 'transparent',
+            background: mobileTab === t.key ? 'rgba(154,111,31,.08)' : 'transparent',
             color: mobileTab === t.key ? 'var(--amber)' : 'var(--fog)',
             borderBottom: `2px solid ${mobileTab === t.key ? 'var(--amber)' : 'transparent'}`,
             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4,
@@ -1271,25 +1130,6 @@ function ExternalOrdersSection() {
             padding: '12px 14px', borderBottom: '1px solid var(--line)', flexShrink: 0,
             display: mobileTab === 'form' || mobileTab === 'menu' ? 'block' : 'none',
           }} className="ext-form-panel">
-            {/* Cliente (opcional): autocompleta nombre, teléfono y dirección */}
-            <div style={{ marginBottom: 8 }}>
-              <ClienteQuickPicker
-                value={cliente}
-                onChange={onClienteChange}
-                disabled={!!kitchenOrderId}
-                onCanjear={() => setShowPremio(true)}
-                canjeHecho={cartHasCortesia(cart)}
-              />
-            </div>
-            {showPremio && (
-              <PremioPicker
-                products={premioProds}
-                premioTexto={cliente?.stats?.premio_texto}
-                categoria={cliente?.stats?.premio_categoria}
-                onPick={pickPremio}
-                onClose={() => setShowPremio(false)}
-              />
-            )}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
               <div>
                 <label style={labelStyle}>Nombre del cliente *</label>
@@ -1374,20 +1214,23 @@ function ExternalOrdersSection() {
           }} className="ext-cart-panel">
             <CartPanel
               cartItems={cartItems}
-              cartTotal={payTotal}
-              discount={desc}
+              cartTotal={cartTotal}
               label={cfg.label}
               subLabel={form.customerName || 'Sin nombre'}
               subColor={cfg.color}
               onChangeQty={changeQty}
-              onClear={() => {
-                if (kitchenOrderId && !window.confirm('Este pedido YA está en cocina y aún no se cobró.\n\nSi lo limpias, quedará pendiente en cocina: tendrás que cobrarlo o anularlo desde Pedidos.\n\n¿Limpiar de todos modos?')) return
-                clearForm()
+              onClear={async () => {
+                const ok = await confirmarLimpiezaPedidoEnviado({
+                  orderId: kitchenOrderId, orders, anularOrder, user: authUser,
+                  onMsg: m => { setSavedMsg(m); setTimeout(() => setSavedMsg(''), 5000) },
+                })
+                if (ok) clearForm()
               }}
               takeawayMode={true}
               kitchenSent={!!kitchenOrderId}
               cajaAbierta={cajaAbierta}
-              packaging={pack.enabled ? { count: pack.count, unit: pack.unit, total: pack.total, onChange: changePack } : null}
+              onReprintComanda={kitchenOrderId ? handleReprintComanda : null}
+              packaging={pkAvailable ? { count: packaging.count, unit: pkUnit, total: pkTotal, platos: platosTotal, onChange: changePackaging } : null}
               onSendToKitchen={handleSendToKitchen}
               onPay={() => {
                 if (!validate()) { setMobileTab('form'); return }
@@ -1417,12 +1260,12 @@ function ExternalOrdersSection() {
               </div>
             ) : pendingExternal.map(order => {
               let info = {}
-              try { info = JSON.parse(order.notes || '{}') } catch (_) {}
+              try { info = JSON.parse(order.notes || '{}') } catch (_) { /* notas sin JSON */ }
               return (
                 <div key={order.id} style={{
                   margin: '8px 10px', padding: '10px 12px',
                   background: 'var(--ink2)', border: '1px solid var(--line)',
-                  borderLeft: `3px solid ${order.zone === 'Delivery' ? '#8C6D2C' : '#742EFF'}`,
+                  borderLeft: `3px solid ${order.zone === 'Delivery' ? '#9A6F1F' : '#5B7A99'}`,
                   borderRadius: 10,
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
@@ -1470,7 +1313,7 @@ function ExternalOrdersSection() {
           mesa={null}
           zone={cfg.zone}
           waiter={null}
-          total={payTotal}
+          total={cartTotal}
           customerName={form.customerName}
           externalType={orderType}
           onConfirm={handleConfirm}
@@ -1498,7 +1341,26 @@ function MenuGrid({ cart, onAdd }) {
   const { effectiveMenu, effectiveCategories } = useInventory()
   const [cat,    setCat]    = useState('Todos')
   const [search, setSearch] = useState('')
-  const [sizeFor, setSizeFor] = useState(null)   // producto con tamaños esperando que se elija uno
+  // Plato con tamaños (Fuente P./M./G.) cuyo selector está abierto.
+  const [pickId, setPickId] = useState(null)
+  const pickItem = pickId ? effectiveMenu.find(m => m.id === pickId) || null : null
+
+  // Unidades en el carrito por plato BASE (suma todos sus tamaños).
+  const qtyByBase = useMemo(() => {
+    const m = {}
+    for (const c of Object.values(cart || {})) {
+      if (!c?.item) continue
+      const base = c.item.baseId ?? c.item.id
+      m[base] = (m[base] || 0) + (c.qty || 0)
+    }
+    return m
+  }, [cart])
+
+  function handlePick(item) {
+    if (item.available === false) return
+    if (hasVariants(item)) { setPickId(item.id); return }
+    onAdd(item)
+  }
 
   const filtered = useMemo(() =>
     effectiveMenu.filter(m =>
@@ -1518,7 +1380,7 @@ function MenuGrid({ cart, onAdd }) {
         <input
           value={search}
           onChange={e => setSearch(e.target.value)}
-          placeholder="🔍 Buscar producto..."
+          placeholder="🔍 Buscar plato..."
           style={{
             width: '100%', background: 'var(--ink3)', border: '1px solid var(--line2)',
             borderRadius: 8, padding: '7px 12px', color: 'var(--snow)',
@@ -1530,8 +1392,8 @@ function MenuGrid({ cart, onAdd }) {
             <button key={c} onClick={() => setCat(c)} style={{
               padding: '4px 12px', borderRadius: 20, border: 'none', cursor: 'pointer',
               fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap', transition: 'all .15s',
-              background: cat === c ? 'var(--primary)' : 'var(--ink3)',
-              color: cat === c ? 'var(--primary-fg)' : 'var(--mist)',
+              background: cat === c ? 'var(--brand-ink)' : 'var(--ink3)',
+              color: cat === c ? 'var(--on-brand)' : 'var(--mist)',
             }}>{(() => { const Icon = CAT_ICONS[c] || CAT_ICONS.Todos; return <Icon size={13} style={{verticalAlign:-2, marginRight:3}}/>; })()}{c}</button>
           ))}
         </div>
@@ -1539,17 +1401,12 @@ function MenuGrid({ cart, onAdd }) {
       <div style={{ flex: 1, overflowY: 'auto', padding: 10 }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 10 }}>
           {filtered.map(item => {
-            const qty = productQtyInCart(cart, item.id)   // todos sus tamaños
+            const qty = qtyByBase[item.id] || 0
             const isAvailable = item.available !== false
-            const sized = hasVariants(item)
             return (
-              <div key={item.id} onClick={() => {
-                if (!isAvailable) return
-                if (sized) setSizeFor(item)               // elegir Fuente P./M./G.
-                else onAdd(applyVariant(item, null))
-              }} style={{
-                background: qty > 0 ? 'rgba(140,109,44,.07)' : 'var(--ink2)',
-                border: `1px solid ${qty > 0 ? 'rgba(140,109,44,.3)' : 'var(--line)'}`,
+              <div key={item.id} onClick={() => handlePick(item)} style={{
+                background: qty > 0 ? 'rgba(154,111,31,.07)' : 'var(--ink2)',
+                border: `1px solid ${qty > 0 ? 'rgba(154,111,31,.3)' : 'var(--line)'}`,
                 borderRadius: 12, overflow: 'hidden', cursor: isAvailable ? 'pointer' : 'not-allowed',
                 transition: 'all .15s', position: 'relative',
                 opacity: isAvailable ? 1 : 0.6,
@@ -1572,7 +1429,7 @@ function MenuGrid({ cart, onAdd }) {
                     <div style={{
                       position: 'absolute', inset: 0, display: 'flex',
                       alignItems: 'center', justifyContent: 'center',
-                      background: 'rgba(31,29,27,.45)',
+                      background: 'rgba(20,19,17,.45)',
                     }}>
                       <span style={{
                         background: '#C0392B', color: '#fff', fontSize: 9, fontWeight: 800,
@@ -1585,23 +1442,13 @@ function MenuGrid({ cart, onAdd }) {
                   <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--snow)', lineHeight: 1.3, marginBottom: 3 }}>
                     {item.name}
                   </div>
-                  {isAvailable && item.stock !== null && item.stock !== undefined && (() => {
-                    const left = Math.max(0, Number(item.stock) - qty)
-                    const low  = item.alertAt != null ? Number(item.stock) <= item.alertAt : left <= 3
-                    return (
-                      <div style={{ fontSize: 9, fontWeight: 700, marginBottom: 3, color: left === 0 ? '#C0392B' : low ? '#B5832A' : 'var(--fog)' }}>
-                        {left > 0 ? `Quedan ${left}` : qty > 0 ? 'Máximo en carrito' : 'Sin stock'}
-                      </div>
-                    )
-                  })()}
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontFamily: 'var(--mono)', fontSize: 13, color: 'var(--amber)', fontWeight: 700 }}>
-                      {sized && <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--fog)', fontFamily: 'inherit' }}>desde </span>}
-                      S/{(sized ? minVariantPrice(item.variants, item.price) : Number(item.price) || 0).toFixed(2)}
+                    <span style={{ fontFamily: 'var(--mono)', fontSize: hasVariants(item) ? 10 : 13, color: 'var(--amber)', fontWeight: 700 }}>
+                      {priceLabel(item)}
                     </span>
                     {qty > 0 && (
                       <span style={{
-                        background: 'var(--amber)', color: '#000',
+                        background: 'var(--brand-ink)', color: 'var(--on-brand)',
                         borderRadius: '50%', width: 18, height: 18,
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: 10, fontWeight: 800,
@@ -1614,12 +1461,12 @@ function MenuGrid({ cart, onAdd }) {
           })}
         </div>
       </div>
-
-      {sizeFor && (
-        <SizePickerModal
-          item={sizeFor}
-          onClose={() => setSizeFor(null)}
-          onPick={v => { onAdd(applyVariant(sizeFor, v)); setSizeFor(null) }}
+      {pickItem && (
+        <SizePicker
+          item={pickItem}
+          cart={cart}
+          onPick={v => { onAdd(makeVariantItem(pickItem, v)); setPickId(null) }}
+          onClose={() => setPickId(null)}
         />
       )}
     </>
@@ -1627,40 +1474,43 @@ function MenuGrid({ cart, onAdd }) {
 }
 
 // ── Selector de tamaño (Fuente P./M./G.) ──────────────────────────────────────
-function SizePickerModal({ item, onPick, onClose }) {
+function SizePicker({ item, cart, onPick, onClose }) {
   useEffect(() => {
     const onKey = e => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
   }, [onClose])
   return (
     <div onClick={onClose} style={{
-      position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(31,29,27,.5)',
+      position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(20,19,17,.5)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
     }}>
       <div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={`Tamaño de ${item.name}`} style={{
-        background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16,
-        padding: '18px 16px', width: '100%', maxWidth: 340, boxShadow: '0 20px 60px rgba(31,29,27,.3)',
+        background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 14,
+        padding: 16, width: '100%', maxWidth: 340, boxShadow: '0 20px 60px rgba(20,19,17,.3)',
       }}>
-        <div style={{ fontSize: 15, fontWeight: 800, color: 'var(--snow)', marginBottom: 2 }}>{item.name}</div>
-        <div style={{ fontSize: 11, color: 'var(--fog)', marginBottom: 12 }}>Elige el tamaño</div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          {item.variants.map(v => (
-            <button key={v.key} onClick={() => onPick(v)} style={{
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
-              padding: '12px 14px', borderRadius: 10, cursor: 'pointer',
-              border: '1px solid var(--line2)', background: 'var(--ink3)', color: 'var(--snow)',
-              fontSize: 14, fontWeight: 700,
-            }}>
-              <span>{v.label}</span>
-              <span style={{ fontFamily: 'var(--mono)', color: 'var(--amber)' }}>S/{Number(v.price).toFixed(2)}</span>
-            </button>
-          ))}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+          <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--snow)' }}>{item.name}</div>
+          <button onClick={onClose} aria-label="Cerrar" style={{ background: 'transparent', border: 'none', color: 'var(--fog)', cursor: 'pointer' }}><X size={16}/></button>
         </div>
-        <button onClick={onClose} style={{
-          marginTop: 12, width: '100%', padding: '9px', borderRadius: 10, cursor: 'pointer',
-          border: '1px solid var(--line2)', background: 'transparent', color: 'var(--fog)', fontSize: 12, fontWeight: 700,
-        }}>Cancelar</button>
+        <div style={{ fontSize: 11, color: 'var(--fog)', marginBottom: 12 }}>Elige el tamaño</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {item.variants.map(v => {
+            const inCart = cart?.[variantLineId(item.id, v.k)]?.qty || 0
+            return (
+              <button key={v.k} onClick={() => onPick(v)} style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
+                padding: '11px 12px', borderRadius: 10, cursor: 'pointer',
+                border: `1px solid ${inCart ? 'rgba(154,111,31,.4)' : 'var(--line2)'}`,
+                background: inCart ? 'rgba(154,111,31,.08)' : 'var(--ink3)', color: 'var(--snow)',
+                fontSize: 13, fontWeight: 700, textAlign: 'left',
+              }}>
+                <span>{v.label}{inCart > 0 && <span style={{ fontSize: 10, color: 'var(--amber)', marginLeft: 6 }}>×{inCart} en el pedido</span>}</span>
+                <span style={{ fontFamily: 'var(--mono)', color: 'var(--amber)' }}>S/{v.price.toFixed(2)}</span>
+              </button>
+            )
+          })}
+        </div>
       </div>
     </div>
   )
@@ -1686,19 +1536,19 @@ export function TableGrid({ tables, selected, onSelect }) {
               const isSel = selected === tid
               return (
                 <button key={tid} onClick={() => onSelect?.(tid)} style={{
-                  padding: '9px 2px', borderRadius: 8, border: 'none',
+                  padding: '7px 2px', borderRadius: 7, border: 'none',
                   cursor: onSelect ? 'pointer' : 'default',
                   transition: 'all .15s', textAlign: 'center',
-                  background: isSel ? 'var(--gold-soft)' : isOcc ? 'rgba(192,57,43,.10)' : 'var(--ink2)',
-                  borderWidth: 1, borderStyle: 'solid',
-                  borderColor: isSel ? 'var(--amber)' : isOcc ? 'rgba(192,57,43,.35)' : 'var(--line)',
-                  boxShadow: isSel ? '0 0 0 1px var(--amber)' : 'none',
+                  background: isSel ? 'var(--gold-soft)' : isOcc ? 'rgba(192,57,43,.08)' : 'var(--ink2)',
+                  borderWidth: isSel ? 2 : 1, borderStyle: 'solid',
+                  borderColor: isSel ? 'var(--gold)' : isOcc ? 'rgba(192,57,43,.35)' : 'var(--line)',
+                  boxShadow: 'none',
                 }}>
                   <div style={{
-                    fontSize: 17, fontWeight: 600, lineHeight: 1,
-                    color: isSel ? 'var(--amber)' : isOcc ? '#C0392B' : 'var(--snow)',
+                    fontSize: 15, fontWeight: 600, lineHeight: 1.1,
+                    color: isSel ? 'var(--amber)' : isOcc ? 'var(--crimson)' : 'var(--snow)',
                   }}>{tid}</div>
-                  <div style={{ fontSize: 9, color: isSel ? 'var(--amber)' : isOcc ? '#C0392B' : '#2E8B57', marginTop: 3, fontWeight: 600 }}>
+                  <div style={{ fontSize: 9, color: isSel ? 'var(--amber)' : isOcc ? 'var(--crimson)' : 'var(--emerald)', marginTop: 2, fontWeight: 600 }}>
                     {isSel ? 'SEL' : isOcc ? 'OCUP' : 'LIBRE'}
                   </div>
                 </button>
@@ -1715,8 +1565,70 @@ export function TableGrid({ tables, selected, onSelect }) {
 // cajaAbierta por defecto true: si el llamador no lo pasa (p.ej. algún uso
 // futuro del modo "Mesa a Mesa"), el carrito se comporta como siempre — sin
 // bloqueo — en vez de quedar deshabilitado por un valor undefined/falsy.
-function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQty, onClear, onPay, onSendToKitchen, takeawayMode, kitchenSent, cajaAbierta = true, packaging = null, discount = null }) {
-  const [cuponInput, setCuponInput] = useState('')
+// ── Envases descartables: contador − N + en el carrito (utils/packaging.js) ──
+// Se bloquea al enviar a cocina: el pedido ya quedó guardado con esa cantidad
+// (así el ticket, la caja y la base de datos cuadran siempre).
+function PackagingControl({ packaging, locked }) {
+  const { count, unit, total, onChange } = packaging
+  return (
+    <div style={{
+      marginTop: 8, padding: '8px 8px', borderRadius: 8,
+      border: `1px dashed ${count > 0 ? '#5B7A99' : 'var(--line2)'}`,
+      background: count > 0 ? 'rgba(91,122,153,.06)' : 'transparent',
+      display: 'flex', alignItems: 'center', gap: 6, opacity: locked ? .7 : 1,
+    }} title={locked ? 'El pedido ya se envió a cocina con esta cantidad' : 'Envases descartables para llevar'}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--snow)' }}>🥡 Envases para llevar</div>
+        <div style={{ fontSize: 10, color: 'var(--fog)', fontFamily: 'var(--mono)' }}>
+          {count} × S/{unit.toFixed(2)} = <strong style={{ color: count > 0 ? '#5B7A99' : 'var(--fog)' }}>S/{total.toFixed(2)}</strong>
+        </div>
+      </div>
+      <button disabled={locked || count <= 0} onClick={() => onChange(count - 1)} style={{ ...qtyBtnStyle('#C0392B'), opacity: locked || count <= 0 ? .4 : 1 }}>−</button>
+      <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: 'var(--amber)', minWidth: 18, textAlign: 'center' }}>{count}</span>
+      <button disabled={locked} onClick={() => onChange(count + 1)} style={{ ...qtyBtnStyle('#2E8556'), opacity: locked ? .4 : 1 }}>+</button>
+    </div>
+  )
+}
+
+/* "Limpiar" un pedido que YA está en cocina y no se cobró: antes solo se
+   vaciaba la pantalla y el pedido quedaba huérfano (en cocina, sin cobrar,
+   sin nadie que lo siguiera). Ahora se pregunta: anularlo (con motivo, que
+   queda en Auditoría y devuelve stock/insumos) o dejarlo pendiente de cobro
+   en Caja. Devuelve true si se puede vaciar el carrito. */
+async function confirmarLimpiezaPedidoEnviado({ orderId, orders, anularOrder, user, onMsg }) {
+  if (!orderId) return true
+  const st = String(orders.find(o => o.id === orderId)?.status || '')
+  if (st === 'anulado' || st.startsWith('Pagado') || st === 'paid' || st === 'archivado') return true
+  const anular = window.confirm(
+    'Este pedido YA fue enviado a cocina y no está cobrado.\n\n' +
+    'Aceptar → ANULAR el pedido (cocina deja de prepararlo).\n' +
+    'Cancelar → no anularlo (podrás decidir si solo limpias la pantalla).')
+  if (!anular) {
+    const soloLimpiar = window.confirm(
+      '¿Limpiar solo la pantalla?\n\nEl pedido seguirá en cocina y quedará PENDIENTE DE COBRO en la pestaña Caja.')
+    if (soloLimpiar) onMsg?.('⚠ Pedido pendiente de cobro: búscalo en Caja → Por cobrar')
+    return soloLimpiar
+  }
+  const motivo = (window.prompt('Motivo de la anulación (mínimo 3 letras):') || '').trim()
+  if (motivo.length < 3) { onMsg?.('⚠ Anulación cancelada: falta el motivo'); return false }
+  try {
+    const res = await anularOrder(orderId, motivo)
+    const o = orders.find(x => x.id === orderId)
+    DB.logAudit({
+      actorId: user?.uid, actorName: user?.name, action: 'order_cancel',
+      entity: 'orders', entityId: orderId,
+      detail: { motivo, zona: o?.zone || null, total: o?.total || 0, origen: 'limpiar_carrito',
+                platos_devueltos: res?.platos_devueltos ?? null },
+    })
+    onMsg?.('✓ Pedido anulado')
+    return true
+  } catch (err) {
+    onMsg?.('⚠ ' + (err?.message || 'No se pudo anular el pedido'))
+    return false
+  }
+}
+
+function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQty, onClear, onPay, onSendToKitchen, takeawayMode, kitchenSent, cajaAbierta = true, packaging = null, onReprintComanda = null }) {
   const bloqueadoPorCaja = takeawayMode && !cajaAbierta && !kitchenSent
   return (
     <>
@@ -1734,7 +1646,7 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
             <p style={{ fontSize: 12, color: 'var(--fog)', marginTop: 8 }}>Sin productos</p>
           </div>
         ) : cartItems.map(c => (
-          <div key={c.item.lineId || c.item.id} style={{
+          <div key={c.item.id} style={{
             display: 'flex', alignItems: 'center', gap: 8,
             padding: '6px 0', borderBottom: '1px solid var(--line)',
           }}>
@@ -1749,59 +1661,19 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                 S/{(c.item.price * c.qty).toFixed(2)}
               </div>
             </div>
-            {takeawayMode && kitchenSent ? (
-              <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: 'var(--amber)', flexShrink: 0 }}>×{c.qty}</span>
-            ) : (
             <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
-              <button onClick={() => onChangeQty(c.item.lineId || String(c.item.id), -1)} style={qtyBtnStyle('#C0392B')}>−</button>
+              <button onClick={() => onChangeQty(c.item.id, -1)} disabled={kitchenSent} title={kitchenSent ? 'Ya enviado a cocina' : undefined} style={{ ...qtyBtnStyle('#C0392B'), ...(kitchenSent ? { opacity: .35, cursor: 'not-allowed' } : null) }}>−</button>
               <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: 'var(--amber)', minWidth: 16, textAlign: 'center' }}>
                 {c.qty}
               </span>
-              <button onClick={() => onChangeQty(c.item.lineId || String(c.item.id), 1)} style={qtyBtnStyle('#2E8B57')}>+</button>
+              <button onClick={() => onChangeQty(c.item.id, 1)} disabled={kitchenSent} title={kitchenSent ? 'Ya enviado a cocina' : undefined} style={{ ...qtyBtnStyle('#2E8556'), ...(kitchenSent ? { opacity: .35, cursor: 'not-allowed' } : null) }}>+</button>
             </div>
-            )}
           </div>
         ))}
+        {packaging && cartItems.length > 0 && (
+          <PackagingControl packaging={packaging} locked={kitchenSent} />
+        )}
       </div>
-
-      {/* Envases descartables para llevar (precio fijo; no usan stock) */}
-      {packaging && cartItems.length > 0 && (
-        <div style={{
-          margin: '6px 10px 0', padding: '7px 10px', borderRadius: 8, flexShrink: 0,
-          background: 'var(--ink3)', border: '1px solid var(--line2)',
-          display: 'flex', alignItems: 'center', gap: 8,
-        }}>
-          <Package size={14} style={{ color: 'var(--amber)', flexShrink: 0 }}/>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--snow)' }}>Envases para llevar</div>
-            <div style={{ fontSize: 10, color: 'var(--fog)' }}>
-              S/{packaging.unit.toFixed(2)} c/u{packaging.count > 0 ? ` · S/${packaging.total.toFixed(2)}` : ''}
-            </div>
-          </div>
-          {kitchenSent ? (
-            <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: 'var(--amber)' }}>×{packaging.count}</span>
-          ) : (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
-              <button onClick={() => packaging.onChange(-1)} disabled={packaging.count <= 0} aria-label="Quitar envase"
-                style={{ ...qtyBtnStyle('#C0392B'), opacity: packaging.count <= 0 ? .4 : 1 }}>−</button>
-              <span style={{ fontFamily: 'var(--mono)', fontSize: 12, fontWeight: 700, color: 'var(--amber)', minWidth: 16, textAlign: 'center' }}>
-                {packaging.count}
-              </span>
-              <button onClick={() => packaging.onChange(1)} disabled={packaging.count >= PACKAGING_MAX} aria-label="Agregar envase"
-                style={qtyBtnStyle('#2E8B57')}>+</button>
-            </div>
-          )}
-        </div>
-      )}
-      {takeawayMode && kitchenSent && (
-        <div style={{
-          margin: '6px 10px 0', padding: '7px 10px', borderRadius: 8, flexShrink: 0,
-          background: 'rgba(46,139,87,.08)', border: '1px solid rgba(46,139,87,.3)',
-          fontSize: 10.5, color: '#2E8B57', lineHeight: 1.35, display: 'flex', alignItems: 'center', gap: 6,
-        }}>
-          <Lock size={12} style={{ flexShrink: 0 }}/> Pedido en cocina: ya no se modifica. Para algo adicional, cobra este y crea otro pedido.
-        </div>
-      )}
 
       <div style={{ padding: '10px 12px', borderTop: '1px solid var(--line)', flexShrink: 0 }}>
         {cartItems.length > 0 && (
@@ -1809,7 +1681,11 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <span style={{ fontSize: 11, color: 'var(--mist)', fontWeight: 700 }}>
                 {cartItems.reduce((s, c) => s + c.qty, 0)} ítem(s)
-                {packaging && packaging.count > 0 ? ` + ${packaging.count} envase${packaging.count !== 1 ? 's' : ''}` : ''}
+                {packaging?.count > 0 && (
+                  <span style={{ display: 'block', fontSize: 10, fontWeight: 600, color: 'var(--fog)', marginTop: 2 }}>
+                    Platos S/{packaging.platos.toFixed(2)} · Envases ({packaging.count}) S/{packaging.total.toFixed(2)}
+                  </span>
+                )}
               </span>
               <span style={{ fontFamily: 'var(--display)', fontSize: 20, color: 'var(--amber)', lineHeight: 1 }}>
                 S/{cartTotal.toFixed(2)}
@@ -1839,18 +1715,18 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                   style={{
                     width: '100%', padding: '12px', marginBottom: 6,
                     background: kitchenSent
-                      ? 'rgba(46,139,87,.12)'
+                      ? 'rgba(46,133,86,.12)'
                       : bloqueadoPorCaja
                         ? 'var(--ink3)'
-                        : 'linear-gradient(135deg, #742EFF, #5E22C9)',
+                        : '#5B7A99',
                     border: kitchenSent
-                      ? '1px solid rgba(46,139,87,.35)'
+                      ? '1px solid rgba(46,133,86,.35)'
                       : bloqueadoPorCaja ? '1px solid var(--line2)' : 'none',
                     borderRadius: 'var(--r2)',
-                    color: kitchenSent ? '#2E8B57' : bloqueadoPorCaja ? 'var(--fog)' : '#FFFFFF',
+                    color: kitchenSent ? '#2E8556' : bloqueadoPorCaja ? 'var(--fog)' : '#FFFFFF',
                     fontWeight: 800, fontSize: kitchenSent ? 12 : 14,
                     cursor: kitchenSent ? 'default' : bloqueadoPorCaja ? 'not-allowed' : 'pointer',
-                    boxShadow: (kitchenSent || bloqueadoPorCaja) ? 'none' : '0 4px 16px rgba(116,46,255,.35)',
+                    boxShadow: (kitchenSent || bloqueadoPorCaja) ? 'none' : '0 4px 16px rgba(91,122,153,.35)',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7,
                     letterSpacing: .3, opacity: kitchenSent ? 0.9 : 1,
                   }}
@@ -1858,44 +1734,19 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                   {kitchenSent ? <><Check size={14}/> Enviado a Cocina</> : bloqueadoPorCaja ? <><Lock size={14}/> Caja Cerrada</> : <><Flame size={14}/> Enviar a Cocina</>}
                 </button>
 
-                {/* Descuento / cupón — solo con el pedido ya en cocina */}
-                {kitchenSent && discount && (
-                  <div style={{ marginBottom: 8, padding: '7px 9px', borderRadius: 8, border: '1px solid var(--line2)', background: 'var(--ink3)' }}>
-                    {discount.descuento ? (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11 }}>
-                        <span style={{ flex: 1, minWidth: 0, color: '#2E8B57', fontWeight: 800, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {discount.descuento.label}: −S/{Number(discount.descuento.monto).toFixed(2)}
-                        </span>
-                        <button onClick={discount.quitar} disabled={discount.busy} style={{ fontSize: 10.5, padding: '3px 8px', borderRadius: 6, border: '1px solid var(--line2)', background: 'var(--ink2)', color: '#C0392B', cursor: 'pointer' }}>Quitar</button>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', gap: 5 }}>
-                        <input value={cuponInput} maxLength={20} placeholder="Cupón"
-                          onChange={e => setCuponInput(e.target.value.toUpperCase())}
-                          onKeyDown={e => { if (e.key === 'Enter') { discount.aplicarCupon(cuponInput); setCuponInput('') } }}
-                          style={{ flex: 1, minWidth: 0, background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 6, padding: '5px 8px', color: 'var(--snow)', fontSize: 11.5, outline: 'none' }} />
-                        <button onClick={() => { discount.aplicarCupon(cuponInput); setCuponInput('') }} disabled={discount.busy || !cuponInput.trim()}
-                          style={{ fontSize: 10.5, fontWeight: 800, padding: '4px 8px', borderRadius: 6, border: 'none', background: 'var(--amber)', color: '#fff', cursor: 'pointer' }}>Aplicar</button>
-                        <button onClick={discount.manual} disabled={discount.busy} title="Descuento manual con motivo"
-                          style={{ fontSize: 10.5, fontWeight: 800, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--line2)', background: 'var(--ink2)', color: 'var(--mist)', cursor: 'pointer' }}>%</button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
                 {/* Paso 2: Cobrar */}
                 <button
                   onClick={onPay}
                   style={{
                     width: '100%', padding: '12px', marginBottom: 6,
                     background: kitchenSent
-                      ? 'linear-gradient(135deg, var(--amber), var(--amber2))'
+                      ? '#8A6418'
                       : 'var(--ink3)',
                     border: kitchenSent ? 'none' : '1px solid var(--line2)',
                     borderRadius: 'var(--r2)',
                     color: kitchenSent ? '#FFFFFF' : 'var(--fog)',
                     fontWeight: 800, fontSize: 14, cursor: 'pointer',
-                    boxShadow: kitchenSent ? '0 4px 16px rgba(140,109,44,.2)' : 'none',
+                    boxShadow: kitchenSent ? '0 4px 16px rgba(154,111,31,.2)' : 'none',
                     opacity: kitchenSent ? 1 : 0.55,
                     letterSpacing: .3,
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
@@ -1912,6 +1763,18 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                     ↑ Envía a cocina primero para habilitar el cobro
                   </div>
                 )}
+
+                {kitchenSent && onReprintComanda && (
+                  <button onClick={onReprintComanda} style={{
+                    width: '100%', padding: '8px', marginBottom: 6,
+                    background: 'transparent', border: '1px dashed var(--line2)',
+                    borderRadius: 'var(--r2)', color: 'var(--mist)',
+                    fontWeight: 700, fontSize: 12, cursor: 'pointer',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                  }} title="Imprime de nuevo la comanda en este equipo (Bluetooth o ventana de impresión)">
+                    <Printer size={13}/> Reimprimir comanda
+                  </button>
+                )}
               </>
             ) : (
               /* Mesa a Mesa: "Enviar a Cocina" opcional + "Cobrar" */
@@ -1919,8 +1782,8 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                 {onSendToKitchen && (
                   <button onClick={onSendToKitchen} style={{
                     width: '100%', padding: '11px', marginBottom: 6,
-                    background: 'rgba(140,109,44,.12)',
-                    border: '1px solid rgba(140,109,44,.35)',
+                    background: 'rgba(154,111,31,.12)',
+                    border: '1px solid rgba(154,111,31,.35)',
                     borderRadius: 'var(--r2)',
                     color: 'var(--amber)', fontWeight: 800, fontSize: 13, cursor: 'pointer',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
@@ -1931,10 +1794,10 @@ function CartPanel({ cartItems, cartTotal, label, subLabel, subColor, onChangeQt
                 )}
                 <button onClick={onPay} style={{
                   width: '100%', padding: '12px', marginBottom: 6,
-                  background: 'linear-gradient(135deg, var(--amber), var(--amber2))',
+                  background: '#8A6418',
                   border: 'none', borderRadius: 'var(--r2)',
                   color: '#FFFFFF', fontWeight: 800, fontSize: 14, cursor: 'pointer',
-                  boxShadow: '0 4px 16px rgba(140,109,44,.2)',
+                  boxShadow: '0 4px 16px rgba(154,111,31,.2)',
                   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                 }}>
                   <CreditCard size={15}/> Cobrar S/{cartTotal.toFixed(2)}
@@ -2056,21 +1919,21 @@ function SettingsSection({ darkMode, onToggleDark }) {
 
         {sCard(<><Store size={13} style={{verticalAlign:-2,marginRight:5}}/>Datos del Negocio y Yape</>, <BusinessSettings />)}
 
+        {sCard(<><FileText size={13} style={{verticalAlign:-2,marginRight:5}}/>Facturación electrónica (SUNAT · Nubefact)</>, <FacturacionSettings />)}
+
         {sCard(<><QrCode size={13} style={{verticalAlign:-2,marginRight:5}}/>Carta Digital y QR</>, <DigitalMenuSettings />)}
 
         {sCard(<><UtensilsCrossed size={13} style={{verticalAlign:-2,marginRight:5}}/>Mesas del Local</>, <TablesSettings />)}
 
         {sCard(<><ChefHat size={13} style={{verticalAlign:-2,marginRight:5}}/>Perfiles de Meseros</>, <WaitersSettings />)}
 
-        {sCard(<><Lock size={13} style={{verticalAlign:-2,marginRight:5}}/>Acceso de Cocina</>, <KitchenAccessSettings />)}
+        {sCard(<><Printer size={13} style={{verticalAlign:-2,marginRight:5}}/>Comandas: pantalla de cocina o solo tiquetera</>, <ComandaModoSettings />)}
+
+        {sCard(<><KeyRound size={13} style={{verticalAlign:-2,marginRight:5}}/>Acceso de Cocina</>, <KitchenAccessSettings />)}
+
+        {sCard(<><Printer size={13} style={{verticalAlign:-2,marginRight:5}}/>Impresión por red (Wi-Fi / LAN)</>, <NetworkPrintSettings />)}
 
         {sCard(<><Bluetooth size={13} style={{verticalAlign:-2,marginRight:5}}/>Impresora Bluetooth</>, <PrinterSettings />)}
-
-        {sCard(<><Wifi size={13} style={{verticalAlign:-2,marginRight:5}}/>Impresoras de Red (Wi-Fi)</>, <NetworkPrintersSettings />)}
-
-        {sCard(<><Package size={13} style={{verticalAlign:-2,marginRight:5}}/>Envases Para Llevar</>, <EnvasesSettings />)}
-
-        {sCard(<><Users size={13} style={{verticalAlign:-2,marginRight:5}}/>Clientes y Fidelidad</>, <CrmSettings />)}
 
         {sCard(<><Printer size={13} style={{verticalAlign:-2,marginRight:5}}/>Impresión y Tickets</>, <>
           {sRow(
@@ -2078,7 +1941,7 @@ function SettingsSection({ darkMode, onToggleDark }) {
             'Imprime un ticket de prueba con los datos del negocio: por Bluetooth si la impresora está conectada, si no por la ventana de impresión.',
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               {printMsg && (
-                <span style={{ fontSize: 11, color: '#2E8B57', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                <span style={{ fontSize: 11, color: '#2E8556', fontWeight: 700, whiteSpace: 'nowrap' }}>
                   {printMsg}
                 </span>
               )}
@@ -2087,9 +1950,9 @@ function SettingsSection({ darkMode, onToggleDark }) {
                 style={{
                   display: 'flex', alignItems: 'center', gap: 6,
                   padding: '8px 16px', borderRadius: 20, cursor: 'pointer',
-                  background: 'var(--amber)', border: 'none',
-                  color: '#fff', fontSize: 12, fontWeight: 800,
-                  boxShadow: '0 2px 8px rgba(140,109,44,.3)',
+                  background: 'var(--brand-ink)', border: 'none',
+                  color: 'var(--on-brand)', fontSize: 12, fontWeight: 800,
+                  boxShadow: 'none',
                   transition: 'all .2s', whiteSpace: 'nowrap',
                 }}
               ><Printer size={13}/> Imprimir Prueba</button>
@@ -2107,7 +1970,7 @@ function SettingsSection({ darkMode, onToggleDark }) {
             chip('v2.0 Pro', 'var(--amber)')
           )}
           {sRow('Base de Datos', 'Supabase · PostgreSQL · Realtime activo',
-            chip('● Conectado', '#2E8B57')
+            chip('● Conectado', '#2E8556')
           )}
           {sRow('Zona Horaria', 'América/Lima (UTC−5) · Formato 24h',
             chip('PE / PEN', 'var(--fog)')
@@ -2148,10 +2011,8 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
   const [split,   setSplit]   = useState(false)       // "Dividir pago" activado
   const [legAmounts, setLegAmounts] = useState({})     // { efectivo: '30', yape: '20' }
   const [splitError, setSplitError] = useState('')
-  const yapeColor = '#742EFF'
   const { business } = useBusiness() // número/titular/QR de Yape — se editan en Ajustes
 
-  const isTakeaway = !mesa || mesa === 0
   const title = mesa ? `Cobrar Mesa ${mesa}` : `Cobrar · ${zone}`
 
   const efectivoLabel = externalType === 'delivery' ? <><Package size={14}/> Cobrar al entregar</>
@@ -2187,7 +2048,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
 
   return (
     <div onClick={onClose} style={{
-      position: 'fixed', inset: 0, background: 'rgba(31,29,27,.45)',
+      position: 'fixed', inset: 0, background: 'rgba(20,19,17,.45)',
       display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
       zIndex: 1000, backdropFilter: 'blur(4px)',
     }}>
@@ -2208,7 +2069,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
         </div>
 
         <div style={{
-          background: 'rgba(140,109,44,.06)', border: '1px solid rgba(140,109,44,.18)',
+          background: 'rgba(154,111,31,.06)', border: '1px solid rgba(154,111,31,.18)',
           borderRadius: 12, padding: '12px 16px', marginBottom: 20,
           display: 'flex', justifyContent: 'space-between', alignItems: 'center',
         }}>
@@ -2219,20 +2080,24 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
         </div>
 
         {!split && (
-          <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
-            {PAYMENT_METHODS.map(m => (
-              <div key={m.key} onClick={() => setMethod(m.key)} style={{
-                flex: '1 1 40%', padding: '14px 8px', borderRadius: 12, textAlign: 'center', cursor: 'pointer',
-                border: `2px solid ${method === m.key ? m.color : 'var(--line2)'}`,
-                background: method === m.key ? m.color + '18' : 'var(--ink3)',
-                transition: 'all .2s',
-              }}>
-                <div style={{ display: 'flex', justifyContent: 'center' }}><PayIcon method={m.key} size={38} /></div>
-                <div style={{ fontWeight: 800, fontSize: 12, marginTop: 6, color: method === m.key ? m.color : 'var(--snow)' }}>
-                  {m.label}
-                </div>
-              </div>
-            ))}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 14 }}>
+            {PAYMENT_METHODS.map(m => {
+              const sel = method === m.key
+              const MIcon = PAYMENT_ICON_SVG[m.key] || Banknote
+              return (
+                <button type="button" key={m.key} onClick={() => setMethod(m.key)} aria-pressed={sel} style={{
+                  minHeight: 58, padding: '10px 12px', borderRadius: 12, cursor: 'pointer',
+                  display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left',
+                  border: sel ? '2px solid var(--brand-ink)' : '1px solid var(--line2)',
+                  background: 'var(--ink2)', color: 'var(--snow)',
+                  fontSize: 14, fontWeight: sel ? 600 : 500, transition: 'border-color .15s',
+                }}>
+                  <MIcon size={28} strokeWidth={1.75} color="var(--snow)" />
+                  <span style={{ flex: 1 }}>{m.label}</span>
+                  {sel && <Check size={18} strokeWidth={2.4} aria-hidden="true" />}
+                </button>
+              )
+            })}
           </div>
         )}
 
@@ -2246,7 +2111,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
               width: '100%', padding: '9px 0', marginBottom: 16, borderRadius: 10,
               border: `1px solid ${split ? 'var(--amber)' : 'var(--line2)'}`,
-              background: split ? 'rgba(181,131,42,.10)' : 'transparent',
+              background: split ? 'rgba(183,121,31,.10)' : 'transparent',
               color: split ? 'var(--amber)' : 'var(--mist)', fontSize: 12, fontWeight: 700, cursor: 'pointer',
             }}
           >{split ? <><X size={14}/> Cancelar pago dividido</> : <><Split size={14}/> Dividir pago entre varios métodos</>}</button>
@@ -2257,12 +2122,13 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {PAYMENT_METHODS.map(m => (
                 <div key={m.key} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                  <span style={{ width: 90, fontSize: 12, fontWeight: 700, color: 'var(--snow)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <PayIcon method={m.key} size={20} /> {m.label}
+                  <span style={{ width: 104, fontSize: 13, fontWeight: 500, color: 'var(--snow)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {(() => { const MIcon = PAYMENT_ICON_SVG[m.key] || Banknote; return <MIcon size={22}/>; })()} {m.label}
                   </span>
                   <span style={{ color: 'var(--fog)', fontSize: 12 }}>S/</span>
                   <input
                     type="number" min="0" step="0.10" inputMode="decimal"
+                    aria-label={`Monto en ${m.label}`}
                     value={legAmounts[m.key] ?? ''}
                     onChange={e => { setLegAmounts(prev => ({ ...prev, [m.key]: e.target.value })); setSplitError('') }}
                     placeholder="0.00"
@@ -2277,8 +2143,8 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
             <div style={{
               display: 'flex', justifyContent: 'space-between', marginTop: 10, padding: '8px 12px',
               borderRadius: 8, fontSize: 12, fontWeight: 700,
-              background: splitCheck.ok ? 'rgba(46,139,87,.10)' : 'var(--ink3)',
-              color: splitCheck.ok ? '#2E8B57' : 'var(--mist)',
+              background: splitCheck.ok ? 'rgba(46,133,86,.10)' : 'var(--ink3)',
+              color: splitCheck.ok ? '#2E8556' : 'var(--mist)',
             }}>
               <span>Suma: S/ {splitSum.toFixed(2)}</span>
               <span>Total: S/ {total.toFixed(2)}</span>
@@ -2291,7 +2157,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
 
         {!split && method === 'yape' && (
           <div className="anim-scale-in" style={{
-            background: 'rgba(116,46,255,.08)', border: '1px solid rgba(116,46,255,.3)',
+            background: 'rgba(91,122,153,.08)', border: '1px solid rgba(91,122,153,.3)',
             borderRadius: 12, padding: 14, marginBottom: 16, textAlign: 'center',
           }}>
             {business.yapeQrUrl ? (
@@ -2299,7 +2165,7 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
               <div style={{
                 width: 200, height: 200, maxWidth: '100%', margin: '0 auto 10px', background: '#fff',
                 borderRadius: 10, padding: 8, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                boxShadow: '0 4px 20px rgba(116,46,255,.2)',
+                boxShadow: '0 4px 20px rgba(91,122,153,.2)',
               }}>
                 <img
                   src={business.yapeQrUrl} alt="QR de Yape" onError={handleImgError}
@@ -2310,38 +2176,41 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
             <div style={{
               width: 140, height: 140, margin: '0 auto 10px', background: '#fff',
               borderRadius: 10, padding: 8, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              boxShadow: '0 4px 20px rgba(116,46,255,.2)',
+              boxShadow: '0 4px 20px rgba(91,122,153,.2)',
             }}>
               <svg viewBox="0 0 100 100" width="124" height="124" xmlns="http://www.w3.org/2000/svg">
                 <rect width="100" height="100" fill="white"/>
-                <rect x="5"  y="5"  width="35" height="35" rx="3" fill="none" stroke="#742EFF" strokeWidth="4"/>
-                <rect x="13" y="13" width="19" height="19" rx="1" fill="#742EFF"/>
-                <rect x="60" y="5"  width="35" height="35" rx="3" fill="none" stroke="#742EFF" strokeWidth="4"/>
-                <rect x="68" y="13" width="19" height="19" rx="1" fill="#742EFF"/>
-                <rect x="5"  y="60" width="35" height="35" rx="3" fill="none" stroke="#742EFF" strokeWidth="4"/>
-                <rect x="13" y="68" width="19" height="19" rx="1" fill="#742EFF"/>
-                <rect x="60" y="60" width="8" height="8" fill="#742EFF"/>
-                <rect x="72" y="60" width="8" height="8" fill="#742EFF"/>
-                <rect x="84" y="60" width="8" height="8" fill="#742EFF"/>
-                <rect x="60" y="72" width="8" height="8" fill="#742EFF"/>
-                <rect x="84" y="72" width="8" height="8" fill="#742EFF"/>
-                <rect x="60" y="84" width="8" height="8" fill="#742EFF"/>
-                <rect x="72" y="84" width="8" height="8" fill="#742EFF"/>
-                <rect x="84" y="84" width="8" height="8" fill="#742EFF"/>
-                <rect x="44" y="5"  width="8" height="8" fill="#742EFF"/>
-                <rect x="44" y="17" width="8" height="8" fill="#742EFF"/>
-                <rect x="44" y="29" width="8" height="8" fill="#742EFF"/>
-                <rect x="5"  y="44" width="8" height="8" fill="#742EFF"/>
-                <rect x="17" y="44" width="8" height="8" fill="#742EFF"/>
-                <rect x="29" y="44" width="8" height="8" fill="#742EFF"/>
-                <rect x="44" y="44" width="8" height="8" fill="#742EFF"/>
-                <rect x="56" y="44" width="8" height="8" fill="#742EFF"/>
+                <rect x="5"  y="5"  width="35" height="35" rx="3" fill="none" stroke="#7C3AED" strokeWidth="4"/>
+                <rect x="13" y="13" width="19" height="19" rx="1" fill="#7C3AED"/>
+                <rect x="60" y="5"  width="35" height="35" rx="3" fill="none" stroke="#7C3AED" strokeWidth="4"/>
+                <rect x="68" y="13" width="19" height="19" rx="1" fill="#7C3AED"/>
+                <rect x="5"  y="60" width="35" height="35" rx="3" fill="none" stroke="#7C3AED" strokeWidth="4"/>
+                <rect x="13" y="68" width="19" height="19" rx="1" fill="#7C3AED"/>
+                <rect x="60" y="60" width="8" height="8" fill="#7C3AED"/>
+                <rect x="72" y="60" width="8" height="8" fill="#7C3AED"/>
+                <rect x="84" y="60" width="8" height="8" fill="#7C3AED"/>
+                <rect x="60" y="72" width="8" height="8" fill="#7C3AED"/>
+                <rect x="84" y="72" width="8" height="8" fill="#7C3AED"/>
+                <rect x="60" y="84" width="8" height="8" fill="#7C3AED"/>
+                <rect x="72" y="84" width="8" height="8" fill="#7C3AED"/>
+                <rect x="84" y="84" width="8" height="8" fill="#7C3AED"/>
+                <rect x="44" y="5"  width="8" height="8" fill="#7C3AED"/>
+                <rect x="44" y="17" width="8" height="8" fill="#7C3AED"/>
+                <rect x="44" y="29" width="8" height="8" fill="#7C3AED"/>
+                <rect x="5"  y="44" width="8" height="8" fill="#7C3AED"/>
+                <rect x="17" y="44" width="8" height="8" fill="#7C3AED"/>
+                <rect x="29" y="44" width="8" height="8" fill="#7C3AED"/>
+                <rect x="44" y="44" width="8" height="8" fill="#7C3AED"/>
+                <rect x="56" y="44" width="8" height="8" fill="#7C3AED"/>
               </svg>
             </div>
             )}
+            <div style={{ fontSize: 13, color: 'var(--mist)', marginBottom: 4, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+              <img className="pay-icon brand" src="/img/pagos/yape.png" alt="" width={18} height={18} /> Escanea con Yape
+            </div>
             {business.yapeNumero && (
-              <div style={{ fontFamily: 'var(--mono)', fontSize: 20, color: yapeColor, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
-                <PayIcon method="yape" size={24} /> {business.yapeNumero}
+              <div style={{ fontSize: 20, color: 'var(--snow)', fontWeight: 600, letterSpacing: '0.04em', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+                {business.yapeNumero}
               </div>
             )}
             {business.yapeTitular && (
@@ -2360,16 +2229,12 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
             onClick={confirm}
             disabled={loading || (split && !splitCheck.ok)}
             style={{
-              width: '100%', padding: 13, border: 'none', borderRadius: 12,
+              width: '100%', minHeight: 50, padding: 13, border: 'none', borderRadius: 12,
               cursor: (loading || (split && !splitCheck.ok)) ? 'not-allowed' : 'pointer',
-              fontWeight: 800, fontSize: 14, marginBottom: 10,
+              fontWeight: 600, fontSize: 15, marginBottom: 10,
               opacity: loading ? .7 : (split && !splitCheck.ok) ? .5 : 1,
-              background: split
-                ? 'linear-gradient(135deg, #B5832A, #94681F)'
-                : method === 'yape'
-                  ? `linear-gradient(135deg, ${yapeColor}, #5E22C9)`
-                  : 'linear-gradient(135deg, #2E8B57, #247349)',
-              color: '#fff',
+              background: 'var(--brand-ink)',
+              color: 'var(--on-brand)',
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7,
             }}
           >
@@ -2418,8 +2283,8 @@ function DashboardOverview({ orders, pending, inProgress, ready, todaySales, tot
         <button
           onClick={() => { printDailyReport(todaySales).catch(() => {}) }}
           style={{
-            padding: '8px 16px', borderRadius: 20, border: '1px solid rgba(140,109,44,.3)',
-            background: 'rgba(140,109,44,.08)', color: 'var(--amber)',
+            padding: '8px 16px', borderRadius: 20, border: '1px solid rgba(154,111,31,.3)',
+            background: 'rgba(154,111,31,.08)', color: 'var(--amber)',
             fontWeight: 700, fontSize: 11, cursor: 'pointer', transition: 'all .15s',
             display: 'inline-flex', alignItems: 'center', gap: 5,
           }}
@@ -2430,20 +2295,20 @@ function DashboardOverview({ orders, pending, inProgress, ready, todaySales, tot
       <div className="dash-stat-grid">
         <StatCard icon={Banknote}       label="Ventas hoy"     value={formatPEN(totalRevenue)} color="var(--amber)" />
         <StatCard icon={ClipboardList}  label="Pedidos"         value={orders.length}          color="var(--mist)"  />
-        <StatCard icon={Bell}          label="Pendientes"      value={pending.length}         color="#B5832A"      pulse={pending.length > 0} />
-        <StatCard icon={ChefHat}       label="En preparación"  value={inProgress.length}      color="#C8612A"      pulse={inProgress.length > 0} />
-        <StatCard icon={CheckCircle2}  label="Listos"           value={ready.length}           color="#8C6D2C"      />
+        <StatCard icon={Bell}          label="Pendientes"      value={pending.length}         color="#B7791F"      pulse={pending.length > 0} />
+        <StatCard icon={ChefHat}       label="En preparación"  value={inProgress.length}      color="#B5651D"      pulse={inProgress.length > 0} />
+        <StatCard icon={CheckCircle2}  label="Listos"           value={ready.length}           color="#9A6F1F"      />
         <StatCard icon={UtensilsCrossed} label="Mesas ocupadas"  value={`${occupied.length}/${tables.length}`} color="#C0392B"     />
-        <StatCard icon={Armchair}      label="Mesas libres"    value={available.length}       color="#2E8B57"      />
+        <StatCard icon={Armchair}      label="Mesas libres"    value={available.length}       color="#2E8556"      />
         <StatCard icon={AlertTriangle} label="Stock agotado"  value={unavailable.length}     color="#C0392B"      pulse={unavailable.length > 0} />
         <StatCard icon={Receipt}       label="Egresos hoy"     value={formatPEN(egresosHoy)}  color="#C0392B"      />
-        <StatCard icon={Calculator}    label="Neto del día"    value={formatPEN(netoHoy)}     color={netoHoy >= 0 ? '#2E8B57' : '#C0392B'} />
+        <StatCard icon={Calculator}    label="Neto del día"    value={formatPEN(netoHoy)}     color={netoHoy >= 0 ? '#2E8556' : '#C0392B'} />
       </div>
 
       <div className="dash-two-col">
         {/* Actividad reciente */}
         <div>
-          <h2 style={{ fontSize: 17, fontWeight: 600, color: 'var(--snow)', marginBottom: 10 }}>
+          <h2 style={{ fontSize: 15, fontWeight: 600, color: 'var(--snow)', marginBottom: 10 }}>
             Actividad reciente
           </h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -2451,13 +2316,13 @@ function DashboardOverview({ orders, pending, inProgress, ready, todaySales, tot
               ? <p style={{ color: 'var(--fog)', fontSize: 13 }}>No hay actividad aún</p>
               : recentOrders.map(order => {
                 let info = {}
-                try { info = JSON.parse(order.notes || '{}') } catch (_) {}
+                try { info = JSON.parse(order.notes || '{}') } catch (_) { /* notas sin JSON */ }
                 const isExternal = ['Para Llevar', 'Delivery', 'Recojo en Local'].includes(order.zone)
                 return (
                   <div key={order.id} className="dash-order-row">
                     <div style={{
                       background: 'var(--ink3)', borderRadius: 6, padding: '2px 7px',
-                      fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--gold-text)', fontWeight: 700,
+                      fontFamily: 'var(--mono)', fontSize: 11, color: 'var(--amber)', fontWeight: 700,
                       whiteSpace: 'nowrap', display: 'flex', alignItems: 'center',
                     }}>
                       {isExternal
@@ -2465,15 +2330,15 @@ function DashboardOverview({ orders, pending, inProgress, ready, todaySales, tot
                         : `M${order.table_number || order.tableNumber}`}
                     </div>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: 13, color: 'var(--snow)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <div style={{ fontSize: 11, color: 'var(--snow)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                         {info.customerName ? `${info.customerName} · ` : ''}
                         {(order.items || []).map(i => `${i.quantity || i.qty}× ${i.name}`).join(', ')}
                       </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--mist)', marginTop: 2 }}>
+                      <div style={{ fontSize: 10, color: 'var(--mist)', marginTop: 1 }}>
                         {order.waiterName || order.waiter_name || order.zone} · {formatPEN(order.total)}
                       </div>
                     </div>
-                    <StatusBadge status={order.status} />
+                    <StatusBadge status={order.status} order={order} />
                   </div>
                 )
               })
@@ -2483,12 +2348,12 @@ function DashboardOverview({ orders, pending, inProgress, ready, todaySales, tot
 
         {/* Mesas en tiempo real */}
         <div>
-          <h2 style={{ fontSize: 17, fontWeight: 600, color: 'var(--snow)', marginBottom: 6 }}>
+          <h2 style={{ fontSize: 15, fontWeight: 600, color: 'var(--snow)', marginBottom: 6 }}>
             Mesas en tiempo real
           </h2>
           <div style={{ display: 'flex', gap: 10, marginBottom: 8 }}>
-            <span style={{ fontSize: 13, color: '#2E8B57', fontWeight: 600 }}>{available.length} libres</span>
-            <span style={{ fontSize: 13, color: '#C0392B', fontWeight: 600 }}>{occupied.length} ocupadas</span>
+            <span style={{ fontSize: 11, color: '#2E8556', fontWeight: 700 }}>{available.length} libres</span>
+            <span style={{ fontSize: 11, color: '#C0392B', fontWeight: 700 }}>{occupied.length} ocupadas</span>
           </div>
           <div style={{ maxHeight: 380, overflowY: 'auto' }}>
             <TableGrid tables={tables} selected={null} onSelect={null} />
@@ -2501,31 +2366,292 @@ function DashboardOverview({ orders, pending, inProgress, ready, todaySales, tot
 
 function StatCard({ icon: Icon, label, value, color = 'var(--amber)', pulse }) {
   return (
-    <div style={{ background: 'var(--ink2)', border: '1px solid var(--line)', borderRadius: 'var(--r)', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 5 }}>
+    // containerType: el tamaño del monto se ajusta al ancho real de la tarjeta
+    // (15cqi) — así "S/ 2024.50" cabe aunque las 10 tarjetas vayan en una fila.
+    <div style={{ background: 'var(--ink2)', border: '1px solid var(--line)', borderRadius: 'var(--r)', padding: '14px 14px', display: 'flex', flexDirection: 'column', gap: 5, containerType: 'inline-size', minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <Icon size={18} color={color} strokeWidth={1.75}/>
         {pulse && <span className="anim-blink" style={{ width: 7, height: 7, borderRadius: '50%', background: color }} />}
       </div>
-      <div style={{ fontSize: 21, fontWeight: 600, color: 'var(--snow)', lineHeight: 1.1, letterSpacing: '-0.01em' }}>{value}</div>
-      <div style={{ fontSize: 13, color: 'var(--mist)' }}>{label}</div>
+      <div title={String(value)} style={{ fontSize: 'clamp(15px, 15cqi, 24px)', fontWeight: 600, letterSpacing: '-0.02em', color: 'var(--snow)', lineHeight: 1.15, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{value}</div>
+      <div style={{ fontSize: 12, color: 'var(--mist)', fontWeight: 500 }}>{label}</div>
     </div>
   )
 }
 
-function StatusBadge({ status }) {
+// Método de pago de un pedido YA COBRADO → 'efectivo' | 'yape' | 'plin' |
+// 'tarjeta' | 'mixto' | null. Primero payment_method (dato real); si falta,
+// se deduce del texto del estado ("Pagado - Yape"). Solo lectura: no cambia nada.
+const PAY_LABELS = { efectivo: 'Efectivo', yape: 'Yape', plin: 'Plin', tarjeta: 'Tarjeta', mixto: 'Mixto' }
+function paidMethodOf(order) {
+  if (!order) return null
+  const st = String(order.status || '')
+  if (!(st.startsWith('Pagado') || st === 'paid')) return null
+  const pm = String(order.payment_method || order.paymentMethod || '').toLowerCase()
+  if (PAY_LABELS[pm]) return pm
+  const fromStatus = st.toLowerCase().replace('pagado - ', '').trim()
+  return PAY_LABELS[fromStatus] ? fromStatus : null
+}
+
+function StatusBadge({ status, order }) {
+  // Pedido cobrado → ícono real del método (y de cada método si fue dividido)
+  const paid = paidMethodOf(order || { status })
+  if (paid) {
+    const legs = paid === 'mixto' && Array.isArray(order?.payment_breakdown)
+      ? [...new Set(order.payment_breakdown.map(l => String(l?.metodo || '').toLowerCase()).filter(k => PAYMENT_ICON_SVG[k]))]
+      : [paid]
+    const label = PAY_LABELS[paid]
+    return (
+      <div title={`Pagado con ${label}`} aria-label={`Pagado con ${label}`} style={{
+        display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0,
+        padding: '3px 9px 3px 4px', borderRadius: 999,
+        background: 'var(--ink3)', border: '1px solid var(--line)',
+        fontSize: 12, fontWeight: 600, color: 'var(--snow)', whiteSpace: 'nowrap',
+      }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center' }}>
+          {legs.map((k, i) => {
+            const Icon = PAYMENT_ICON_SVG[k] || Banknote
+            return <Icon key={k} size={20} color="var(--snow)" style={i ? { marginLeft: -5 } : undefined} />
+          })}
+        </span>
+        {label}
+      </div>
+    )
+  }
+
   const map = {
-    pending:           { c: '#B5832A', l: 'PEND'    },
-    in_progress:       { c: '#C8612A', l: 'COCINA'  },
-    ready:             { c: '#8C6D2C', l: 'LISTO'   },
-    served:            { c: '#742EFF', l: 'SERV'    },
-    paid:              { c: '#2E8B57', l: 'PAGADO'  },
-    'Pagado - Efectivo': { c: '#2E8B57', l: 'EFECT' },
-    'Pagado - Yape':     { c: '#742EFF', l: 'YAPE'  },
+    pending:           { c: '#B7791F', l: 'PEND'    },
+    in_progress:       { c: '#B5651D', l: 'COCINA'  },
+    ready:             { c: '#9A6F1F', l: 'LISTO'   },
+    served:            { c: '#5B7A99', l: 'SERV'    },
+    paid:              { c: '#2E8556', l: 'PAGADO'  },
+    'Pagado - Efectivo': { c: '#2E8556', l: 'EFECT' },
+    'Pagado - Yape':     { c: '#7C3AED', l: 'YAPE'  },
   }
   const m = map[status] || { c: 'var(--mist)', l: (status || '—').substring(0, 6).toUpperCase() }
   return (
-    <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: .5, padding: '3px 7px', borderRadius: 12, background: m.c + '25', color: m.c, whiteSpace: 'nowrap' }}>
+    <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: .5, padding: '3px 7px', borderRadius: 12, background: m.c.startsWith('#') ? m.c + '25' : 'var(--ink3)', color: m.c, whiteSpace: 'nowrap' }}>
       {m.l}
+    </div>
+  )
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// TECLADO VIRTUAL — On-Screen Keyboard · Estilo Windows
+// ═══════════════════════════════════════════════════════════════════════════════
+function VirtualKeyboard({ onClose }) {
+  const [shifted,    setShifted]    = useState(false)
+  const [caps,       setCaps]       = useState(false)
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 })
+  const drag = useRef({ on: false, sx: 0, sy: 0, ox: 0, oy: 0 })
+
+  // XOR: mayúsculas cuando Shift O CapsLock está activo, no ambos
+  const upper = shifted !== caps
+
+  // ── Definición de filas ──────────────────────────────────────────────────────
+  // ch: [minúscula, mayúscula]  |  id: tecla especial  |  w: factor flex-grow
+  const ROWS = [
+    [
+      { ch:['`','~'] }, { ch:['1','!'] }, { ch:['2','@'] }, { ch:['3','#'] },
+      { ch:['4','$'] }, { ch:['5','%'] }, { ch:['6','^'] }, { ch:['7','&'] },
+      { ch:['8','*'] }, { ch:['9','('] }, { ch:['0',')'] }, { ch:['-','_'] },
+      { ch:['=','+'] }, { id:'BS',    lbl:'⌫ Retroceso', w:2.2 },
+    ],
+    [
+      { id:'TAB',   lbl:'⇥ Tab',      w:1.6 },
+      ...['q','w','e','r','t','y','u','i','o','p'].map(c => ({ ch:[c,c.toUpperCase()] })),
+      { ch:['[','{'] }, { ch:[']','}'] }, { ch:['\\','|'] },
+    ],
+    [
+      { id:'CAPS',  lbl:'⇪ Blog.M',   w:1.9 },
+      ...['a','s','d','f','g','h','j','k','l'].map(c => ({ ch:[c,c.toUpperCase()] })),
+      { ch:[';',':'] }, { ch:["'",'"'] },
+      { id:'ENTER', lbl:'↵ Enter',    w:2.4 },
+    ],
+    [
+      { id:'SHL',   lbl:'⇧ Mayús',    w:2.6 },
+      ...['z','x','c','v','b','n','m'].map(c => ({ ch:[c,c.toUpperCase()] })),
+      { ch:[',','<'] }, { ch:['.','>'] }, { ch:['/','?'] },
+      { id:'SHR',   lbl:'⇧',          w:2.6 },
+    ],
+    [
+      { id:'CTL',   lbl:'Ctrl',        w:1.3 },
+      { id:'ALT',   lbl:'Alt',         w:1.3 },
+      { id:'SPC',   lbl:'',            w:7.5 },
+      { id:'ALR',   lbl:'Alt',         w:1.3 },
+      { id:'ARR_L', lbl:'◀',           w:1.1 },
+      { id:'ARR_R', lbl:'▶',           w:1.1 },
+      { id:'CTR',   lbl:'Ctrl',        w:1.3 },
+    ],
+  ]
+
+  // ── Lógica de teclas ─────────────────────────────────────────────────────────
+  function pressKey(k) {
+    const { id } = k
+    if (id === 'BS') {
+      document.execCommand('delete', false)
+    } else if (id === 'SPC') {
+      document.execCommand('insertText', false, ' ')
+    } else if (id === 'TAB') {
+      document.execCommand('insertText', false, '\t')
+    } else if (id === 'ENTER') {
+      const el = document.activeElement
+      if (el?.tagName === 'TEXTAREA') document.execCommand('insertText', false, '\n')
+      else el?.form?.requestSubmit?.()
+    } else if (id === 'SHL' || id === 'SHR') {
+      setShifted(p => !p)
+    } else if (id === 'CAPS') {
+      setCaps(p => !p)
+      setShifted(false)
+    } else if (id === 'ARR_L') {
+      const el = document.activeElement
+      if (el?.selectionStart != null) { const s = el.selectionStart; el.setSelectionRange(Math.max(0,s-1), Math.max(0,s-1)) }
+    } else if (id === 'ARR_R') {
+      const el = document.activeElement
+      if (el?.selectionStart != null) { const s = el.selectionStart; el.setSelectionRange(s+1, s+1) }
+    } else if (k.ch) {
+      document.execCommand('insertText', false, upper ? k.ch[1] : k.ch[0])
+      if (shifted) setShifted(false)
+    }
+  }
+
+  // ── Arrastre ─────────────────────────────────────────────────────────────────
+  function onDragStart(e) {
+    if (e.button !== 0) return
+    e.preventDefault()
+    drag.current = { on:true, sx:e.clientX, sy:e.clientY, ox:dragOffset.x, oy:dragOffset.y }
+  }
+  useEffect(() => {
+    const mv = e => {
+      if (!drag.current.on) return
+      setDragOffset({
+        x: drag.current.ox + (e.clientX - drag.current.sx),
+        y: Math.min(0, drag.current.oy + (e.clientY - drag.current.sy)),
+      })
+    }
+    const up = () => { drag.current.on = false }
+    window.addEventListener('mousemove', mv)
+    window.addEventListener('mouseup',   up)
+    return () => { window.removeEventListener('mousemove', mv); window.removeEventListener('mouseup', up) }
+  }, [])
+
+  const isShiftActive = shifted
+  const isCapsActive  = caps
+
+  return (
+    <div className="admin-vkb" style={{
+      position: 'fixed', bottom: 0, right: 0, zIndex: 9999,
+      transform: `translate(${dragOffset.x}px, ${dragOffset.y}px)`,
+      background: 'rgba(15,15,20,0.97)',
+      backdropFilter: 'blur(18px)',
+      borderTop: '1px solid rgba(255,255,255,.1)',
+      boxShadow: '0 -10px 50px rgba(0,0,0,.7)',
+      fontFamily: "'Segoe UI','SF Pro Display',system-ui,sans-serif",
+    }}>
+
+      {/* ── CSS local: hover/active son imposibles de lograr bien con inline styles ── */}
+      <style>{`
+        .osk-key {
+          height: 50px; min-width: 0; box-sizing: border-box;
+          border-radius: 7px;
+          border: 1px solid rgba(255,255,255,.08);
+          border-bottom: 3px solid rgba(0,0,0,.6);
+          background: #2d2d34;
+          color: #dcdce8;
+          font-family: 'Segoe UI','SF Pro Display',system-ui,sans-serif;
+          font-size: 16px; font-weight: 400;
+          cursor: pointer;
+          user-select: none; -webkit-user-select: none;
+          touch-action: manipulation;
+          display: flex; align-items: center; justify-content: center;
+          white-space: nowrap; overflow: hidden;
+          outline: none;
+          transition: background .07s, border-color .07s, transform .05s, color .07s;
+          -webkit-tap-highlight-color: transparent;
+        }
+        .osk-key:hover  { background: #3a3a42; border-color: rgba(255,255,255,.14); }
+        .osk-key:active { background: #1c1c23; transform: translateY(2px) !important; border-bottom-width: 1px; }
+
+        .osk-sp {
+          background: #202028;
+          font-size: 12px; font-weight: 600;
+          color: #9494a8; letter-spacing: .4px;
+        }
+        .osk-sp:hover  { background: #28282f; }
+        .osk-sp:active { background: #13131a; }
+
+        .osk-lit {
+          background: rgba(0,120,212,.22) !important;
+          color: #5bc4ff !important;
+          border-color: rgba(0,120,212,.5) !important;
+          border-bottom-color: rgba(0,70,150,.7) !important;
+        }
+        .osk-lit:hover  { background: rgba(0,120,212,.36) !important; }
+        .osk-lit:active { background: rgba(0,120,212,.14) !important; }
+
+        .osk-drag { cursor: grab; }
+        .osk-drag:active { cursor: grabbing; }
+      `}</style>
+
+      {/* ── Barra de arrastre ────────────────────────────────────────────────── */}
+      <div
+        className="osk-drag"
+        onMouseDown={onDragStart}
+        style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          padding: '8px 14px 7px',
+          borderBottom: '1px solid rgba(255,255,255,.06)',
+        }}
+      >
+        <span style={{ fontSize: 10, color: 'rgba(255,255,255,.25)', letterSpacing: 2, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <Keyboard size={12}/> TECLADO EN PANTALLA · RESTAURANTE POS
+        </span>
+        <div style={{ display:'flex', alignItems:'center', gap: 10 }}>
+          <span style={{ fontSize: 9, color:'rgba(255,255,255,.18)', letterSpacing: 1 }}>
+            {isCapsActive ? '⇪ CAPS' : ''}{isShiftActive ? '⇧ SHIFT' : ''}
+          </span>
+          <button
+            onMouseDown={e => { e.stopPropagation(); onClose() }}
+            style={{
+              background:'transparent', border:'none', color:'rgba(255,255,255,.3)',
+              cursor:'pointer', padding:'2px 7px', borderRadius:5,
+              lineHeight:1, transition:'color .12s, background .12s', fontFamily:'inherit',
+              display:'flex', alignItems:'center',
+            }}
+            onMouseEnter={e => { e.currentTarget.style.color='#fff'; e.currentTarget.style.background='rgba(255,50,50,.25)' }}
+            onMouseLeave={e => { e.currentTarget.style.color='rgba(255,255,255,.3)'; e.currentTarget.style.background='transparent' }}
+          ><X size={14}/></button>
+        </div>
+      </div>
+
+      {/* ── Filas de teclas ──────────────────────────────────────────────────── */}
+      <div style={{ padding:'9px 10px 14px', display:'flex', flexDirection:'column', gap:5 }}>
+        {ROWS.map((row, ri) => (
+          <div key={ri} style={{ display:'flex', gap:4 }}>
+            {row.map((k, ki) => {
+              const isShiftKey  = k.id === 'SHL' || k.id === 'SHR'
+              const isCapsKey   = k.id === 'CAPS'
+              const isSpecial   = !!k.id
+              const isModLit    = (isShiftKey && isShiftActive) || (isCapsKey && isCapsActive)
+              const label       = k.ch ? (upper ? k.ch[1] : k.ch[0]) : k.lbl
+
+              return (
+                <button
+                  key={ki}
+                  className={[
+                    'osk-key',
+                    isSpecial ? 'osk-sp' : '',
+                    isModLit  ? 'osk-lit' : '',
+                  ].join(' ')}
+                  style={{ flex: k.w || 1 }}
+                  onMouseDown={e => { e.preventDefault(); pressKey(k) }}
+                  onTouchStart={e => { e.preventDefault(); pressKey(k) }}
+                >{label}</button>
+              )
+            })}
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

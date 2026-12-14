@@ -55,7 +55,7 @@ function mergeTables(data, prev = []) {
     const base = prevBy.get(n) || def
     const m = dataBy.get(n)
     return m
-      ? { ...base, zone: m.zone || base.zone, status: m.status, waiterName: m.waiterName || null, waiterColor: m.waiterColor || null }
+      ? { ...base, zone: m.zone || base.zone, status: m.status, waiterName: m.waiterName || null, waiterColor: m.waiterColor || null, unidaA: m.unidaA ?? null }
       : base
   })
 }
@@ -158,6 +158,8 @@ export function TablesProvider({ children }) {
             waiterId:       isLibre ? null : t.waiterId,
             currentOrderId: isLibre ? null : t.currentOrderId,
             openedAt:       isLibre ? null : t.openedAt,
+            // Mesa unida a otra (migracion-mejoras-local.sql); sin la columna: null
+            unidaA:         isLibre ? null : (payload.new.unida_a ?? null),
           }
           IDB.saveTable(newT).catch(() => {})
           return newT
@@ -272,8 +274,8 @@ export function useTables() {
 
 // ─── Colores de estado — Light Mode Enterprise ───────────────────────────────
 export const TABLE_STATUS_COLORS = {
-  available: { bg: 'var(--ink2)',          border: 'var(--line)',           text: '#2E8B57', icon: '✓' },
+  available: { bg: 'var(--ink2)',          border: 'var(--line)',          text: '#2E8556', icon: '✓' },
   occupied:  { bg: 'rgba(192,57,43,.08)', border: 'rgba(192,57,43,.25)',  text: '#C0392B', icon: '●' },
-  reserved:  { bg: 'rgba(140,109,44,.08)', border: 'rgba(140,109,44,.25)',  text: '#8C6D2C', icon: '◎' },
-  cleaning:  { bg: 'rgba(181,131,42,.08)', border: 'rgba(181,131,42,.25)',  text: '#B5832A', icon: '○' },
+  reserved:  { bg: 'rgba(154,111,31,.08)', border: 'rgba(154,111,31,.25)',  text: '#9A6F1F', icon: '◎' },
+  cleaning:  { bg: 'rgba(183,121,31,.08)', border: 'rgba(183,121,31,.25)',  text: '#B7791F', icon: '○' },
 }

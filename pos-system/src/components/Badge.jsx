@@ -1,19 +1,20 @@
 const PRESET = {
-  pending:     { label: 'Pendiente',    bg: 'rgba(181,131,42,.10)',   color: '#7A561A', dot: '#B5832A'  },
-  in_progress: { label: 'Preparando',   bg: 'rgba(200,97,42,.10)',   color: '#9A3412', dot: '#C8612A'  },
-  ready:       { label: 'Listo',        bg: 'rgba(46,139,87,.10)',   color: '#1E5C3A', dot: '#2E8B57'  },
-  served:      { label: 'Servido',      bg: 'rgba(116,46,255,.10)',  color: '#4C1D95', dot: '#742EFF'  },
-  paid:        { label: 'Pagado',       bg: 'rgba(46,139,87,.10)',   color: '#1E5C3A', dot: '#2E8B57'  },
-  available:   { label: 'Disponible',   bg: 'rgba(46,139,87,.10)',   color: '#1E5C3A', dot: '#2E8B57'  },
-  occupied:    { label: 'Ocupada',      bg: 'rgba(192,57,43,.10)',   color: '#7F1D1D', dot: '#C0392B'  },
-  reserved:    { label: 'Reservada',    bg: 'rgba(140,109,44,.10)',   color: '#5E4A1C', dot: '#8C6D2C'  },
-  cleaning:    { label: 'Por Limpiar',  bg: 'rgba(181,131,42,.10)',   color: '#7A561A', dot: '#B5832A'  },
+  pending:     { label: 'Pendiente',    bg: 'rgba(183,121,31,.10)',   color: 'var(--st-warn)', dot: '#B7791F'  },
+  in_progress: { label: 'Preparando',   bg: 'rgba(181,101,29,.10)',   color: 'var(--st-warn)', dot: '#B5651D'  },
+  ready:       { label: 'Listo',        bg: 'rgba(46,133,86,.10)',   color: 'var(--st-ok)', dot: '#2E8556'  },
+  served:      { label: 'Servido',      bg: 'rgba(91,122,153,.10)',  color: 'var(--st-info)', dot: '#5B7A99'  },
+  paid:        { label: 'Pagado',       bg: 'rgba(46,133,86,.10)',   color: 'var(--st-ok)', dot: '#2E8556'  },
+  anulado:     { label: 'Anulado',      bg: 'rgba(107,101,92,.12)', color: 'var(--st-mute)', dot: '#A8A196'  },
+  available:   { label: 'Disponible',   bg: 'rgba(46,133,86,.10)',   color: 'var(--st-ok)', dot: '#2E8556'  },
+  occupied:    { label: 'Ocupada',      bg: 'rgba(192,57,43,.10)',   color: 'var(--st-err)', dot: '#C0392B'  },
+  reserved:    { label: 'Reservada',    bg: 'rgba(154,111,31,.10)',   color: 'var(--st-accent)', dot: '#9A6F1F'  },
+  cleaning:    { label: 'Por Limpiar',  bg: 'rgba(183,121,31,.10)',   color: 'var(--st-warn)', dot: '#B7791F'  },
 }
 
 export default function Badge({ status, label, color, bg, pulse, small }) {
   const p = PRESET[status] || {}
   const text  = label  || p.label  || status
-  const bg_   = bg     || p.bg     || 'rgba(120,113,108,.10)'
+  const bg_   = bg     || p.bg     || 'rgba(107,101,92,.10)'
   const color_= color  || p.color  || 'var(--mist)'
   const dot   = p.dot  || color_
 

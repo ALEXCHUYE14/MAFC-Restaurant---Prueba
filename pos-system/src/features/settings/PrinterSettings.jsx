@@ -21,9 +21,9 @@ import { AlertTriangle, Bluetooth } from 'lucide-react'
 
 const STATUS_UI = {
   idle:         { color: 'var(--fog)', label: 'Sin impresora' },
-  searching:    { color: '#B5832A',    label: 'Conectando…' },
-  connected:    { color: '#2E8B57',    label: '● Conectada' },
-  disconnected: { color: '#B5832A',    label: 'Desconectada' },
+  searching:    { color: '#B7791F',    label: 'Conectando…' },
+  connected:    { color: '#2E8556',    label: '● Conectada' },
+  disconnected: { color: '#B7791F',    label: 'Desconectada' },
   error:        { color: '#C0392B',    label: 'Error' },
 }
 
@@ -43,8 +43,8 @@ export default function PrinterSettings() {
     padding: '8px 16px', borderRadius: 20, fontSize: 12, fontWeight: 800,
     cursor: busy ? 'not-allowed' : 'pointer', opacity: busy ? .6 : 1, whiteSpace: 'nowrap',
     border: primary ? 'none' : '1px solid var(--line2)',
-    background: primary ? 'var(--amber)' : 'var(--ink3)',
-    color: primary ? '#fff' : 'var(--snow)',
+    background: primary ? 'var(--brand-ink)' : 'var(--ink3)',
+    color: primary ? 'var(--on-brand)' : 'var(--snow)',
   })
 
   return (
@@ -52,7 +52,7 @@ export default function PrinterSettings() {
       {!supported && (
         <div style={{
           marginBottom: 12, padding: '9px 12px', borderRadius: 8, fontSize: 11, lineHeight: 1.5,
-          background: 'rgba(181,131,42,.10)', border: '1px solid rgba(181,131,42,.3)', color: '#B5832A',
+          background: 'rgba(183,121,31,.10)', border: '1px solid rgba(183,121,31,.3)', color: '#B7791F',
           display: 'flex', gap: 6,
         }}>
           <AlertTriangle size={13} style={{flexShrink:0, marginTop: 1}}/>

@@ -1,92 +1,120 @@
 /* ══════════════════════════════════════════════════════════════════
-   TAMAÑOS DE UN PLATO (Fuente P. / Fuente M. / Fuente G. …)
+   TAMAÑOS DE PLATO (Fuente P. / Fuente M. / Fuente G. / Personal…)
    ══════════════════════════════════════════════════════════════════
-   Módulo compartido por TODAS las apps (admin, mesero, carta), así los
-   tamaños se interpretan igual en todas partes. Funciones puras.
+   Funciones puras compartidas por el panel admin, la app del mesero y la
+   carta digital, para que las tres apliquen EXACTAMENTE las mismas reglas.
 
-   Un producto puede tener una lista opcional de tamaños, cada uno con su
-   precio: [{ key:'P', label:'Fuente P.', price:15 }, …]. Sin lista → el
-   producto funciona exactamente como siempre (un solo precio).
+   En la base de datos, un plato con tamaños guarda en menu_items.variants:
+     [{ k: 'p', label: 'Fuente P.', price: 20 }, { k: 'm', … }, …]
+   y su `price` normal queda como el precio MÁS BAJO (así todo lo que ya
+   muestra o suma `price` sigue funcionando).
 
-   Al venderse, cada tamaño es una LÍNEA propia del pedido:
-     id       = id del producto (el mismo para todos los tamaños → el
-                stock, su descuento, devolución y anulación no cambian)
-     lineId   = "<id>::<key>" — identifica la línea en el carrito
-     name     = "Ceviche Mixto (Fuente M.)" — así lo ven cocina, tickets
-                y reportes sin ningún cambio
-     price    = precio de ESE tamaño
+   Al agregarlo al pedido, cada tamaño se convierte en una "línea" propia:
+     id    = '<id del plato>~<k>'        (p. ej. 'b3c1…~m')
+     name  = 'Seco de Chavelo (Fuente M.)'
+     price = precio de ese tamaño
+   Cocina, tickets, caja y reportes ven el nombre con el tamaño. El stock y
+   los insumos se descuentan del plato base (lo que va antes de '~').
    ══════════════════════════════════════════════════════════════════ */
 
-export const MAX_VARIANTS = 6
-export const DEFAULT_VARIANTS = [
-  { key: 'P', label: 'Fuente P.' },
-  { key: 'M', label: 'Fuente M.' },
-  { key: 'G', label: 'Fuente G.' },
+export const VARIANT_SEP = '~'
+export const MAX_VARIANTS = 4
+
+// Tamaños que se ofrecen por defecto al editar un plato (la etiqueta se
+// puede cambiar, p. ej. "Personal" o "Jarra").
+export const DEFAULT_VARIANT_SLOTS = [
+  { k: 'p', label: 'Fuente P.' },
+  { k: 'm', label: 'Fuente M.' },
+  { k: 'g', label: 'Fuente G.' },
 ]
 
-const KEY_RE = /^[A-Za-z0-9]{1,8}$/
+const KEY_RE = /^[a-z]$/
 
-// Limpia y valida lo que venga de la base de datos o de un formulario.
-// Devuelve [] si no hay tamaños válidos (= producto de precio único).
+/* Limpia lo que venga de la base de datos (o de un formulario).
+   Devuelve un arreglo válido o null si el plato no tiene tamaños. */
 export function normalizeVariants(raw) {
-  if (!Array.isArray(raw)) return []
+  if (!Array.isArray(raw)) return null
   const out = []
   const seen = new Set()
   for (const v of raw) {
     if (!v || typeof v !== 'object') continue
-    const key = String(v.key ?? '').trim()
+    const k     = String(v.k ?? '').trim().toLowerCase()
     const label = String(v.label ?? '').trim().slice(0, 24)
-    const price = Math.round(Number(v.price) * 100) / 100
-    if (!KEY_RE.test(key) || seen.has(key) || !label) continue
-    if (!isFinite(price) || price <= 0 || price > 100000) continue
-    seen.add(key)
-    out.push({ key, label, price })
+    const price = Number(v.price)
+    if (!KEY_RE.test(k) || seen.has(k) || !label) continue
+    if (!Number.isFinite(price) || price < 0 || price > 100000) continue
+    seen.add(k)
+    out.push({ k, label, price: Math.round(price * 100) / 100 })
     if (out.length >= MAX_VARIANTS) break
   }
-  return out
+  return out.length ? out : null
 }
 
 export function hasVariants(item) {
   return Array.isArray(item?.variants) && item.variants.length > 0
 }
 
-// Precio más bajo (para "desde S/ …" y para el campo price del producto)
-export function minVariantPrice(variants, fallback = 0) {
-  const v = normalizeVariants(variants)
-  return v.length ? Math.min(...v.map(x => x.price)) : fallback
+export function variantLineId(baseId, k) {
+  return `${baseId}${VARIANT_SEP}${k}`
 }
 
-export function lineIdOf(productId, variantKey) {
-  return variantKey ? `${productId}::${variantKey}` : String(productId)
+/* Id del plato base. Si el id no tiene tamaño se devuelve TAL CUAL (mismo
+   tipo), para no romper comparaciones con ids numéricos del menú fijo. */
+export function baseProductId(id) {
+  if (typeof id !== 'string') return id
+  const i = id.indexOf(VARIANT_SEP)
+  return i === -1 ? id : id.slice(0, i)
 }
 
-export function variantName(name, label) {
-  return label ? `${name} (${label})` : name
+export function variantKeyOf(id) {
+  if (typeof id !== 'string') return null
+  const i = id.indexOf(VARIANT_SEP)
+  if (i === -1) return null
+  const k = id.slice(i + 1)
+  return KEY_RE.test(k) ? k : null
 }
 
-export function findVariant(item, key) {
-  if (!hasVariants(item) || !key) return null
-  return item.variants.find(v => v.key === key) || null
-}
-
-// Producto + tamaño elegido → la línea que se agrega al carrito/pedido.
-// Sin tamaño (producto de precio único) → el mismo producto con su lineId.
-export function applyVariant(item, variant) {
-  if (!item) return item
-  if (!variant) return { ...item, lineId: lineIdOf(item.id), variantKey: null, variantLabel: null }
+/* Plato + tamaño elegido → producto listo para agregar al pedido. */
+export function makeVariantItem(item, v) {
+  // eslint-disable-next-line no-unused-vars
+  const { variants, ...rest } = item
   return {
-    ...item,
-    lineId: lineIdOf(item.id, variant.key),
-    variantKey: variant.key,
-    variantLabel: variant.label,
-    baseName: item.name,
-    name: variantName(item.name, variant.label),
-    price: variant.price,
+    ...rest,
+    id:           variantLineId(item.id, v.k),
+    baseId:       item.id,
+    variantKey:   v.k,
+    variantLabel: v.label,
+    name:         `${item.name} (${v.label})`,
+    price:        v.price,
   }
 }
 
-// Identificador de una línea ya creada (compatible con líneas antiguas sin lineId)
-export function lineIdFromLine(line) {
-  if (!line) return ''
-  return line.lineId || lineIdOf(line.id, line.variantKey || null)
+/* Busca en el catálogo vigente el producto de una línea (con o sin
+   tamaño). null si ya no existe, si ese tamaño se quitó, o si es una línea
+   sin tamaño de un plato que ahora SÍ tiene tamaños (precio ambiguo). */
+export function resolveCatalogItem(catalog, id) {
+  if (!Array.isArray(catalog)) return null
+  const base = baseProductId(id)
+  const item = catalog.find(i => String(i.id) === String(base))
+  if (!item) return null
+  const k = variantKeyOf(id)
+  if (!k) return hasVariants(item) ? null : item
+  if (!hasVariants(item)) return null
+  const v = item.variants.find(x => x.k === k)
+  return v ? makeVariantItem(item, v) : null
+}
+
+export function variantPriceRange(item) {
+  if (!hasVariants(item)) {
+    const p = Number(item?.price) || 0
+    return { min: p, max: p }
+  }
+  const prices = item.variants.map(v => v.price)
+  return { min: Math.min(...prices), max: Math.max(...prices) }
+}
+
+/* Texto de precio para tarjetas: "S/20.00" o "S/20.00 – S/30.00". */
+export function priceLabel(item, fmt = n => `S/${Number(n).toFixed(2)}`) {
+  const { min, max } = variantPriceRange(item)
+  return min === max ? fmt(min) : `${fmt(min)} – ${fmt(max)}`
 }

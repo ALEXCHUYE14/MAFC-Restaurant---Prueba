@@ -4,12 +4,10 @@ import { Skeleton } from '@/components/Loader'
 import { IMG_PLACEHOLDER, handleImgError } from '@/utils/image'
 import { uploadDishImage } from '@/services/storage'
 import StockBackupModal from './StockBackupModal'
-import StockMovementsModal from './StockMovementsModal'
-import { formatPEN } from '@/utils/currency'
-import { DEFAULT_VARIANTS, MAX_VARIANTS, normalizeVariants, minVariantPrice } from '@/utils/variants'
+import { DEFAULT_VARIANT_SLOTS, hasVariants, normalizeVariants, variantPriceRange } from '@/utils/variants'
 import {
   PlusCircle, AlertTriangle, X, Check, Pencil, Trash2, Loader2, Camera,
-  Save, Archive, History,
+  Save, Archive,
 } from 'lucide-react'
 
 const EMPTY_FORM = { name: '', cat: '', newCat: '', price: '', imgUrl: '', description: '', available: true }
@@ -18,18 +16,14 @@ export default function InventoryPanel() {
   const {
     inventory, loading, unavailable, lowStock, effectiveMenu, effectiveCategories,
     hiddenStaticItems, menuItemsTableMissing,
-    toggleAvailable, updateStock, updatePrice, updateImage, updateAlertAt, updateCost,
+    toggleAvailable, updateStock, updatePrice, updateImage, adjustStock, updateAlertAt,
     addMenuItem, updateMenuItem, removeMenuItem, restoreMenuItem,
   } = useInventory()
 
   const [editStock, setEditStock]   = useState({})
-  const [editAlert, setEditAlert]   = useState({})
-  const [alertError, setAlertError] = useState({})
-  const [editCost, setEditCost]     = useState({})
-  const [costError, setCostError]   = useState({})
-  const [catFilter, setCatFilter]   = useState('Todos')
-  const [movTarget, setMovTarget]   = useState(undefined) // undefined = cerrado · null = todos · item = uno
   const [editPrice, setEditPrice]   = useState({})
+  const [editAlert, setEditAlert]   = useState({}) // umbral "Avisar ≤" en edición, por producto
+  const [adjusting, setAdjusting]   = useState({}) // productos con un +/- en curso (evita doble clic)
   const [editImgUrl, setEditImgUrl] = useState({})
   const [imgError, setImgError]     = useState({})
   const [uploadingId, setUploadingId] = useState(null)
@@ -47,21 +41,9 @@ export default function InventoryPanel() {
     return sum + (val !== null && !isNaN(val) ? val : 0)
   }, 0), [effectiveMenu, editStock])
 
-  // Si la categoría elegida desaparece (se borró o renombró su último
-  // producto), se vuelve a "Todos" para no quedar con la lista vacía.
-  const activeCat = effectiveCategories.includes(catFilter) ? catFilter : 'Todos'
-
-  const filtered = effectiveMenu.filter(i =>
-    (activeCat === 'Todos' || i.cat === activeCat) &&
-    (!search || i.name.toLowerCase().includes(search.toLowerCase()))
-  )
-
-  // Valor del stock a precio de costo — solo productos con stock y costo
-  // cargados (los "sin límite" o sin costo no se pueden valorizar).
-  const stockValue = useMemo(() => effectiveMenu.reduce((sum, i) =>
-    (i.stock !== null && i.stock !== undefined && i.cost !== null && i.cost !== undefined)
-      ? sum + Number(i.stock) * Number(i.cost) : sum
-  , 0), [effectiveMenu])
+  const filtered = search
+    ? effectiveMenu.filter(i => i.name.toLowerCase().includes(search.toLowerCase()))
+    : effectiveMenu
 
   const byCategory = filtered.reduce((acc, item) => {
     if (!acc[item.cat]) acc[item.cat] = []
@@ -77,36 +59,6 @@ export default function InventoryPanel() {
     }
   }
   function handleStockKey(e) { if (e.key === 'Enter') e.target.blur() }
-
-  function handleAlertChange(id, val) {
-    setEditAlert(prev => ({ ...prev, [id]: val }))
-    setAlertError(prev => ({ ...prev, [id]: null }))
-  }
-  async function handleAlertBlur(item) {
-    if (editAlert[item.id] === undefined) return
-    const val = editAlert[item.id]
-    setEditAlert(prev => { const { [item.id]: _, ...rest } = prev; return rest })
-    try {
-      await updateAlertAt(item, val)
-    } catch (err) {
-      setAlertError(prev => ({ ...prev, [item.id]: err?.message || 'No se pudo guardar la alerta' }))
-    }
-  }
-
-  function handleCostChange(id, val) {
-    setEditCost(prev => ({ ...prev, [id]: val }))
-    setCostError(prev => ({ ...prev, [id]: null }))
-  }
-  async function handleCostBlur(item) {
-    if (editCost[item.id] === undefined) return
-    const val = editCost[item.id]
-    setEditCost(prev => { const { [item.id]: _, ...rest } = prev; return rest })
-    try {
-      await updateCost(item, val)
-    } catch (err) {
-      setCostError(prev => ({ ...prev, [item.id]: err?.message || 'No se pudo guardar el costo' }))
-    }
-  }
 
   function handlePriceChange(id, val) { setEditPrice(prev => ({ ...prev, [id]: val })) }
   function handlePriceBlur(item) {
@@ -149,15 +101,36 @@ export default function InventoryPanel() {
     }
   }
 
-  function quickAdjust(item, delta) {
-    const cur = item.stock ?? 0
-    updateStock(item, Math.max(0, cur + delta))
+  // +/- se suma/resta en la base de datos (adjustStock) — nunca pisa una venta
+  // que ocurra en el mismo instante.
+  async function quickAdjust(item, delta) {
+    if (adjusting[item.id]) return
+    setAdjusting(p => ({ ...p, [item.id]: true }))
+    try {
+      await adjustStock(item, delta)
+    } catch (err) {
+      alert('⚠ No se pudo ajustar el stock: ' + (err?.message || 'error desconocido'))
+    } finally {
+      setAdjusting(p => { const { [item.id]: _, ...rest } = p; return rest })
+    }
+  }
+
+  function handleAlertChange(id, val) { setEditAlert(prev => ({ ...prev, [id]: val })) }
+  async function handleAlertBlur(item) {
+    if (editAlert[item.id] === undefined) return
+    const val = String(editAlert[item.id]).trim()
+    setEditAlert(prev => { const { [item.id]: _, ...rest } = prev; return rest })
+    try {
+      await updateAlertAt(item, val)
+    } catch (err) {
+      alert('⚠ ' + (err?.message || 'No se pudo guardar el aviso de stock bajo'))
+    }
   }
 
   async function handleRemove(item) {
     const msg = item.source === 'custom'
       ? `¿Eliminar "${item.name}" del catálogo? Esta acción no se puede deshacer.`
-      : `¿Eliminar "${item.name}"? Desaparecerá de POS, Externos y el mesero. Podrás restaurarlo luego desde "Productos eliminados".`
+      : `¿Eliminar "${item.name}"? Desaparecerá de POS, Externos y el mesero. Podrás restaurarlo luego desde "Platos eliminados".`
     if (!window.confirm(msg)) return
     try {
       await removeMenuItem(item)
@@ -169,8 +142,8 @@ export default function InventoryPanel() {
   function stockColor(item) {
     if (item.stock === null) return 'var(--fog)'
     if (item.stock === 0)    return '#C0392B'
-    if (item.alertAt != null && item.stock <= item.alertAt) return '#B5832A'
-    return '#2E8B57'
+    if (item.alertAt != null && item.stock <= item.alertAt) return '#B7791F'
+    return '#2E8556'
   }
   function stockLabel(item) { return item.stock === null ? '∞' : String(item.stock) }
 
@@ -186,13 +159,13 @@ export default function InventoryPanel() {
       {menuItemsTableMissing && (
         <div style={{
           margin: '10px 14px 0', padding: '10px 12px', flexShrink: 0,
-          background: 'rgba(181,131,42,.1)', border: '1px solid rgba(181,131,42,.3)',
-          borderRadius: 8, fontSize: 11, color: '#B5832A', lineHeight: 1.5,
+          background: 'rgba(183,121,31,.1)', border: '1px solid rgba(183,121,31,.3)',
+          borderRadius: 8, fontSize: 11, color: '#B7791F', lineHeight: 1.5,
           display: 'flex', gap: 6,
         }}>
           <AlertTriangle size={13} style={{flexShrink:0, marginTop: 1}}/>
           <span>La tabla <strong>menu_items</strong> aún no existe en Supabase — puedes seguir editando
-          precio/imagen/disponibilidad de los productos actuales, pero "Agregar producto" no funcionará
+          precio/imagen/disponibilidad de los platos actuales, pero "Agregar plato nuevo" no funcionará
           hasta ejecutar la migración incluida al final de <code>src/services/supabase.js</code>.</span>
         </div>
       )}
@@ -200,11 +173,10 @@ export default function InventoryPanel() {
       {/* Summary */}
       <div style={{ display: 'flex', gap: 8, padding: '10px 14px', borderBottom: '1px solid var(--line)', flexShrink: 0, flexWrap: 'wrap' }}>
         {[
-          { label: 'Total productos', val: effectiveMenu.length, color: 'var(--mist)' },
-          { label: 'Disponibles',  val: effectiveMenu.length - unavailable.length, color: '#2E8B57' },
+          { label: 'Total platos', val: effectiveMenu.length, color: 'var(--mist)' },
+          { label: 'Disponibles',  val: effectiveMenu.length - unavailable.length, color: '#2E8556' },
           { label: 'Agotados',     val: unavailable.length, color: '#C0392B' },
-          { label: 'Stock bajo',   val: lowStock.length, color: '#B5832A' },
-          ...(stockValue > 0 ? [{ label: 'Valor stock (costo)', val: formatPEN(stockValue), color: 'var(--amber)' }] : []),
+          { label: 'Stock bajo',   val: lowStock.length, color: '#B7791F' },
         ].map(s => (
           <div key={s.label} style={{ flex: '1 1 80px', background: 'var(--ink3)', border: '1px solid var(--line)', borderRadius: 'var(--r2)', padding: '8px 10px', textAlign: 'center' }}>
             <div style={{ fontFamily: 'var(--display)', fontSize: 22, color: s.color, lineHeight: 1 }}>{s.val}</div>
@@ -214,25 +186,19 @@ export default function InventoryPanel() {
       </div>
 
       {/* Búsqueda + agregar */}
-      <div style={{ padding: '8px 14px', borderBottom: '1px solid var(--line)', flexShrink: 0, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div style={{ padding: '8px 14px', borderBottom: '1px solid var(--line)', flexShrink: 0, display: 'flex', gap: 8 }}>
         <input
           value={search}
           onChange={e => setSearch(e.target.value)}
-          placeholder="🔍 Buscar producto..."
-          style={{ flex: '1 1 180px', minWidth: 0, background: 'var(--ink3)', border: '1px solid var(--line2)', borderRadius: 8, padding: '7px 12px', color: 'var(--snow)', fontSize: 13, outline: 'none' }}
+          placeholder="🔍 Buscar plato..."
+          style={{ flex: 1, background: 'var(--ink3)', border: '1px solid var(--line2)', borderRadius: 8, padding: '7px 12px', color: 'var(--snow)', fontSize: 13, outline: 'none' }}
         />
         <button onClick={openAddForm} style={{
           padding: '7px 14px', borderRadius: 8, border: 'none', flexShrink: 0,
-          background: 'linear-gradient(135deg, var(--amber), var(--amber2))',
+          background: '#8A6418',
           color: '#fff', fontWeight: 800, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap',
           display: 'flex', alignItems: 'center', gap: 5,
-        }}><PlusCircle size={14}/> Agregar producto</button>
-        <button onClick={() => setMovTarget(null)} title="Historial de movimientos de stock (ventas, compras y ajustes)" style={{
-          padding: '7px 12px', borderRadius: 8, flexShrink: 0,
-          border: '1px solid var(--line2)', background: 'transparent',
-          color: 'var(--snow)', fontWeight: 800, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap',
-          display: 'flex', alignItems: 'center', gap: 5,
-        }}><History size={14}/> Movimientos</button>
+        }}><PlusCircle size={14}/> Agregar plato</button>
         <button onClick={() => setBackupOpen(true)} title="Exportar o importar un respaldo (.zip) de productos e imágenes" style={{
           padding: '7px 12px', borderRadius: 8, flexShrink: 0,
           border: '1px solid var(--line2)', background: 'transparent',
@@ -242,31 +208,12 @@ export default function InventoryPanel() {
       </div>
 
       {backupOpen && <StockBackupModal onClose={() => setBackupOpen(false)} />}
-      {movTarget !== undefined && <StockMovementsModal item={movTarget} onClose={() => setMovTarget(undefined)} />}
-
-      {/* Filtro por categoría */}
-      {effectiveCategories.length > 2 && (
-        <div style={{ padding: '6px 14px', borderBottom: '1px solid var(--line)', display: 'flex', gap: 6, overflowX: 'auto', flexShrink: 0 }}>
-          {effectiveCategories.map(c => {
-            const n = c === 'Todos' ? effectiveMenu.length : effectiveMenu.filter(i => i.cat === c).length
-            const active = activeCat === c
-            return (
-              <button key={c} onClick={() => setCatFilter(c)} style={{
-                padding: '4px 12px', borderRadius: 20, border: 'none', cursor: 'pointer', flexShrink: 0,
-                fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap',
-                background: active ? 'var(--primary)' : 'var(--ink3)',
-                color: active ? 'var(--primary-fg)' : 'var(--mist)',
-              }}>{c} <span style={{ opacity: .7 }}>({n})</span></button>
-            )
-          })}
-        </div>
-      )}
 
       {/* Legend */}
       <div style={{ padding: '6px 14px', borderBottom: '1px solid var(--line)', display: 'flex', gap: 14, flexShrink: 0, flexWrap: 'wrap' }}>
         {[
-          { color: '#2E8B57', label: 'Stock normal' },
-          { color: '#B5832A', label: 'Stock bajo' },
+          { color: '#2E8556', label: 'Stock normal' },
+          { color: '#B7791F', label: 'Stock bajo' },
           { color: '#C0392B', label: 'Agotado' },
           { color: 'var(--fog)', label: 'Sin límite (∞)' },
         ].map(l => (
@@ -304,8 +251,8 @@ export default function InventoryPanel() {
                   return (
                     <div key={item.id} style={{
                       display: 'flex', flexDirection: 'column', gap: 8,
-                      background: isEmpty ? 'rgba(192,57,43,.05)' : isLow ? 'rgba(181,131,42,.04)' : 'var(--ink2)',
-                      border: `1px solid ${isEmpty ? 'rgba(192,57,43,.25)' : isLow ? 'rgba(181,131,42,.2)' : 'var(--line)'}`,
+                      background: isEmpty ? 'rgba(192,57,43,.05)' : isLow ? 'rgba(183,121,31,.04)' : 'var(--ink2)',
+                      border: `1px solid ${isEmpty ? 'rgba(192,57,43,.25)' : isLow ? 'rgba(183,121,31,.2)' : 'var(--line)'}`,
                       borderLeft: `3px solid ${sc}`, borderRadius: 'var(--r2)', padding: '8px 10px', transition: 'all .15s',
                     }}>
                       {/* ── Fila 1: imagen · nombre · custom badge · disponible · eliminar ── */}
@@ -319,7 +266,7 @@ export default function InventoryPanel() {
                             onError={handleImgError}
                           />
                           {isUploading && (
-                            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(31,29,27,.55)', color: '#fff' }}><Loader2 size={14} style={{animation:'spin .8s linear infinite'}}/></div>
+                            <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(20,19,17,.55)', color: '#fff' }}><Loader2 size={14} style={{animation:'spin .8s linear infinite'}}/></div>
                           )}
                         </div>
 
@@ -332,29 +279,24 @@ export default function InventoryPanel() {
                               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                             }}>{item.name}</span>
                             {isCustom && (
-                              <span style={{ fontSize: 8, fontWeight: 800, padding: '1px 6px', borderRadius: 8, background: 'rgba(140,109,44,.15)', color: 'var(--amber)', flexShrink: 0 }}>NUEVO</span>
+                              <span style={{ fontSize: 8, fontWeight: 800, padding: '1px 6px', borderRadius: 8, background: 'rgba(154,111,31,.15)', color: 'var(--amber)', flexShrink: 0 }}>NUEVO</span>
                             )}
                           </div>
-                          {isLow && <div style={{ fontSize: 9, color: '#B5832A', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> Stock bajo</div>}
+                          {isLow && <div style={{ fontSize: 9, color: '#B7791F', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> Stock bajo</div>}
                           {isEmpty && <div style={{ fontSize: 9, color: '#C0392B', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><X size={9}/> Sin stock</div>}
-                          {costError[item.id] && <div style={{ fontSize: 9, color: '#C0392B', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> {costError[item.id]}</div>}
-                          {alertError[item.id] && <div style={{ fontSize: 9, color: '#C0392B', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> {alertError[item.id]}</div>}
                           {imgError[item.id] && <div style={{ fontSize: 9, color: '#C0392B', marginTop: 1, display:'flex', alignItems:'center', gap:3 }}><AlertTriangle size={9}/> {imgError[item.id]}</div>}
                         </div>
 
                         <button onClick={() => toggleAvailable(item)} style={{
                           padding: '5px 10px', borderRadius: 20, border: 'none', fontWeight: 800, fontSize: 9, letterSpacing: .5,
                           cursor: 'pointer', transition: 'all .15s', flexShrink: 0,
-                          background: item.available ? 'rgba(46,139,87,.15)' : 'rgba(192,57,43,.15)',
-                          color: item.available ? '#2E8B57' : '#C0392B',
+                          background: item.available ? 'rgba(46,133,86,.15)' : 'rgba(192,57,43,.15)',
+                          color: item.available ? '#2E8556' : '#C0392B',
                           display: 'flex', alignItems: 'center', gap: 3,
                         }}>{item.available ? <><Check size={10}/> DISP</> : <><X size={10}/> AGOT</>}</button>
 
                         {isCustom && (
-                          <button onClick={() => setMovTarget(item)} title="Historial de movimientos" style={iconBtnStyle}><History size={13}/></button>
-                        )}
-                        {isCustom && (
-                          <button onClick={() => openEditForm(item)} title="Editar producto" style={iconBtnStyle}><Pencil size={13}/></button>
+                          <button onClick={() => openEditForm(item)} title="Editar plato" style={iconBtnStyle}><Pencil size={13}/></button>
                         )}
                         <button onClick={() => handleRemove(item)} title="Eliminar" style={{ ...iconBtnStyle, color: '#C0392B' }}><Trash2 size={13}/></button>
                       </div>
@@ -365,7 +307,7 @@ export default function InventoryPanel() {
                           <div style={{ width: 26, height: 26, borderRadius: 6, flexShrink: 0, background: sc + '18', border: `1px solid ${sc}44`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                             <span style={{ fontFamily: 'var(--mono)', fontSize: 10, fontWeight: 700, color: sc }}>{stockLabel(item)}</span>
                           </div>
-                          <button onClick={() => quickAdjust(item, -1)} style={smallBtnStyle('#C0392B')}>−</button>
+                          <button onClick={() => quickAdjust(item, -1)} disabled={!!adjusting[item.id]} style={smallBtnStyle('#C0392B')}>−</button>
                           <input
                             type="number" min="0" placeholder="∞"
                             value={editStock[item.id] !== undefined ? editStock[item.id] : (item.stock ?? '')}
@@ -374,30 +316,30 @@ export default function InventoryPanel() {
                             onKeyDown={handleStockKey}
                             style={numInputStyle(sc, 44)}
                           />
-                          <button onClick={() => quickAdjust(item, 1)} style={smallBtnStyle('#2E8B57')}>+</button>
+                          <button onClick={() => quickAdjust(item, 1)} disabled={!!adjusting[item.id]} style={smallBtnStyle('#2E8556')}>+</button>
                         </div>
 
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Avisar 'Stock bajo' cuando queden esta cantidad o menos (vacío = sin aviso)">
-                          <AlertTriangle size={11} color="#B5832A" />
-                          <span style={{ fontSize: 9, color: 'var(--fog)', fontWeight: 700 }}>Avisar ≤</span>
-                          <input
-                            type="number" min="0" step="1" placeholder="—"
-                            value={editAlert[item.id] !== undefined ? editAlert[item.id] : (item.alertAt ?? '')}
-                            onChange={e => handleAlertChange(item.id, e.target.value)}
-                            onBlur={() => handleAlertBlur(item)}
-                            onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
-                            style={numInputStyle('#B5832A', 40)}
-                          />
-                        </div>
+                        {isCustom && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Avisar «Stock bajo» cuando queden esta cantidad o menos (vacío = sin aviso)">
+                            <AlertTriangle size={11} style={{ color: '#B7791F', flexShrink: 0 }}/>
+                            <span style={{ fontSize: 10, color: 'var(--fog)', fontWeight: 700, whiteSpace: 'nowrap' }}>Avisar ≤</span>
+                            <input
+                              type="number" min="0" step="1" placeholder="—"
+                              value={editAlert[item.id] !== undefined ? editAlert[item.id] : (item.alertAt ?? '')}
+                              onChange={e => handleAlertChange(item.id, e.target.value)}
+                              onBlur={() => handleAlertBlur(item)}
+                              onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
+                              style={numInputStyle('#B7791F', 44)}
+                            />
+                          </div>
+                        )}
 
-                        {Array.isArray(item.variants) && item.variants.length > 0 ? (
-                          // Con tamaños: precios por tamaño (se editan con el lápiz)
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }} title="Precios por tamaño — edítalos con el lápiz">
+                        {hasVariants(item) ? (
+                          <div title="Plato con tamaños — sus precios se editan con el lápiz (Editar plato)" style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                             {item.variants.map(v => (
-                              <span key={v.key} style={{
-                                fontSize: 10, fontWeight: 700, padding: '3px 7px', borderRadius: 6,
-                                background: 'var(--ink3)', border: '1px solid var(--line2)', color: 'var(--amber)', whiteSpace: 'nowrap',
-                              }}>{v.label} {formatPEN(v.price)}</span>
+                              <span key={v.k} style={{ fontSize: 10, color: 'var(--mist)', whiteSpace: 'nowrap' }}>
+                                {v.label}: <strong style={{ color: 'var(--amber)', fontFamily: 'var(--mono)' }}>S/{v.price.toFixed(2)}</strong>
+                              </span>
                             ))}
                           </div>
                         ) : (
@@ -415,32 +357,6 @@ export default function InventoryPanel() {
                           />
                         </div>
                         )}
-
-                        {isCustom && (() => {
-                          const costVal = editCost[item.id] !== undefined ? editCost[item.id] : (item.cost ?? '')
-                          const c = item.cost
-                          const hasMargin = c !== null && c !== undefined && Number(item.price) > 0
-                          const gain = hasMargin ? Number(item.price) - Number(c) : 0
-                          const pct  = hasMargin ? Math.round((gain / Number(item.price)) * 100) : 0
-                          return (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }} title="Precio de costo (lo que te cuesta a ti). Solo lo ve el administrador.">
-                              <span style={{ fontSize: 9, color: 'var(--fog)', fontWeight: 700 }}>Costo S/</span>
-                              <input
-                                type="number" min="0" step="0.10" placeholder="—"
-                                value={costVal}
-                                onChange={e => handleCostChange(item.id, e.target.value)}
-                                onBlur={() => handleCostBlur(item)}
-                                onKeyDown={e => { if (e.key === 'Enter') e.target.blur() }}
-                                style={numInputStyle('var(--mist)', 56)}
-                              />
-                              {hasMargin && (
-                                <span style={{ fontSize: 9, fontWeight: 800, color: gain >= 0 ? '#2E8B57' : '#C0392B', whiteSpace: 'nowrap' }}>
-                                  {gain >= 0 ? 'Gana' : 'Pierde'} {formatPEN(Math.abs(gain))} ({pct}%)
-                                </span>
-                              )}
-                            </div>
-                          )
-                        })()}
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: '1 1 160px', minWidth: 140 }}>
                           <input
@@ -471,7 +387,7 @@ export default function InventoryPanel() {
               background: 'transparent', border: 'none', color: 'var(--fog)', fontSize: 11,
               cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, padding: '4px 0',
             }}>
-              {showHidden ? '▾' : '▸'} Productos eliminados ({hiddenStaticItems.length})
+              {showHidden ? '▾' : '▸'} Platos eliminados ({hiddenStaticItems.length})
             </button>
             {showHidden && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 6 }}>
@@ -483,8 +399,8 @@ export default function InventoryPanel() {
                     <span style={{ flex: 1, fontSize: 11, color: 'var(--fog)', textDecoration: 'line-through' }}>{h.name}</span>
                     <span style={{ fontSize: 9, color: 'var(--fog)' }}>{h.cat}</span>
                     <button onClick={() => restoreMenuItem(h.invId)} style={{
-                      padding: '3px 10px', borderRadius: 14, border: '1px solid rgba(46,139,87,.4)',
-                      background: 'rgba(46,139,87,.1)', color: '#2E8B57', fontSize: 10, fontWeight: 700, cursor: 'pointer',
+                      padding: '3px 10px', borderRadius: 14, border: '1px solid rgba(46,133,86,.4)',
+                      background: 'rgba(46,133,86,.1)', color: '#2E8556', fontSize: 10, fontWeight: 700, cursor: 'pointer',
                     }}>↺ Restaurar</button>
                   </div>
                 ))}
@@ -510,6 +426,17 @@ export default function InventoryPanel() {
 }
 
 // ── Modal de alta / edición de plato ───────────────────────────────────────────
+// Casillas de tamaños del formulario: P / M / G (+ una cuarta opcional).
+// Precio vacío = ese tamaño no se ofrece. La etiqueta se puede cambiar.
+function initialSizeSlots(item) {
+  const current = hasVariants(item) ? item.variants : []
+  const slots = [...DEFAULT_VARIANT_SLOTS, { k: 'x', label: '' }]
+  return slots.map(slot => {
+    const found = current.find(v => v.k === slot.k)
+    return { k: slot.k, label: found?.label ?? slot.label, price: found ? String(found.price) : '' }
+  })
+}
+
 function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
   const isEdit = !!item
   const [form, setForm] = useState(item ? {
@@ -517,34 +444,15 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
     price: String(item.price ?? ''), imgUrl: item.img && item.img !== IMG_PLACEHOLDER ? item.img : '',
     description: item.description || '', available: item.available !== false,
   } : EMPTY_FORM)
+  const [useSizes, setUseSizes] = useState(hasVariants(item))
+  const [sizes, setSizes]       = useState(() => initialSizeSlots(item))
+
+  function setSize(k, key, val) { setSizes(prev => prev.map(s => s.k === k ? { ...s, [key]: val } : s)); setError('') }
   const [useNewCat, setUseNewCat] = useState(false)
   const [error, setError]     = useState('')
   const [saving, setSaving]   = useState(false)
   const [uploading, setUploading] = useState(false)
   const fileRef = useRef(null)
-
-  // ── Tamaños (Fuente P./M./G.) ──────────────────────────────────────
-  const hadSizes = Array.isArray(item?.variants) && item.variants.length > 0
-  const [useSizes, setUseSizes] = useState(hadSizes)
-  const [sizes, setSizes] = useState(() => hadSizes
-    ? item.variants.map(v => ({ key: v.key, label: v.label, price: String(v.price) }))
-    : DEFAULT_VARIANTS.map(v => ({ ...v, price: '' })))
-
-  function setSize(i, field, val) {
-    setSizes(prev => prev.map((sz, idx) => idx === i ? { ...sz, [field]: val } : sz))
-    setError('')
-  }
-  function addSize() {
-    setSizes(prev => {
-      if (prev.length >= MAX_VARIANTS) return prev
-      // clave nueva única (las existentes NO se cambian: identifican la línea vendida)
-      let n = prev.length + 1
-      let key = 'T' + n
-      while (prev.some(sz => sz.key === key)) { n += 1; key = 'T' + n }
-      return [...prev, { key, label: '', price: '' }]
-    })
-  }
-  function removeSize(i) { setSizes(prev => prev.filter((_, idx) => idx !== i)); setError('') }
 
   function setField(key, val) { setForm(p => ({ ...p, [key]: val })); setError('') }
 
@@ -568,36 +476,42 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
     if (saving) return
     const name = form.name.trim()
     const cat  = (useNewCat ? form.newCat : form.cat).trim()
+    let price = Number(form.price)
+
     if (!name)  { setError('El nombre es obligatorio'); return }
     if (!cat)   { setError('Selecciona o escribe una categoría'); return }
 
-    // Tamaños: los que tienen precio (los vacíos se omiten)
+    // Tamaños: cada casilla con precio es un tamaño que se ofrece.
     let variants = null
     if (useSizes) {
-      const filled = sizes.filter(sz => String(sz.price).trim() !== '')
-      if (filled.some(sz => !sz.label.trim())) { setError('Cada tamaño con precio necesita un nombre (ej: Fuente M.)'); return }
-      if (filled.some(sz => !(Number(sz.price) > 0))) { setError('Los precios de los tamaños deben ser mayores a 0'); return }
-      const labels = filled.map(sz => sz.label.trim().toLowerCase())
-      if (new Set(labels).size !== labels.length) { setError('Hay dos tamaños con el mismo nombre'); return }
-      variants = normalizeVariants(filled.map(sz => ({ key: sz.key, label: sz.label, price: Number(sz.price) })))
-      if (variants.length < 2) { setError('Ingresa el precio de al menos 2 tamaños (o desactiva "Tiene tamaños")'); return }
+      const filled = sizes.filter(s => String(s.price).trim() !== '')
+      for (const s of filled) {
+        const p = Number(s.price)
+        if (!s.label.trim()) { setError('Cada tamaño con precio necesita un nombre (ej. Fuente M.)'); return }
+        if (!isFinite(p) || p <= 0) { setError(`El precio de "${s.label.trim()}" debe ser mayor a 0`); return }
+      }
+      const labels = filled.map(s => s.label.trim().toLowerCase())
+      if (new Set(labels).size !== labels.length) { setError('Dos tamaños no pueden tener el mismo nombre'); return }
+      variants = normalizeVariants(filled.map(s => ({ k: s.k, label: s.label, price: s.price })))
+      if (!variants) { setError('Pon el precio de al menos un tamaño, o desactiva "Tiene tamaños"'); return }
+      price = variantPriceRange({ variants }).min
+    } else if (!isFinite(price) || price <= 0) {
+      setError('El precio debe ser un número mayor a 0'); return
     }
-    const price = variants ? minVariantPrice(variants) : Number(form.price)
-    if (!isFinite(price) || price <= 0) { setError('El precio debe ser un número mayor a 0'); return }
 
     setSaving(true)
     setError('')
     try {
       const payload = { name, cat, price, imgUrl: form.imgUrl, description: form.description, available: form.available }
-      // Solo se envían tamaños si el producto los tiene o los tenía (para
-      // quitarlos). Un producto de precio único nunca toca esa columna.
-      if (variants) payload.variants = variants
-      else if (hadSizes) payload.variants = []
+      // Los tamaños solo se envían si se usan (o si había y se quitaron): así
+      // un plato normal se guarda igual aunque falte la migración de tamaños.
+      if (variants || hasVariants(item)) payload.variants = variants
+
       if (isEdit) await onUpdate(item, payload)
       else        await onAdd(payload)
       onClose()
     } catch (err) {
-      setError(err?.message || 'No se pudo guardar el producto')
+      setError(err?.message || 'No se pudo guardar el plato')
     } finally {
       setSaving(false)
     }
@@ -607,16 +521,16 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
 
   return (
     <div style={{
-      position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(31,29,27,.5)',
+      position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(20,19,17,.5)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
     }} onClick={onClose}>
       <div onClick={e => e.stopPropagation()} style={{
         background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16,
         padding: '22px 20px', maxWidth: 420, width: '100%', maxHeight: '90vh', overflowY: 'auto',
-        boxShadow: '0 20px 60px rgba(31,29,27,.3)',
+        boxShadow: '0 20px 60px rgba(20,19,17,.3)',
       }}>
         <h2 style={{ fontFamily: 'var(--display)', fontSize: 18, color: 'var(--amber)', letterSpacing: 1, marginBottom: 14, display: 'flex', alignItems: 'center', gap: 7 }}>
-          {isEdit ? <><Pencil size={15}/> Editar producto</> : <><PlusCircle size={15}/> Nuevo producto (plato / bebida)</>}
+          {isEdit ? <><Pencil size={15}/> Editar plato</> : <><PlusCircle size={15}/> Nuevo plato / bebida</>}
         </h2>
 
         <div style={{ display: 'flex', gap: 12, marginBottom: 12 }}>
@@ -640,7 +554,7 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
         </div>
 
         <label style={labelStyle}>Nombre *</label>
-        <input value={form.name} onChange={e => setField('name', e.target.value)} placeholder="Ej: Ceviche Mixto · Inca Kola 500 ml" style={{ ...inputStyle, marginBottom: 10 }} maxLength={80} />
+        <input value={form.name} onChange={e => setField('name', e.target.value)} placeholder="Ej: Ceviche Mixto" style={{ ...inputStyle, marginBottom: 10 }} maxLength={80} />
 
         <label style={labelStyle}>Categoría *</label>
         {!useNewCat ? (
@@ -666,7 +580,9 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
 
         <label style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, cursor: 'pointer' }}>
           <input type="checkbox" checked={useSizes} onChange={e => { setUseSizes(e.target.checked); setError('') }} style={{ width: 15, height: 15 }} />
-          <span style={{ textTransform: 'none', fontSize: 12, letterSpacing: 0 }}>Tiene tamaños con distinto precio (Fuente P. / M. / G.)</span>
+          <span style={{ textTransform: 'none', fontSize: 12, letterSpacing: 0 }}>
+            Tiene tamaños con distinto precio <span style={{ color: 'var(--fog)' }}>(Fuente P. / M. / G.)</span>
+          </span>
         </label>
 
         {!useSizes ? (
@@ -675,33 +591,27 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
             <input type="number" min="0" step="0.10" value={form.price} onChange={e => setField('price', e.target.value)} placeholder="0.00" style={{ ...inputStyle, marginBottom: 10 }} />
           </>
         ) : (
-          <div style={{ marginBottom: 10, padding: '10px', borderRadius: 10, background: 'var(--ink3)', border: '1px solid var(--line2)' }}>
-            <div style={{ fontSize: 11, color: 'var(--fog)', marginBottom: 8, lineHeight: 1.45 }}>
-              Escribe el precio de cada tamaño. Deja vacío el que no ofreces (ej. Jalea solo M. y G.). Mínimo 2 tamaños.
+          <div style={{ border: '1px dashed var(--line2)', borderRadius: 10, padding: 10, marginBottom: 10 }}>
+            <div style={{ fontSize: 10, color: 'var(--fog)', marginBottom: 8, lineHeight: 1.5 }}>
+              Pon el precio solo en los tamaños que ofreces (deja vacío el resto). Puedes cambiar el nombre,
+              p. ej. <strong>Personal</strong> o <strong>Jarra</strong>. Al vender se elige el tamaño.
             </div>
-            {sizes.map((sz, i) => (
-              <div key={sz.key} style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center' }}>
-                <input value={sz.label} onChange={e => setSize(i, 'label', e.target.value)} placeholder="Nombre (ej: Fuente M.)" maxLength={24} aria-label={'Nombre del tamaño ' + (i + 1)} style={{ ...inputStyle, flex: 1, minWidth: 0 }} />
-                <span style={{ fontSize: 11, color: 'var(--fog)', fontWeight: 700 }}>S/</span>
-                <input type="number" min="0" step="0.10" value={sz.price} onChange={e => setSize(i, 'price', e.target.value)} placeholder="—" aria-label={'Precio de ' + (sz.label || 'tamaño ' + (i + 1))} style={{ ...inputStyle, width: 84, flexShrink: 0 }} />
-                <button type="button" onClick={() => removeSize(i)} title="Quitar tamaño" disabled={sizes.length <= 2} style={{
-                  width: 30, height: 30, flexShrink: 0, borderRadius: 7, border: '1px solid var(--line2)', background: 'var(--ink2)',
-                  color: sizes.length <= 2 ? 'var(--fog)' : '#C0392B', cursor: sizes.length <= 2 ? 'not-allowed' : 'pointer',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: sizes.length <= 2 ? .4 : 1,
-                }}><X size={13}/></button>
+            {sizes.map((s, i) => (
+              <div key={s.k} style={{ display: 'grid', gridTemplateColumns: '1fr 100px', gap: 6, marginBottom: 6 }}>
+                <input value={s.label} maxLength={24}
+                  onChange={e => setSize(s.k, 'label', e.target.value)}
+                  placeholder={i === 3 ? 'Otro tamaño (opcional)' : 'Nombre del tamaño'}
+                  style={inputStyle} />
+                <input type="number" min="0" step="0.10" value={s.price}
+                  onChange={e => setSize(s.k, 'price', e.target.value)}
+                  placeholder="S/ —" style={inputStyle} />
               </div>
             ))}
-            {sizes.length < MAX_VARIANTS && (
-              <button type="button" onClick={addSize} style={{
-                marginTop: 2, padding: '6px 10px', borderRadius: 8, border: '1px dashed var(--line2)', background: 'transparent',
-                color: 'var(--mist)', fontSize: 11, fontWeight: 700, cursor: 'pointer',
-              }}>+ Agregar tamaño</button>
-            )}
           </div>
         )}
 
         <label style={labelStyle}>Descripción (opcional)</label>
-        <input value={form.description} onChange={e => setField('description', e.target.value)} placeholder="Breve descripción del producto…" style={{ ...inputStyle, marginBottom: 10 }} maxLength={160} />
+        <input value={form.description} onChange={e => setField('description', e.target.value)} placeholder="Breve descripción del plato…" style={{ ...inputStyle, marginBottom: 10 }} maxLength={160} />
 
         <label style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14, cursor: 'pointer' }}>
           <input type="checkbox" checked={form.available} onChange={e => setField('available', e.target.checked)} style={{ width: 15, height: 15 }} />
@@ -720,10 +630,10 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
           </button>
           <button onClick={handleSave} disabled={saving} style={{
             flex: 2, padding: 11, borderRadius: 'var(--r2)', border: 'none',
-            background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, var(--amber), var(--amber2))',
+            background: saving ? 'var(--ink3)' : '#8A6418',
             color: saving ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 12, cursor: saving ? 'not-allowed' : 'pointer',
             display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-          }}>{saving ? <><Loader2 size={13} style={{animation:'spin .8s linear infinite'}}/> Guardando…</> : isEdit ? <><Save size={13}/> Guardar cambios</> : <><PlusCircle size={13}/> Crear producto</>}</button>
+          }}>{saving ? <><Loader2 size={13} style={{animation:'spin .8s linear infinite'}}/> Guardando…</> : isEdit ? <><Save size={13}/> Guardar cambios</> : <><PlusCircle size={13}/> Crear plato</>}</button>
         </div>
       </div>
     </div>

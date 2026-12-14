@@ -2,8 +2,8 @@ import { createContext, useContext, useState, useEffect, useMemo, useCallback } 
 import { DEMO_MODE, DB } from '@/services/supabase'
 import { MENU } from '@/data/menu'
 import { IMG_PLACEHOLDER } from '@/utils/image'
+import { normalizeVariants, hasVariants, variantPriceRange, baseProductId } from '@/utils/variants'
 import { useAuth } from '@/features/auth/AuthContext'
-import { normalizeVariants, minVariantPrice } from '@/utils/variants'
 
 const DEFAULT_INVENTORY = MENU.map(item => ({
   id:        `inv-${item.id}`,
@@ -110,21 +110,6 @@ export function InventoryProvider({ children }) {
     return () => { mounted = false; unsubInv(); unsubItems() }
   }, [])
 
-  // ── Precio de costo (tabla menu_item_costos, solo admin) ───────────────────
-  // Se recarga al cambiar de usuario: antes del login (o para un usuario que
-  // no es admin) RLS devuelve 0 filas → costs vacío, sin error.
-  const [costs, setCosts]               = useState({})
-  const [costsMissing, setCostsMissing] = useState(false)
-  const isAdmin = user?.role === 'admin'
-  useEffect(() => {
-    if (DEMO_MODE || !isAdmin) { setCosts({}); return }
-    let mounted = true
-    DB.getMenuCosts()
-      .then(({ costs: c, missing }) => { if (mounted) { setCosts(c); setCostsMissing(missing) } })
-      .catch(e => console.warn('[Costos] carga falló:', e?.message))
-    return () => { mounted = false }
-  }, [isAdmin, user?.uid])
-
   const loading = invLoading || menuItemsLoading
 
   // Relee el catálogo dinámico desde la base de datos (p. ej. tras importar
@@ -158,6 +143,9 @@ export function InventoryProvider({ children }) {
     if (numStock !== null && (isNaN(numStock) || numStock < 0)) return // entrada inválida — no-op
     const data = { stock: numStock, ...(numStock === 0 ? { available: false } : {}) }
     if (item.source === 'custom') {
+      // Estaba AGOTADO por stock (0) y entra mercadería → vuelve a estar disponible
+      // (misma regla que adjust_menu_stock en la base de datos).
+      if (item.stock === 0 && numStock !== null && numStock > 0) data.available = true
       setMenuItems(prev => prev.map(m => m.id === item.id ? { ...m, ...data } : m))
       if (DEMO_MODE) return
       return DB.updateMenuItem(item.id, data).catch(e => console.error('updateStock:', e))
@@ -168,136 +156,61 @@ export function InventoryProvider({ children }) {
     return DB.updateInventoryItem(item.invId, data).catch(e => console.error('updateStock:', e))
   }, [])
 
-  // Umbral de "Stock bajo" — '' / null = sin alerta. Para productos custom
-  // requiere la columna menu_items.alert_at (migracion-stock-alertas-compras.sql):
-  // si aún no existe, se revierte el cambio en pantalla y se lanza un error
-  // con un mensaje claro para que el panel lo muestre.
-  const updateAlertAt = useCallback(async (item, value) => {
-    const num = value === '' || value === null || value === undefined ? null : Number(value)
-    if (num !== null && (!Number.isInteger(num) || num < 0)) {
-      throw new Error('La alerta debe ser un número entero mayor o igual a 0')
-    }
-    const prevVal = item.alertAt ?? null
-    if (num === prevVal) return
-    if (item.source === 'custom') {
-      setMenuItems(prev => prev.map(m => m.id === item.id ? { ...m, alertAt: num } : m))
-      if (DEMO_MODE) return
-      try {
-        await DB.updateMenuItem(item.id, { alertAt: num })
-      } catch (e) {
-        setMenuItems(prev => prev.map(m => m.id === item.id ? { ...m, alertAt: prevVal } : m))
-        const msg = String(e?.message || '')
-        if (/alert_at/i.test(msg) || e?.code === 'PGRST204' || e?.code === '42703') {
-          throw new Error('Falta ejecutar migracion-stock-alertas-compras.sql en Supabase para guardar la alerta')
-        }
-        throw e
-      }
-      return
-    }
-    if (!item.invId) return
-    setInventory(prev => prev.map(i => i.id === item.invId ? { ...i, alertAt: num } : i))
-    if (DEMO_MODE) return DemoInvStore.update(item.invId, { alertAt: num })
-    try {
-      await DB.updateInventoryItem(item.invId, { alertAt: num })
-    } catch (e) {
-      setInventory(prev => prev.map(i => i.id === item.invId ? { ...i, alertAt: prevVal } : i))
-      throw e
-    }
-  }, [])
-
-  // Precio de costo por producto ('' / null = sin costo). Solo productos
-  // custom (los del catálogo dinámico, que es donde vive todo el menú hoy).
-  const updateCost = useCallback(async (item, value) => {
-    if (item.source !== 'custom') throw new Error('El costo solo se puede asignar a productos del catálogo')
-    const num = value === '' || value === null || value === undefined ? null : Math.round(Number(value) * 100) / 100
-    if (num !== null && (!isFinite(num) || num < 0)) throw new Error('El costo debe ser un número mayor o igual a 0')
-    const prevVal = costs[item.id] ?? null
-    if (num === prevVal) return
-    const applyLocal = v => setCosts(prev => {
-      const next = { ...prev }
-      if (v === null) delete next[item.id]; else next[item.id] = v
+  // Suma/resta `delta` al stock de un producto (botones +/- de Stock e
+  // ingresos desde Compras). Con la migración, la base de datos lo hace en una
+  // sola operación — nunca pisa una venta simultánea. Sin ella (o en platos
+  // estáticos / modo demo), usa el método anterior: fija el valor calculado.
+  // Devuelve el stock resultante.
+  const adjustStock = useCallback(async (item, delta) => {
+    const d = Math.trunc(Number(delta))
+    if (!isFinite(d) || d === 0) return item.stock ?? null
+    const fallback = async () => {
+      const next = Math.max(0, (item.stock ?? 0) + d)
+      await updateStock(item, next)
       return next
-    })
-    applyLocal(num)
-    if (DEMO_MODE) return
-    try {
-      await DB.setMenuCost(item.id, num)
-      DB.logAudit({
-        actorId: user?.uid, actorName: user?.name, action: 'cost_change',
-        entity: 'menu_item_costos', entityId: item.id,
-        detail: { plato: item.name, antes: prevVal, despues: num },
-      })
-    } catch (e) {
-      applyLocal(prevVal)
-      const msg = String(e?.message || '')
-      if (e?.code === '42P01' || e?.code === 'PGRST205' || /menu_item_costos/i.test(msg)) {
-        setCostsMissing(true)
-        throw new Error('Falta ejecutar migracion-kardex-costos.sql en Supabase para guardar costos')
-      }
-      throw e
     }
-  }, [costs, user])
+    if (item.source !== 'custom' || DEMO_MODE) return fallback()
 
-  // Historial de movimientos de stock (kardex). Solo lectura.
-  const getStockMovements = useCallback((opts) => {
-    if (DEMO_MODE) return Promise.resolve({ rows: [], missing: false })
-    return DB.getStockMovements(opts)
-  }, [])
-
-  // Suma unidades al stock (mercadería que entra desde Compras). Para
-  // productos custom usa la función atómica add_menu_stock; si la migración
-  // aún no se ejecutó, cae al método anterior (leer stock actual y guardar).
-  // Si el producto estaba en 0 (agotado), vuelve a quedar disponible.
-  // Devuelve el stock nuevo. Lanza error si no se pudo guardar.
-  // egresoId (opcional): compra que originó la suma — permite restarla si
-  // luego se elimina esa compra (ver DB.addMenuStock).
-  const addStock = useCallback(async (item, qty, egresoId = null) => {
-    const n = Number(qty)
-    if (!Number.isInteger(n) || n < 1 || n > 100000) throw new Error('La cantidad a sumar debe ser un número entero mayor a 0')
-    const cur = item.stock ?? null
-    const fallbackStock = (cur ?? 0) + n
-    const fallbackData = { stock: fallbackStock, ...(cur === 0 ? { available: true } : {}) }
-
-    let newStock = fallbackStock
-    if (item.source === 'custom') {
-      if (DEMO_MODE) {
-        setMenuItems(prev => prev.map(m => m.id === item.id ? { ...m, ...fallbackData } : m))
-        return newStock
-      }
-      const row = await DB.addMenuStock(item.id, n, egresoId)
-      if (row) {
-        newStock = Number(row.stock)
-        setMenuItems(prev => prev.map(m => m.id === item.id
-          ? { ...m, stock: newStock, ...(row.available !== undefined ? { available: row.available } : {}) }
-          : m))
-      } else {
-        // Respaldo: migración aún no ejecutada
-        await DB.updateMenuItem(item.id, fallbackData)
-        setMenuItems(prev => prev.map(m => m.id === item.id ? { ...m, ...fallbackData } : m))
-      }
-    } else {
-      if (!item.invId) throw new Error('Producto no encontrado en el inventario')
-      if (DEMO_MODE) {
-        DemoInvStore.update(item.invId, fallbackData)
-        return newStock
-      }
-      await DB.updateInventoryItem(item.invId, fallbackData)
-      setInventory(prev => prev.map(i => i.id === item.invId ? { ...i, ...fallbackData } : i))
+    const res = await DB.adjustMenuStock(item.id, d)
+    if (res === false) return fallback() // migración aún no ejecutada
+    if (res && typeof res === 'object' && res.id) {
+      setMenuItems(prev => prev.map(m => m.id === res.id
+        ? { ...m, stock: res.stock ?? null, available: res.available ?? m.available }
+        : m))
     }
     DB.logAudit({
-      actorId: user?.uid, actorName: user?.name, action: 'stock_add',
-      entity: item.source === 'custom' ? 'menu_items' : 'inventory',
-      entityId: item.source === 'custom' ? item.id : item.invId,
-      detail: { plato: item.name, antes: cur, sumado: n, despues: newStock },
+      actorId: user?.uid, actorName: user?.name, action: 'stock_adjust',
+      entity: 'menu_items', entityId: item.id,
+      detail: { plato: item.name, cambio: d, antes: item.stock ?? null, despues: res?.stock ?? null },
     })
-    return newStock
-  }, [user])
+    return res?.stock ?? null
+  }, [updateStock, user])
+
+  // Umbral de "Stock bajo" por producto ('' o null = sin alerta).
+  // Solo productos del catálogo dinámico (menu_items).
+  const updateAlertAt = useCallback(async (item, value) => {
+    if (item.source !== 'custom') return
+    const num = value === '' || value === null || value === undefined ? null : Number(value)
+    if (num !== null && (!Number.isInteger(num) || num < 0)) throw new Error('El aviso debe ser un número entero de 0 o más')
+    if (num === (item.alertAt ?? null)) return
+    const prevVal = item.alertAt ?? null
+    setMenuItems(prev => prev.map(m => m.id === item.id ? { ...m, alertAt: num } : m))
+    if (DEMO_MODE) return
+    try {
+      await DB.updateMenuItem(item.id, { alertAt: num })
+    } catch (e) {
+      setMenuItems(prev => prev.map(m => m.id === item.id ? { ...m, alertAt: prevVal } : m))
+      const msg = String(e?.message || '')
+      if (/alert_at/i.test(msg) || e?.code === 'PGRST204' || e?.code === '42703') {
+        throw new Error('Falta ejecutar migracion-stock-alertas-ingresos.sql en Supabase para guardar el aviso de stock bajo.')
+      }
+      throw e
+    }
+  }, [])
 
   // Precio editable por plato — null/'' revierte al precio por defecto del menú
   // (solo aplica a platos estáticos; los personalizados siempre requieren precio).
   const updatePrice = useCallback(async (item, price) => {
-    // Con tamaños, el precio sale de cada tamaño (se edita en el formulario)
-    if (Array.isArray(item?.variants) && item.variants.length) return
     const numPrice = price === '' || price === null || price === undefined ? null : Number(price)
     if (numPrice !== null && (isNaN(numPrice) || numPrice < 0)) return // entrada inválida — no-op
     const logPriceChange = () => DB.logAudit({
@@ -308,6 +221,8 @@ export function InventoryProvider({ children }) {
     })
     if (item.source === 'custom') {
       if (numPrice === null || numPrice <= 0) return // los platos custom no pueden quedar sin precio
+      // Los precios de un plato con tamaños se editan en su formulario.
+      if (hasVariants(item)) return
       setMenuItems(prev => prev.map(m => m.id === item.id ? { ...m, price: numPrice } : m))
       if (DEMO_MODE) return
       return DB.updateMenuItem(item.id, { price: numPrice })
@@ -345,12 +260,9 @@ export function InventoryProvider({ children }) {
     if (!name) throw new Error('El nombre es obligatorio')
     const cat = (data?.cat || '').trim()
     if (!cat) throw new Error('La categoría es obligatoria')
+    // Tamaños (Fuente P./M./G.): si los hay, el precio base es el más bajo.
     const variants = normalizeVariants(data?.variants)
-    if (Array.isArray(data?.variants) && data.variants.length && variants.length < 2) {
-      throw new Error('Con tamaños, ingresa al menos 2 tamaños con nombre y precio mayor a 0')
-    }
-    // Con tamaños, el precio "base" del producto es el del tamaño más barato
-    const price = variants.length ? minVariantPrice(variants) : Number(data?.price)
+    const price = variants ? variantPriceRange({ variants }).min : Number(data?.price)
     if (!isFinite(price) || price <= 0) throw new Error('El precio debe ser un número mayor a 0')
 
     const payload = {
@@ -358,7 +270,7 @@ export function InventoryProvider({ children }) {
       imgUrl:      data.imgUrl || null,
       description: (data.description || '').trim() || null,
       available:   data.available ?? true,
-      ...(variants.length ? { variants } : {}),
+      ...(variants ? { variants } : {}),
     }
 
     if (DEMO_MODE) {
@@ -405,29 +317,18 @@ export function InventoryProvider({ children }) {
     if ('description' in data) payload.description = (data.description || '').trim() || null
     if ('available'   in data) payload.available   = data.available
     if ('variants'    in data) {
-      const variants = normalizeVariants(data.variants)
-      if (Array.isArray(data.variants) && data.variants.length && variants.length < 2) {
-        throw new Error('Con tamaños, ingresa al menos 2 tamaños con nombre y precio mayor a 0')
-      }
-      payload.variants = variants
-      // Con tamaños, el precio "base" es el del tamaño más barato
-      if (variants.length) payload.price = minVariantPrice(variants)
+      payload.variants = normalizeVariants(data.variants)
+      // Con tamaños, el precio base es siempre el más bajo de ellos.
+      if (payload.variants) payload.price = variantPriceRange(payload).min
     }
 
-    let previous = null
-    setMenuItems(prev => prev.map(m => {
-      if (m.id !== item.id) return m
-      previous = m
-      return { ...m, ...payload }
-    }))
+    setMenuItems(prev => prev.map(m => m.id === item.id ? { ...m, ...payload } : m))
     if (DEMO_MODE) return
     try {
       const result = await DB.updateMenuItem(item.id, payload)
       DB.logAudit({ actorId: user?.uid, actorName: user?.name, action: 'menu_item_update', entity: 'menu_items', entityId: item.id, detail: payload })
       return result
     } catch (e) {
-      // Revertir el cambio en pantalla: lo guardado sigue siendo lo anterior
-      if (previous) setMenuItems(prev => prev.map(m => m.id === item.id ? previous : m))
       console.error('updateMenuItem:', e)
       throw e
     }
@@ -475,17 +376,22 @@ export function InventoryProvider({ children }) {
 
   // Descuenta stock al realizar una venta. orderItems = [{id, qty}] — id puede
   // ser el id numérico del menú estático o el uuid de un plato custom.
-  const deductStock = useCallback(async (rawItems) => {
-    // Junta las líneas del MISMO producto (p. ej. Fuente M. + Fuente G. del
-    // mismo plato comparten stock) para descontar una sola vez la suma.
-    const merged = new Map()
-    for (const oi of rawItems || []) {
+  const deductStock = useCallback(async (orderItems) => {
+    // Nota: los INSUMOS (materia prima) no se descuentan aquí — lo hace la
+    // base de datos con un trigger sobre `orders` (migracion-insumos-recetas.sql),
+    // que además devuelve lo descontado si el pedido se anula o cambia.
+    // Un plato con tamaños llega como '<id>~m'. El stock es del plato base,
+    // así que se agrupa por el id base (dos tamaños del mismo plato suman).
+    const byBase = new Map()
+    for (const oi of orderItems || []) {
       if (!oi || oi.id == null) continue
-      const q = Number(oi.qty) || 0
-      if (q <= 0) continue
-      merged.set(oi.id, (merged.get(oi.id) || 0) + q)
+      const qty = Number(oi.qty) || 0
+      if (qty <= 0) continue
+      const id = baseProductId(oi.id)
+      byBase.set(id, (byBase.get(id) || 0) + qty)
     }
-    const orderItems = [...merged.entries()].map(([id, qty]) => ({ id, qty }))
+    orderItems = [...byBase.entries()].map(([id, qty]) => ({ id, qty }))
+
     const staticDeduct = orderItems
       .map(oi => ({ inv: inventory.find(i => i.menuId === oi.id), qty: oi.qty }))
       .filter(x => x.inv && x.inv.stock !== null && x.inv.stock > 0)
@@ -582,12 +488,11 @@ export function InventoryProvider({ children }) {
       available:   mi.available,
       stock:       mi.stock ?? null,
       alertAt:     mi.alertAt ?? null,
-      variants:    Array.isArray(mi.variants) ? mi.variants : [],   // tamaños (Fuente P./M./G.)
-      cost:        costs[mi.id] ?? null, // solo visible para el admin
+      variants:    mi.variants ?? null,
     }))
 
     return [...staticItems, ...customItems]
-  }, [inventory, menuItems, costs])
+  }, [inventory, menuItems])
 
   // Lista de categorías reactiva — incluye las nuevas categorías que el
   // admin haya escrito al crear un plato, además de las 3 originales.
@@ -615,7 +520,7 @@ export function InventoryProvider({ children }) {
       effectiveMenu, effectiveCategories, hiddenStaticItems,
       menuItemsTableMissing,
       toggleAvailable, updateStock, updatePrice, updateImage, deductStock,
-      updateAlertAt, addStock, updateCost, costsMissing, getStockMovements,
+      adjustStock, updateAlertAt,
       addMenuItem, updateMenuItem, removeMenuItem, restoreMenuItem, refreshMenuItems,
     }}>
       {children}

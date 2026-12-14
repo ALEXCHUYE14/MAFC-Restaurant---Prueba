@@ -92,8 +92,8 @@ $$;
 -- SECURITY DEFINER ya garantiza que corra con privilegios elevados,
 -- pero se otorgan explícitamente los roles que pueden invocar la función
 -- a través de supabase.rpc('ejecutar_cierre_caja_total').
-REVOKE ALL   ON FUNCTION public.ejecutar_cierre_caja_total() FROM PUBLIC, anon;
--- (antes: GRANT ... TO anon — inseguro; ver migracion-seguridad-auditoria.sql)
+REVOKE ALL   ON FUNCTION public.ejecutar_cierre_caja_total() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.ejecutar_cierre_caja_total() TO anon;
 GRANT EXECUTE ON FUNCTION public.ejecutar_cierre_caja_total() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.ejecutar_cierre_caja_total() TO service_role;
 

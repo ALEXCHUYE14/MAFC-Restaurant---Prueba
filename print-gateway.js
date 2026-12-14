@@ -34,6 +34,7 @@ const PRINTER_IP   = process.env.PRINTER_IP   || '192.168.1.200';
 const PRINTER_PORT = parseInt(process.env.PRINTER_PORT || '9100', 10);
 const GATEWAY_PORT = parseInt(process.env.GATEWAY_PORT || '8008', 10);
 const TIMEOUT_MS   = 6000; // 6 s — timeout de conexión a la impresora
+const MAX_BODY_BYTES = 256 * 1024; // 256 KB — muy por encima de cualquier ticket real
 
 /* ── Headers CORS — necesario para peticiones desde el browser ── */
 const CORS_HEADERS = {
@@ -85,10 +86,26 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // Recoger el cuerpo (datos ESC/POS en binario)
+  // Recoger el cuerpo (datos ESC/POS en binario). Límite de tamaño para que
+  // nadie en la red pueda agotar la memoria de esta PC con un envío gigante
+  // (un ticket real pesa pocos KB).
   const chunks = [];
-  req.on('data', chunk => chunks.push(chunk));
+  let received = 0;
+  let aborted  = false;
+  req.on('data', chunk => {
+    if (aborted) return;
+    received += chunk.length;
+    if (received > MAX_BODY_BYTES) {
+      aborted = true;
+      res.writeHead(413, { ...CORS_HEADERS, 'Content-Type': 'text/plain' });
+      res.end('Ticket demasiado grande');
+      req.destroy();
+      return;
+    }
+    chunks.push(chunk);
+  });
   req.on('end', async () => {
+    if (aborted) return;
     const body = Buffer.concat(chunks);
     if (!body.length) {
       res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'text/plain' });

@@ -65,7 +65,7 @@ export default class ErrorBoundary extends Component {
       <div style={{
         display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
         gap: 14, padding: '48px 24px', textAlign: 'center', minHeight: 280,
-        fontFamily: "'Inter', system-ui, sans-serif",
+        fontFamily: "'Outfit', sans-serif",
       }}>
         <div style={{
           width: 56, height: 56, borderRadius: 16,
@@ -75,10 +75,10 @@ export default class ErrorBoundary extends Component {
           <AlertTriangle size={26} color="#C0392B" strokeWidth={1.75}/>
         </div>
         <div>
-          <div style={{ fontSize: 16, fontWeight: 700, color: '#1F1D1B' }}>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#1F1D1A' }}>
             {this.props.label ? `Algo falló en ${this.props.label}` : 'Algo salió mal en esta sección'}
           </div>
-          <div style={{ fontSize: 13, color: '#57534E', marginTop: 6, maxWidth: 360 }}>
+          <div style={{ fontSize: 13, color: '#5C574F', marginTop: 6, maxWidth: 360 }}>
             Tus datos están a salvo — el error quedó solo en esta parte de la pantalla.
             Puedes intentar de nuevo o recargar la página si el problema continúa.
           </div>
@@ -88,7 +88,7 @@ export default class ErrorBoundary extends Component {
             onClick={this.reset}
             style={{
               padding: '9px 18px', borderRadius: 9, border: 'none', cursor: 'pointer',
-              background: '#8C6D2C', color: '#fff', fontWeight: 700, fontSize: 13,
+              background: '#9A6F1F', color: '#fff', fontWeight: 700, fontSize: 13,
             }}
           >
             Reintentar
@@ -97,8 +97,8 @@ export default class ErrorBoundary extends Component {
             onClick={() => window.location.reload()}
             style={{
               padding: '9px 18px', borderRadius: 9, cursor: 'pointer',
-              background: '#fff', color: '#1F1D1B', fontWeight: 700, fontSize: 13,
-              border: '1px solid #E8E5E0',
+              background: '#fff', color: '#1F1D1A', fontWeight: 700, fontSize: 13,
+              border: '1px solid #E7E4DE',
             }}
           >
             Recargar página
@@ -107,8 +107,8 @@ export default class ErrorBoundary extends Component {
         {import.meta.env?.DEV && (
           <pre style={{
             marginTop: 8, maxWidth: 520, overflow: 'auto', textAlign: 'left',
-            fontSize: 11, color: '#A4301F', background: 'rgba(192,57,43,.08)',
-            border: '1px solid rgba(192,57,43,.25)', borderRadius: 8, padding: 10,
+            fontSize: 11, color: '#A93226', background: '#FCEFEC',
+            border: '1px solid #F3CFCA', borderRadius: 8, padding: 10,
           }}>
             {String(error?.stack || error?.message || error)}
           </pre>

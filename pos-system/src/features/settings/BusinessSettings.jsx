@@ -4,6 +4,7 @@ import { uploadPaymentQr } from '@/services/storage'
 import { useAuth } from '@/features/auth/AuthContext'
 import { DB } from '@/services/supabase'
 import { handleImgError } from '@/utils/image'
+import { ALERTA_MIN_MIN, ALERTA_MIN_MAX } from '@/utils/kitchenTiming'
 import { AlertTriangle, Loader2, Save, Upload, RotateCw, Trash2 } from 'lucide-react'
 
 /* ══════════════════════════════════════════════════════════════════
@@ -34,15 +35,15 @@ const inputStyle = {
 // o quedó solo en este dispositivo (falta correr la migración).
 export function SyncBadge({ synced }) {
   if (synced === true) {
-    return <span style={badge('#2E8B57')}>● Sincronizado con los meseros</span>
+    return <span style={badge('#2E8556')}>● Sincronizado con los meseros</span>
   }
   if (synced === false) {
-    return <span style={{...badge('#B5832A'), display:'inline-flex', alignItems:'center', gap:4}}><AlertTriangle size={10}/> Solo en este dispositivo</span>
+    return <span style={{...badge('#B7791F'), display:'inline-flex', alignItems:'center', gap:4}}><AlertTriangle size={10}/> Solo en este dispositivo</span>
   }
   return <span style={badge('var(--fog)')}>… verificando</span>
 }
 const badge = color => ({
-  fontSize: 10, fontWeight: 700, color, background: 'rgba(168,162,158,.12)',
+  fontSize: 10, fontWeight: 700, color, background: 'rgba(168,161,150,.12)',
   padding: '3px 10px', borderRadius: 10, whiteSpace: 'nowrap',
 })
 
@@ -94,6 +95,21 @@ export default function BusinessSettings() {
       direccion:     form.direccion.trim(),
       yapeNumero:    form.yapeNumero.trim(),
       yapeTitular:   form.yapeTitular.trim(),
+    }
+    // Precio por envase: solo si la base ya tiene la columna (si no, el
+    // guardado completo fallaría por una columna inexistente).
+    if (business.envasesDisponibles) {
+      const pe = Number(String(form.envasePrecio).replace(',', '.'))
+      if (!Number.isFinite(pe) || pe < 0 || pe > 100) { flash(false, 'El precio por envase debe estar entre S/0.00 y S/100.00'); return }
+      patch.envasePrecio = Math.round(pe * 100) / 100
+    }
+    // Alerta de cocina: mismo criterio (solo si la columna existe)
+    if (business.cocinaAlertaDisponible) {
+      const am = Number(form.cocinaAlertaMin)
+      if (!Number.isInteger(am) || am < ALERTA_MIN_MIN || am > ALERTA_MIN_MAX) {
+        flash(false, `La alerta de cocina debe ser un número entero entre ${ALERTA_MIN_MIN} y ${ALERTA_MIN_MAX} minutos`); return
+      }
+      patch.cocinaAlertaMin = am
     }
 
     setSaving(true)
@@ -209,6 +225,34 @@ export default function BusinessSettings() {
             placeholder="Nombre del titular" style={inputStyle}
           />
         </div>
+        <div>
+          <label style={labelStyle}>Precio por envase descartable (S/)</label>
+          {business.envasesDisponibles ? (
+            <input
+              id="cfg-envase" type="number" min="0" max="100" step="0.10" value={form.envasePrecio}
+              onChange={e => setField('envasePrecio', e.target.value)}
+              placeholder="1.00" style={inputStyle}
+            />
+          ) : (
+            <div style={{ fontSize: 11, color: '#B7791F', lineHeight: 1.4 }}>
+              Para cobrar envases ejecuta migracion-mejoras-local.sql en Supabase.
+            </div>
+          )}
+        </div>
+        <div>
+          <label style={labelStyle}>Alerta de pedido demorado en cocina (min)</label>
+          {business.cocinaAlertaDisponible ? (
+            <input
+              id="cfg-cocina-alerta" type="number" min={ALERTA_MIN_MIN} max={ALERTA_MIN_MAX} step="1" value={form.cocinaAlertaMin}
+              onChange={e => setField('cocinaAlertaMin', e.target.value)}
+              placeholder="20" style={inputStyle}
+            />
+          ) : (
+            <div style={{ fontSize: 11, color: '#B7791F', lineHeight: 1.4 }}>
+              Usa 20 min. Para cambiarlo ejecuta migracion-cocina-alertas.sql en Supabase.
+            </div>
+          )}
+        </div>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
@@ -216,7 +260,7 @@ export default function BusinessSettings() {
           onClick={handleSave} disabled={saving}
           style={{
             padding: '9px 20px', borderRadius: 'var(--r2)', border: 'none',
-            background: saving ? 'var(--ink3)' : 'linear-gradient(135deg, #B5832A, #94681F)',
+            background: saving ? 'var(--ink3)' : '#8A6418',
             color: saving ? 'var(--fog)' : '#fff', fontWeight: 800, fontSize: 12,
             cursor: saving ? 'not-allowed' : 'pointer', letterSpacing: .3,
             display: 'flex', alignItems: 'center', gap: 6,
@@ -227,9 +271,9 @@ export default function BusinessSettings() {
       {msg && (
         <div style={{
           marginTop: 8, padding: '8px 12px', borderRadius: 8, fontSize: 12, lineHeight: 1.5,
-          background: msg.ok ? 'rgba(46,139,87,.10)' : 'rgba(192,57,43,.10)',
-          border: `1px solid ${msg.ok ? 'rgba(46,139,87,.3)' : 'rgba(192,57,43,.3)'}`,
-          color: msg.ok ? '#2E8B57' : '#C0392B',
+          background: msg.ok ? 'rgba(46,133,86,.10)' : 'rgba(192,57,43,.10)',
+          border: `1px solid ${msg.ok ? 'rgba(46,133,86,.3)' : 'rgba(192,57,43,.3)'}`,
+          color: msg.ok ? '#2E8556' : '#C0392B',
           display: 'flex', alignItems: 'center', gap: 5,
         }}>{!msg.ok && <AlertTriangle size={13}/>}{msg.text}</div>
       )}
@@ -254,7 +298,7 @@ export default function BusinessSettings() {
                 style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
               />
             ) : (
-              <span style={{ fontSize: 11, color: '#A8A29E', textAlign: 'center', lineHeight: 1.4 }}>
+              <span style={{ fontSize: 11, color: '#A8A196', textAlign: 'center', lineHeight: 1.4 }}>
                 Sin QR<br />cargado
               </span>
             )}
@@ -300,5 +344,7 @@ function toForm(b) {
     direccion:     b.direccion || '',
     yapeNumero:    b.yapeNumero || '',
     yapeTitular:   b.yapeTitular || '',
+    envasePrecio:  String(b.envasePrecio ?? 1),
+    cocinaAlertaMin: String(b.cocinaAlertaMin ?? 20),
   }
 }

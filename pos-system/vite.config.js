@@ -42,7 +42,17 @@ export default defineConfig({
         mesero: resolve(__dirname, 'mesero.html'),
         cocina: resolve(__dirname, 'cocina.html'),
         carta:  resolve(__dirname, 'carta.html'), // carta digital pública (QR)
-        encuesta: resolve(__dirname, 'encuesta.html'), // encuesta de satisfacción (enlace por WhatsApp)
+      },
+      output: {
+        // Librerías compartidas por las 4 apps en trozos propios: cambian
+        // poco, así el navegador las reusa de caché entre despliegues.
+        // (jsPDF ya va aparte porque se importa a pedido.)
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'vendor-react'
+          if (id.includes('@supabase')) return 'vendor-supabase'
+          return undefined
+        },
       },
     },
   },

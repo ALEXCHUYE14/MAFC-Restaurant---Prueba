@@ -1,4 +1,3 @@
-import PayIcon from '@/components/PayIcon'
 import { useState, useMemo, useRef, useCallback, useEffect } from 'react'
 import { useOrders } from '@/features/orders/OrdersContext'
 import { useAuth } from '@/features/auth/AuthContext'
@@ -6,43 +5,29 @@ import { useExpenses } from '@/features/expenses/ExpensesContext'
 import { useCaja } from '@/features/cashier/CajaContext'
 import OrderCard from '@/features/orders/OrderCard'
 import { formatPEN } from '@/utils/currency'
-import { formatFullDate } from '@/utils/dates'
-import { generateDailySalesReport } from '@/utils/pdf'
-import { DB, DEMO_MODE, isMissingRpcError, supabase } from '@/services/supabase'
-import ComprobanteModal from '@/features/facturacion/ComprobanteModal'
-import { FACTURACION_ACTIVA, obtenerComprobantes, NOMBRE_TIPO, ESTADOS } from '@/features/facturacion/facturacion'
+import { formatFullDate, limaDateKey } from '@/utils/dates'
+// jsPDF se descarga a pedido (trozo aparte); se precarga al abrir el panel
+const generateDailySalesReport = (...a) => import('@/utils/pdf').then(m => m.generateDailySalesReport(...a))
+import { DB, DEMO_MODE } from '@/services/supabase'
 import { printReceipt } from '@/utils/print'
-import * as IDB from '@/services/offlineDB'
 import {
-  Banknote, CreditCard, Smartphone, Wallet, Check, AlertTriangle, LogOut,
-  FileText, Flag, Printer, RotateCw, Bell, CheckCircle2, Circle, Loader2, Ban,
+  DIRECT_TO_CASHIER_ZONES, EGRESO_METODOS_DIGITALES,
+  isPedidoAbierto, isPedidoCobrado, isMissingRpcError, parseCierreError, mapCierreResumen,
+  pedidoLabel, statusLabelCorto,
+} from '@/utils/cashReport'
+import * as IDB from '@/services/offlineDB'
+import { closeBlockedMessage } from '@/utils/offlineQueue'
+import {
+  Banknote, CreditCard, Smartphone, Wallet, AlertTriangle, LogOut,
+  FileText, Flag, Printer, RotateCw, Bell, CheckCircle2, Circle, Loader2,
+  Lock, ChevronDown, ChevronUp,
 } from 'lucide-react'
 
 const PAYMENT_ICONS = { efectivo: Banknote, tarjeta: CreditCard, yape: Smartphone, plin: Smartphone }
 
-// Zonas sin mesero en la cadena — van directamente de Cocina "Listo" a Caja "Por Cobrar"
-const DIRECT_TO_CASHIER_ZONES = ['Para Llevar', 'Delivery', 'Recojo en Local']
-
 const PM_DISPLAY = { efectivo: 'Efectivo', yape: 'Yape', tarjeta: 'Tarjeta', plin: 'Plin' }
 
-// Pedido sin cobrar = no cobrado, no anulado, no archivado (misma regla que
-// la base de datos en migracion-cierres-turno.sql).
-function isOpenOrderStatus(status) {
-  const s = String(status || '')
-  return !s.startsWith('Pagado') && !['paid', 'anulado', 'archivado'].includes(s)
-}
-const ORDER_STATUS_LABEL = {
-  pending: 'pendiente', preparing: 'en cocina', in_progress: 'en cocina',
-  ready: 'listo', served: 'servido sin cobrar',
-}
-function openOrderLabel(o) {
-  let customer = null
-  try { customer = JSON.parse(o?.notes || '{}').customerName || null } catch (_) { /* notas no JSON */ }
-  const where = Number(o?.table_number) > 0 ? `Mesa ${o.table_number}` : (o?.zone || 'Externo')
-  const who   = o?.waiter_name || customer || '—'
-  return `${where} · ${who}`
-}
-const num2 = v => Math.round((Number(v) || 0) * 100) / 100
+const AVISO_SIN_HISTORIAL = 'Ejecuta migracion-cierres-turno.sql para guardar el historial de cierres'
 
 // ── Persistencia del turno de caja ────────────────────────────────────────────
 // La sesión se guarda en localStorage para sobrevivir recargas de página.
@@ -72,8 +57,11 @@ function saveCajaSession(session) {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-export default function CashierPanel() {
-  const { orders, loading, todaySales, updateOrder, resetLocalOrders, cancelOrder } = useOrders()
+// onGoTo (opcional): navegar a otra sección del panel admin (ej. 'orders').
+export default function CashierPanel({ onGoTo } = {}) {
+  // Precarga jsPDF: si luego se cae la red, el PDF del cierre/reporte igual sale
+  useEffect(() => { import('@/utils/pdf').catch(() => {}) }, [])
+  const { orders, loading, todaySales, updateOrder, resetLocalOrders } = useOrders()
   const { user } = useAuth()
   // totalToday = suma de egresos registrados hoy — ya viene protegida contra
   // valores null/NaN dentro de ExpensesContext (reduce con `e.monto || 0`).
@@ -97,18 +85,67 @@ export default function CashierPanel() {
   // Snapshot de totales tomado ANTES de resetLocalOrders() para mostrar datos
   // correctos en el modal de éxito aunque las órdenes ya estén limpias en memoria.
   const [cierreResumen, setCierreResumen] = useState(null)
+  const [cierreError,   setCierreError]   = useState('')   // motivo legible si el cierre NO se hizo
+  const [cierreAviso,   setCierreAviso]   = useState('')   // aviso discreto (migración pendiente)
+  // Candado contra doble clic: se toma ANTES de cualquier await, así dos
+  // clics seguidos nunca ejecutan dos cierres (el servidor además tiene su
+  // propio candado + CIERRE_DUPLICADO).
+  const cierreEnCursoRef                  = useRef(false)
   const lastPrintRef                      = useRef(null)
   const [printBanner,   setPrintBanner]   = useState(null)
-  // Facturación electrónica (VITE_FACTURACION_ELECTRONICA=1)
-  const [comprobantePara, setComprobantePara] = useState(null)   // { orderId, total, titulo }
-  const [comprobantes,    setComprobantes]    = useState({})     // { [order_id]: comprobante }
-  // Verificación previa al cierre (migracion-cierres-turno.sql): resumen
-  // calculado en el servidor + pedidos sin cobrar. source: 'server' | 'local' | 'error'
-  const [cierreInfo,        setCierreInfo]        = useState(null)
-  const [cierreInfoLoading, setCierreInfoLoading] = useState(false)
-  const [cierreErr,         setCierreErr]         = useState('')
-  const [anulandoId,        setAnulandoId]        = useState(null)
-  const closingRef = useRef(false)   // evita dos cierres por doble clic
+
+  // ── Pedidos sin cobrar / mesas ocupadas (anticipa la regla del servidor) ──
+  // Se consulta TODO lo no archivado (de cualquier fecha: un pedido abierto
+  // de ayer también bloquea el cierre). Se refresca cada vez que cambia
+  // `orders` — o sea, con la suscripción Realtime que ya tiene OrdersContext,
+  // sin abrir canales nuevos.
+  const [estadoCierre, setEstadoCierre] = useState({ pedidos: [], mesas: [], loaded: false, error: '' })
+  const [resolverId,   setResolverId]   = useState(null)
+  const estadoReqRef = useRef(0)
+  const refreshEstadoCierre = useCallback(async () => {
+    if (DEMO_MODE) { setEstadoCierre(s => ({ ...s, loaded: true })); return }
+    const req = ++estadoReqRef.current
+    try {
+      const data = await DB.getEstadoCierre()
+      if (req !== estadoReqRef.current) return   // llegó una respuesta más nueva
+      setEstadoCierre({ pedidos: data.pedidos || [], mesas: data.mesas || [], loaded: true, error: '' })
+    } catch (e) {
+      if (req !== estadoReqRef.current) return
+      setEstadoCierre(s => ({ ...s, loaded: true, error: e?.message || 'sin conexión' }))
+    }
+  }, [])
+  const hayTurno = !!cajaSession
+  useEffect(() => {
+    if (!hayTurno) return undefined
+    const t = setTimeout(refreshEstadoCierre, 700)
+    return () => clearTimeout(t)
+  }, [orders, hayTurno, refreshEstadoCierre])
+
+  // Servidor + contexto: para un pedido que está en ambos manda el contexto
+  // (tiempo real, incluye pedidos offline aún sin sincronizar).
+  const pedidosVivos = useMemo(() => {
+    const byId = new Map()
+    for (const o of estadoCierre.pedidos) if (o?.id) byId.set(o.id, o)
+    for (const o of orders) if (o?.id) byId.set(o.id, o)
+    return [...byId.values()].filter(o => o.status !== 'archivado')
+  }, [estadoCierre.pedidos, orders])
+
+  const abiertos = useMemo(() => pedidosVivos
+    .filter(o => isPedidoAbierto(o.status))
+    .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || ''))),
+  [pedidosVivos])
+
+  // Mesas marcadas ocupadas SIN pedido abierto: no bloquean, el cierre las libera
+  const mesasHuerfanas = useMemo(() => {
+    const conPedido = new Set(abiertos.map(o => Number(o.table_number)).filter(n => n > 0))
+    return estadoCierre.mesas
+      .filter(m => m && m.estado !== 'libre')
+      .filter(m => !conPedido.has(Number(m.numero_mesa)) && !(m.unida_a != null && conPedido.has(Number(m.unida_a))))
+      .map(m => Number(m.numero_mesa))
+      .sort((a, b) => a - b)
+  }, [estadoCierre.mesas, abiertos])
+
+  const verificandoAbiertos = !DEMO_MODE && hayTurno && !estadoCierre.loaded
 
   // ── Apertura de caja ──────────────────────────────────────────────────────
   function handleAbrirCaja() {
@@ -133,15 +170,17 @@ export default function CashierPanel() {
   const handleUpdate = useCallback(async (orderId, changes) => {
     // Capturar el pedido en su estado actual, ANTES de que updateOrder
     // modifique el array de orders de forma optimista.
-    const orderSnapshot = orders.find(o => o.id === orderId)
+    // (pedidosVivos incluye pedidos de días anteriores que no están en `orders`)
+    const orderSnapshot = orders.find(o => o.id === orderId) || pedidosVivos.find(o => o.id === orderId)
 
     await updateOrder(orderId, changes)
+    refreshEstadoCierre()
 
     if (!changes.payment_method) return
     if (!orderSnapshot) return
 
     let customerName = null
-    try { customerName = JSON.parse(orderSnapshot.notes || '{}').customerName || null } catch (_) {}
+    try { customerName = JSON.parse(orderSnapshot.notes || '{}').customerName || null } catch (_) { /* notas sin JSON */ }
 
     const printData = {
       mesa:          orderSnapshot.table_number > 0 ? orderSnapshot.table_number : null,
@@ -154,47 +193,53 @@ export default function CashierPanel() {
       })),
       total:         orderSnapshot.total || 0,
       paymentMethod: changes.payment_method,
-      // Envases descartables (migracion-envases.sql) — desglose en el ticket
-      packagingCount: orderSnapshot.packaging_count || 0,
-      packagingUnit:  orderSnapshot.packaging_unit ?? null,
-      // Descuento (migracion-descuentos-cupones.sql) — desglose en el ticket
-      descuentoMonto: Number(orderSnapshot.descuento_monto) || 0,
-      descuentoLabel: orderSnapshot.cupon_codigo || orderSnapshot.descuento_motivo || null,
+      paymentBreakdown: Array.isArray(changes.payment_breakdown) ? changes.payment_breakdown : null,
       customerName,
+      packaging:     { count: orderSnapshot.packaging_count, unit: orderSnapshot.packaging_unit },
     }
 
     lastPrintRef.current = printData
     printReceipt(printData)
 
-    if (FACTURACION_ACTIVA) {
-      setComprobantePara({ orderId, total: orderSnapshot.total || 0, titulo: tituloPedido(orderSnapshot) })
-    }
-
     const pmName = PM_DISPLAY[changes.payment_method] || changes.payment_method
     setPrintBanner({ msg: `✓ Cobrado · ${pmName}`, pm: changes.payment_method })
     setTimeout(() => setPrintBanner(null), 12000)
-  }, [updateOrder, orders])
+  }, [updateOrder, orders, pedidosVivos, refreshEstadoCierre])
+
+  // Para pedidos que no son "por cobrar" (en cocina, listos de mesa): avanzar
+  // estado / anular desde la lista de pendientes y refrescarla al instante.
+  const updateAndRefresh = useCallback(async (orderId, changes) => {
+    await updateOrder(orderId, changes)
+    refreshEstadoCierre()
+  }, [updateOrder, refreshEstadoCierre])
 
   // "Por Cobrar" = pedidos entregados por mesero ('served')
   //              + pedidos 'ready' de zonas sin mesero (Para Llevar, Delivery, Recojo)
-  const served = useMemo(() => orders.filter(o =>
+  // (incluye los de días anteriores que quedaron sin cobrar)
+  const served = useMemo(() => pedidosVivos.filter(o =>
     o.status === 'served' ||
     (o.status === 'ready' && DIRECT_TO_CASHIER_ZONES.includes(o.zone))
-  ), [orders])
+  ), [pedidosVivos])
 
-  // Ventas cobradas — usa todaySales del contexto (idéntico al PANEL)
-  const paid = todaySales
-
-  // Comprobantes electrónicos ya emitidos de las ventas cobradas
-  const paidIdsKey = useMemo(() => (paid || []).map(o => o.id).join(','), [paid])
-  const recargarComprobantes = useCallback(() => {
-    if (!FACTURACION_ACTIVA || !paidIdsKey) return
-    obtenerComprobantes(supabase, paidIdsKey.split(',')).then(setComprobantes).catch(() => {})
-  }, [paidIdsKey])
-  useEffect(() => { recargarComprobantes() }, [recargarComprobantes])
+  // Ventas cobradas del turno = todaySales del contexto (idéntico al PANEL)
+  // + cobros aún no archivados de días anteriores (un turno que nunca se
+  // cerró). El servidor cuenta exactamente este mismo conjunto al cerrar:
+  // todo lo cobrado y no archivado. Antes esos cobros viejos se archivaban
+  // sin aparecer en ningún arqueo.
+  const cobradosAnteriores = useMemo(() => {
+    const ids = new Set(todaySales.map(o => o.id))
+    return pedidosVivos.filter(o => isPedidoCobrado(o.status) && !ids.has(o.id))
+  }, [pedidosVivos, todaySales])
+  const paid = useMemo(() => (cobradosAnteriores.length ? [...todaySales, ...cobradosAnteriores] : todaySales),
+    [todaySales, cobradosAnteriores])
 
   const totalRevenue = useMemo(() =>
     paid.reduce((s, o) => s + (o.total || 0), 0), [paid])
+  // Envases descartables cobrados hoy (ya incluidos en totalRevenue)
+  const envases = useMemo(() => paid.reduce((acc, o) => ({
+    count: acc.count + (Math.floor(Number(o.packaging_count) || 0)),
+    total: acc.total + (Number(o.packaging_total) || 0),
+  }), { count: 0, total: 0 }), [paid])
 
   // Un pedido 'mixto' (pago dividido — ver migracion-pago-mixto.sql) reparte su
   // monto entre los métodos reales de payment_breakdown. Esto alimenta
@@ -218,202 +263,150 @@ export default function CashierPanel() {
   const fondoInicial     = Number(cajaSession?.fondoInicial) || 0
   const efectivoVentas   = Number(byPayment.efectivo) || 0
   const digitalVentas    = Math.max(0, (Number(totalRevenue) || 0) - efectivoVentas)
-  const totalEgresos     = Number(totalEgresosHoy) || 0
+  // Solo los egresos pagados en EFECTIVO salen del cajón. Un gasto pagado con
+  // Yape/Plin/Tarjeta no reduce el efectivo físico — restarlo hacía que el
+  // arqueo marcara un faltante inexistente. Sin método = efectivo (como antes).
+  const totalEgresos     = useMemo(() => {
+    if (!Array.isArray(todayExpenses)) return Number(totalEgresosHoy) || 0
+    return todayExpenses
+      .filter(e => !EGRESO_METODOS_DIGITALES.includes(e?.metodoPago))
+      .reduce((s, e) => s + (Number(e?.monto) || 0), 0)
+  }, [todayExpenses, totalEgresosHoy])
   // Efectivo que debería haber físicamente en caja ahora mismo — se resta el
   // total de egresos registrados, así un egreso siempre se refleja al instante.
   const efectivoEsperado = fondoInicial + efectivoVentas - totalEgresos
 
-  // Vista previa del servidor (fuente de verdad del cierre). Si la migración
-  // no está ejecutada, se usan los montos del panel como siempre.
-  const serverPreview = cierreInfo?.source === 'server' && cierreInfo.resumen ? {
-    total:            num2(cierreInfo.resumen.total_ventas),
-    count:            Number(cierreInfo.resumen.pedidos_count) || 0,
-    efectivoVentas:   num2(cierreInfo.resumen.efectivo_ventas),
-    digitalVentas:    num2(cierreInfo.resumen.digital_ventas),
-    totalEgresos:     num2(cierreInfo.resumen.total_egresos),
-    efectivoEsperado: num2(cierreInfo.resumen.efectivo_esperado),
-  } : null
-  // Pedidos sin cobrar: del servidor (incluye días anteriores) o, si falta la
-  // migración, de los pedidos cargados en el panel.
-  const localOpenOrders = useMemo(() => orders.filter(o => isOpenOrderStatus(o.status)), [orders])
-  const openOrders = cierreInfo?.source === 'server' ? (cierreInfo.abiertos || [])
-    : cierreInfo?.source === 'local' ? localOpenOrders : null
-  const mesasHuerfanas = cierreInfo?.source === 'server' ? (cierreInfo.huerfanas || []) : []
-  const cierreBloqueado = !cierreInfo || cierreInfo.source === 'error' || (openOrders && openOrders.length > 0)
-
   const efectivoRealNum   = efectivoReal.trim() === '' ? null : Number(efectivoReal)
-  const efectivoRealValido = efectivoRealNum !== null && isFinite(efectivoRealNum) && efectivoRealNum >= 0 && efectivoRealNum <= 1000000
-  const esperadoArqueo     = serverPreview ? serverPreview.efectivoEsperado : efectivoEsperado
-  const diferenciaCaja     = efectivoRealValido ? num2(efectivoRealNum - esperadoArqueo) : null
-
-  // Carga la verificación previa al cierre
-  const loadCierreInfo = useCallback(async () => {
-    if (DEMO_MODE) { setCierreInfo({ source: 'local' }); return }
-    setCierreInfoLoading(true)
-    try {
-      const data = await DB.estadoCierreCaja(Number(cajaSession?.fondoInicial) || 0)
-      setCierreInfo({
-        source:    'server',
-        resumen:   data?.resumen || null,
-        abiertos:  Array.isArray(data?.pedidos_abiertos) ? data.pedidos_abiertos : [],
-        huerfanas: Array.isArray(data?.mesas_huerfanas) ? data.mesas_huerfanas : [],
-      })
-    } catch (e) {
-      if (isMissingRpcError(e)) setCierreInfo({ source: 'local' })
-      else setCierreInfo({ source: 'error', error: e?.message || 'sin conexión' })
-    } finally {
-      setCierreInfoLoading(false)
-    }
-  }, [cajaSession])
-
-  // Al abrir el modal, y cada vez que cambian los pedidos (Realtime ya
-  // existente en OrdersContext) mientras está abierto, se vuelve a verificar.
-  useEffect(() => {
-    if (!showCierre || cierreMsg === 'success') return
-    const t = setTimeout(() => { loadCierreInfo() }, cierreInfo ? 800 : 0)
-    return () => clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCierre, orders, cierreMsg, loadCierreInfo])
-
-  // Anular un pedido sin cobrar desde el cierre (función existente, solo admin)
-  const handleAnularAbierto = useCallback(async (o) => {
-    if (!o?.id || anulandoId) return
-    const motivo = window.prompt(`¿Anular el pedido ${openOrderLabel(o)} (${formatPEN(o.total || 0)})?\nEscribe el motivo:`)
-    if (motivo === null) return
-    if (!motivo.trim()) { alert('Escribe el motivo de la anulación.'); return }
-    setAnulandoId(o.id)
-    try {
-      await cancelOrder(o, motivo.trim())
-    } catch (e) {
-      alert(e?.message || 'No se pudo anular el pedido')
-    } finally {
-      setAnulandoId(null)
-      loadCierreInfo()
-    }
-  }, [anulandoId, cancelOrder, loadCierreInfo])
+  const efectivoRealValido = efectivoRealNum !== null && isFinite(efectivoRealNum) && efectivoRealNum >= 0
+  const diferenciaCaja     = efectivoRealValido ? efectivoRealNum - efectivoEsperado : null
 
   async function handleGenerateReport() {
     try {
       await generateDailySalesReport(paid, new Date(), todayExpenses)
-    } catch (_) {}
+    } catch (_) { /* best-effort */ }
   }
 
   // ── Cierre de Caja ─────────────────────────────────────────────────────────
   // Flujo:
   //   1. Snapshot de datos ANTES de cualquier operación asíncrona
-  //   2. Generar PDF (best-effort, no bloquea el cierre si falla)
-  //   3. RPC atómica en Supabase (fallback a archiveOrders + liberarTodasMesas)
-  //   4. Limpiar estado React local
-  //   5. Limpiar cola offline
-  //   6. Mostrar mensaje de éxito o error
-  //   7. finally: siempre liberar el estado de carga
+  //   2. RPC atómica cerrar_turno_caja (migracion-cierres-turno.sql): calcula
+  //      los montos en el servidor, guarda el arqueo en cierres_caja y limpia.
+  //      · Si la función NO existe (migración pendiente) → cierre de siempre
+  //        (ejecutar_cierre_caja_total, o archiveOrders + liberarTodasMesas).
+  //      · Ante CUALQUIER otro error (pedidos sin cobrar, red, permisos…) NO
+  //        se archiva ni se libera nada: el turno sigue abierto y se explica.
+  //   3. PDF DESPUÉS de confirmar el cierre, con los montos del servidor
+  //   4. Limpiar estado React local, cola offline y egresos
+  //   5. Mostrar el resumen (del servidor) o el error
+  //   6. finally: siempre liberar el estado de carga
   //
   // La sesión de caja (cajaSession) se borra SÓLO cuando el usuario confirma
   // "Finalizar turno" en el modal de éxito. Nunca hay redirección automática.
   const handleCierreCaja = useCallback(async () => {
-    if (cierreLoading || closingRef.current) return
+    if (cierreEnCursoRef.current || cierreLoading) return
     // Exige un arqueo válido antes de cerrar — el botón ya queda deshabilitado
     // sin esto, pero se valida de nuevo aquí por si se invoca de otra forma.
     if (!efectivoRealValido) return
-    // No se cierra con pedidos sin cobrar (el servidor lo vuelve a verificar)
-    if (cierreBloqueado) return
-    closingRef.current = true
+    // Pedidos sin cobrar: el servidor también lo rechaza, pero ni se intenta.
+    if (abiertos.length > 0) return
+    // Cobros/pedidos guardados SIN conexión que aún no llegaron al servidor:
+    // si se cierra ahora, el servidor no los cuenta en el arqueo y luego la
+    // cola se vaciaba (paso 4) → esas ventas se perdían. Se exige sincronizar.
+    // (se marca "en curso" ANTES del await: un doble clic no lanza dos cierres)
+    cierreEnCursoRef.current = true
+    if (!DEMO_MODE) {
+      let bloqueo = null
+      try { bloqueo = closeBlockedMessage(await IDB.getQueue()) } catch (_) { bloqueo = null }
+      if (bloqueo) { cierreEnCursoRef.current = false; setCierreError(bloqueo); setCierreMsg('error'); return }
+    }
     setCierreLoading(true)
     setCierreMsg('')
-    setCierreErr('')
+    setCierreError('')
+    setCierreAviso('')
 
-    // Snapshot inmutable tomado ANTES de resetLocalOrders() para que el modal
-    // de éxito y el PDF tengan los datos aunque orders ya esté en [].
-    const paidSnap      = [...paid]
-    const cajaSnap      = cajaSession ? { ...cajaSession } : null
-    const expensesSnap  = [...todayExpenses]
-    const localSnap = {
-      total: totalRevenue, count: paid.length, byPayment: { ...byPayment },
-      efectivoVentas, digitalVentas, totalEgresos, efectivoEsperado,
+    // Snapshot inmutable tomado ANTES de resetLocalOrders() — se usa solo en
+    // el cierre de respaldo (sin migración), cuando no hay datos del servidor.
+    const paidSnap             = [...paid]
+    const cajaSnap             = cajaSession ? { ...cajaSession } : null
+    const localResumen = {
+      id:               null,
+      historial:        false,
+      total:            totalRevenue,
+      count:            paidSnap.length,
+      byPayment:        { ...byPayment },
+      fondoInicial:     Number(cajaSnap?.fondoInicial) || 0,
+      openedAt:         cajaSnap?.openedAt || null,
+      openedBy:         cajaSnap?.openedBy || '',
+      closedAt:         null,
+      closedBy:         user?.name || '',
+      efectivoVentas,
+      digitalVentas,
+      totalEgresos,
+      efectivoEsperado,
+      efectivoReal:     efectivoRealNum,
+      diferencia:       diferenciaCaja,
+      envases:          { ...envases },
+      pedidos:          paidSnap,
+      // Egresos activos del turno — capturados ANTES de archiveActive()
+      egresos:          [...todayExpenses],
     }
 
     try {
-      // ── Paso 1: cierre en el servidor ─────────────────────────────────────
-      let server = null
-      let historialGuardado = false
+      // ── Paso 2: cierre en el servidor ──────────────────────────────────────
+      let resumen = null
       if (!DEMO_MODE) {
         try {
-          server = await DB.cerrarTurnoCaja({
+          const data = await DB.cerrarTurnoCaja({
             fondo:           Number(cajaSnap?.fondoInicial) || 0,
             efectivoContado: efectivoRealNum,
             openedAt:        cajaSnap?.openedAt || null,
             openedBy:        cajaSnap?.openedBy || null,
           })
-          historialGuardado = true
-        } catch (e) {
-          const msg = String(e?.message || '')
-          if (isMissingRpcError(e)) {
-            // Migración no ejecutada: el cierre de siempre (sin historial)
-            try {
-              await DB.ejecutarCierreCajaTotal()
-            } catch (e2) {
-              if (!isMissingRpcError(e2)) throw e2
-              await Promise.allSettled([
-                DB.archiveOrders().catch(() => {}),
-                DB.liberarTodasMesas().catch(() => {}),
-              ])
-            }
-          } else if (/TURNO_CON_PEDIDOS_ABIERTOS/.test(msg)) {
-            // Alguien envió un pedido justo ahora: NO se cerró nada
-            setCierreErr('Hay pedidos sin cobrar. Cóbralos o anúlalos antes de cerrar el turno.')
-            loadCierreInfo()
-            return
-          } else {
-            setCierreErr(/NOT_ALLOWED/.test(msg) ? 'Solo el administrador puede cerrar la caja.'
-              : /INVALIDO/.test(msg) ? 'Monto no válido.'
-              : 'No se pudo cerrar la caja (revisa la conexión). No se cerró nada.')
+          resumen = mapCierreResumen(data)
+        } catch (err) {
+          if (!isMissingRpcError(err, 'cerrar_turno_caja')) {
+            // NO se cerró: nada archivado, nada liberado, turno intacto.
+            const info = parseCierreError(err)
+            console.warn('[Cierre de caja] rechazado:', err?.message || err)
+            setCierreError(info.message)
             setCierreMsg('error')
+            refreshEstadoCierre()
             return
+          }
+          // Migración no ejecutada → cierre de siempre (sin historial)
+          try {
+            await DB.ejecutarCierreCajaTotal()
+          } catch {
+            // La RPC no existe o falló: intentar fallbacks de forma atómica.
+            await Promise.allSettled([
+              DB.archiveOrders().catch(() => {}),
+              DB.liberarTodasMesas().catch(() => {}),
+            ])
           }
         }
       }
+      const final = resumen || { ...localResumen, closedAt: new Date().toISOString() }
 
-      // Montos definitivos: los del servidor (fuente de verdad) o, sin
-      // migración, los del panel como siempre.
-      const r = server ? {
-        total:            num2(server.total_ventas),
-        count:            Number(server.pedidos_count) || 0,
-        byPayment:        server.por_metodo && typeof server.por_metodo === 'object' ? server.por_metodo : {},
-        efectivoVentas:   num2(server.efectivo_ventas),
-        digitalVentas:    num2(server.digital_ventas),
-        totalEgresos:     num2(server.total_egresos),
-        efectivoEsperado: num2(server.efectivo_esperado),
-        efectivoReal:     num2(server.efectivo_contado),
-        diferencia:       num2(server.diferencia),
-      } : {
-        ...localSnap,
-        efectivoReal: efectivoRealNum,
-        diferencia:   num2(efectivoRealNum - localSnap.efectivoEsperado),
-      }
-
-      // ── Paso 2: PDF del turno (después de confirmar el cierre) ───────────
+      // ── Paso 3: PDF con los datos ya confirmados ───────────────────────────
       try {
-        await generateDailySalesReport(paidSnap, new Date(), expensesSnap, server ? {
-          totalRevenue:  r.total,
-          count:         r.count,
-          totalExpenses: r.totalEgresos,
-          note: r.count !== paidSnap.length
-            ? `Totales confirmados por el servidor: incluyen ${Math.abs(r.count - paidSnap.length)} pedido(s) cobrado(s) que no estaban en el panel (p. ej. de un turno anterior sin cerrar).`
-            : null,
-        } : null)
+        await generateDailySalesReport(final.pedidos, new Date(), final.egresos, { cierre: final })
       } catch (_) {
-        // El PDF falla silenciosamente: el cierre ya se completó.
+        // El PDF falla silenciosamente: el cierre ya está hecho.
       }
 
-      // ── Paso 3: Vaciar estado React de inmediato ───────────────────────────
+      // ── Paso 4: Vaciar estado React de inmediato ───────────────────────────
       resetLocalOrders()
+      setEstadoCierre({ pedidos: [], mesas: [], loaded: false, error: '' })
 
-      // ── Paso 4: Limpiar cola offline (best effort) ─────────────────────────
-      try {
-        await Promise.allSettled([IDB.clearQueue?.()].filter(Boolean))
-      } catch (_) {}
+      // ── Paso 4: (antes se vaciaba la cola offline aquí y se perdían cobros
+      // no sincronizados). Ahora el cierre exige la cola vacía antes de
+      // empezar (ver arriba), así que no hay nada que borrar.
 
-      // ── Paso 5: Archivar egresos activos (idempotente; el servidor ya lo hizo)
+      // ── Paso 5: Archivar egresos activos del turno (best-effort) ───────────
+      // Quedan guardados en el historial (no se borran); el panel de Egresos
+      // los deja de mostrar como "activos" a partir de aquí. Si la columna
+      // `archived` aún no existe (migración pendiente), no debe bloquear el
+      // cierre de caja — solo se registra el aviso.
       try {
         await archiveActive()
       } catch (e) {
@@ -421,38 +414,40 @@ export default function CashierPanel() {
       }
 
       // ── Paso 6: Cerrar el estado global de caja ─────────────────────────────
-      await setCajaEstado(false, { closedAt: new Date().toISOString() })
+      // Bloquea "Enviar a Cocina" en POS/Externos/App Mesero de inmediato,
+      // en cualquier dispositivo. Best-effort — no bloquea el cierre local.
+      await setCajaEstado(false, { closedAt: final.closedAt || new Date().toISOString() })
 
+      // Auditoría (best-effort, no se espera)
       DB.logAudit({
         actorId: user?.uid, actorName: user?.name, action: 'cash_close',
-        entity: 'cierres_caja', entityId: server?.id || null,
+        entity: 'cierres_caja', entityId: final.id,
         detail: {
-          total: r.total, pedidos: r.count, efectivoEsperado: r.efectivoEsperado,
-          efectivoContado: r.efectivoReal, diferencia: r.diferencia, historial: historialGuardado,
+          historial: !!final.historial, pedidos: final.count, total: final.total,
+          fondo_inicial: final.fondoInicial, efectivo_esperado: final.efectivoEsperado,
+          efectivo_contado: final.efectivoReal, diferencia: final.diferencia,
         },
       })
 
-      setCierreResumen({
-        ...r,
-        fondoInicial:      cajaSnap?.fondoInicial || 0,
-        openedAt:          cajaSnap?.openedAt || null,
-        openedBy:          cajaSnap?.openedBy || '',
-        historialGuardado,
-      })
+      // Guardar el resumen del turno cerrado para mostrarlo en el modal
+      setCierreResumen(final)
+      if (!resumen && !DEMO_MODE) setCierreAviso(AVISO_SIN_HISTORIAL)
       setCierreMsg('success')
+
     } catch (err) {
       // Error inesperado no capturado por los try/catch internos
+      console.warn('[Cierre de caja] error inesperado:', err?.message || err)
       setCierreMsg('error')
     } finally {
       // Siempre desbloquear el botón, sin importar el resultado
-      closingRef.current = false
+      cierreEnCursoRef.current = false
       setCierreLoading(false)
     }
   }, [
     paid, totalRevenue, byPayment, cajaSession, resetLocalOrders, cierreLoading,
     efectivoVentas, digitalVentas, totalEgresos, efectivoEsperado, efectivoRealNum,
-    efectivoRealValido, archiveActive, setCajaEstado, todayExpenses,
-    cierreBloqueado, loadCierreInfo, user,
+    efectivoRealValido, diferenciaCaja, archiveActive, setCajaEstado, todayExpenses,
+    abiertos, envases, user, refreshEstadoCierre,
   ])
 
   // ── Pantalla de carga ──────────────────────────────────────────────────────
@@ -477,7 +472,7 @@ export default function CashierPanel() {
         <div style={{
           background: 'var(--ink2)', border: '1px solid var(--line2)',
           borderRadius: 20, padding: '36px 32px', maxWidth: 380, width: '100%',
-          textAlign: 'center', boxShadow: '0 20px 60px rgba(31,29,27,.15)',
+          textAlign: 'center', boxShadow: '0 20px 60px rgba(20,19,17,.15)',
           margin: '0 16px',
         }}>
           <h2 style={{
@@ -520,14 +515,14 @@ export default function CashierPanel() {
             onClick={handleAbrirCaja}
             style={{
               width: '100%', padding: 14, borderRadius: 12, border: 'none',
-              background: 'linear-gradient(135deg, #2E8B57, #247349)',
+              background: '#2E8556',
               color: '#fff', fontSize: 15, fontWeight: 800, cursor: 'pointer',
-              boxShadow: '0 4px 16px rgba(46,139,87,.30)',
+              boxShadow: '0 4px 16px rgba(46,133,86,.30)',
               display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
               transition: 'all .2s',
             }}
-            onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = '0 6px 20px rgba(46,139,87,.40)' }}
-            onMouseLeave={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = '0 4px 16px rgba(46,139,87,.30)' }}
+            onMouseEnter={e => { e.currentTarget.style.transform = 'translateY(-1px)'; e.currentTarget.style.boxShadow = '0 6px 20px rgba(46,133,86,.40)' }}
+            onMouseLeave={e => { e.currentTarget.style.transform = 'none'; e.currentTarget.style.boxShadow = '0 4px 16px rgba(46,133,86,.30)' }}
           >
             Abrir Turno de Caja
           </button>
@@ -547,13 +542,31 @@ export default function CashierPanel() {
 
   // Resumen a mostrar en el modal: usa el snapshot post-cierre si ya existe,
   // o los valores en vivo si el modal se abrió antes de confirmar el cierre.
-  const modalTotal            = cierreResumen?.total            ?? serverPreview?.total            ?? totalRevenue
-  const modalCount            = cierreResumen?.count            ?? serverPreview?.count            ?? paid.length
-  const modalEfectivoVentas   = cierreResumen?.efectivoVentas   ?? serverPreview?.efectivoVentas   ?? efectivoVentas
-  const modalDigitalVentas    = cierreResumen?.digitalVentas    ?? serverPreview?.digitalVentas    ?? digitalVentas
-  const modalTotalEgresos     = cierreResumen?.totalEgresos     ?? serverPreview?.totalEgresos     ?? totalEgresos
-  const modalEfectivoEsperado = cierreResumen?.efectivoEsperado ?? serverPreview?.efectivoEsperado ?? efectivoEsperado
-  const previewDifiere = !cierreResumen && serverPreview && serverPreview.count !== paid.length
+  const modalTotal            = cierreResumen?.total            ?? totalRevenue
+  const modalCount            = cierreResumen?.count            ?? paid.length
+  const modalEfectivoVentas   = cierreResumen?.efectivoVentas   ?? efectivoVentas
+  const modalDigitalVentas    = cierreResumen?.digitalVentas    ?? digitalVentas
+  const modalTotalEgresos     = cierreResumen?.totalEgresos     ?? totalEgresos
+  const modalEfectivoEsperado = cierreResumen?.efectivoEsperado ?? efectivoEsperado
+  const modalEnvases          = cierreResumen?.envases          ?? envases
+
+  const esAdmin = user?.role === 'admin'
+  const bloqueado = abiertos.length > 0 || verificandoAbiertos
+  const confirmDisabled = cierreLoading || !efectivoRealValido || bloqueado
+  const confirmTitle = abiertos.length > 0
+    ? 'Hay pedidos sin cobrar: cóbralos o anúlalos antes de cerrar caja'
+    : verificandoAbiertos ? 'Verificando pedidos abiertos…'
+    : !efectivoRealValido ? 'Ingresa el efectivo real contado para poder cerrar caja' : undefined
+  const hoyKey = limaDateKey()
+
+  // Tarjeta para resolver un pedido abierto: cobrar (servido / externo listo)
+  // o, si es admin, avanzar su estado o anularlo (DB.anularPedido, con motivo).
+  function renderResolver(o) {
+    const cobrable = o.status === 'served' || (o.status === 'ready' && DIRECT_TO_CASHIER_ZONES.includes(o.zone))
+    if (cobrable) return <OrderCard order={o} role="cashier" onUpdate={handleUpdate} compact />
+    if (esAdmin) return <OrderCard order={o} role="admin" onUpdate={updateAndRefresh} compact />
+    return <OrderCard order={o} role="cashier" compact />
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden' }}>
@@ -562,25 +575,40 @@ export default function CashierPanel() {
       {showCierre && (
         <div style={{
           position: 'fixed', inset: 0, zIndex: 1000,
-          background: 'rgba(31,29,27,.45)', display: 'flex',
+          background: 'rgba(20,19,17,.45)', display: 'flex',
           alignItems: 'center', justifyContent: 'center', padding: 20,
         }}>
           <div style={{
             background: 'var(--ink2)', border: '1px solid var(--line2)',
-            borderRadius: 16, padding: '28px 24px', maxWidth: 360, width: '100%',
+            borderRadius: 16, padding: '24px 20px', maxWidth: 420, width: '100%',
             maxHeight: 'calc(100vh - 40px)', overflowY: 'auto', boxSizing: 'border-box',
-            boxShadow: '0 20px 60px rgba(31,29,27,.12)',
+            boxShadow: '0 20px 60px rgba(20,19,17,.12)',
           }}>
             <div style={{ textAlign: 'center', marginBottom: 20 }}>
               <h2 style={{ fontFamily: 'var(--display)', fontSize: 20, color: 'var(--amber)', letterSpacing: 1 }}>
                 CERRAR CAJA
               </h2>
               <p style={{ fontSize: 12, color: 'var(--fog)', marginTop: 8, lineHeight: 1.5 }}>
-                Esta acción generará el reporte de cierre,<br/>
-                archivará las órdenes cobradas y liberará<br/>
-                las mesas. Solo se puede cerrar sin pedidos pendientes de cobro.
+                Esta acción guardará el arqueo del turno, generará el reporte
+                de cierre, archivará las órdenes cobradas y liberará las mesas.
               </p>
             </div>
+
+            {/* Pedidos sin cobrar — bloquean el cierre (misma regla del servidor) */}
+            {cierreMsg !== 'success' && (
+              <PendientesCierre
+                abiertos={abiertos}
+                verificando={verificandoAbiertos}
+                error={estadoCierre.error}
+                mesasHuerfanas={mesasHuerfanas}
+                hoyKey={hoyKey}
+                resolverId={resolverId}
+                onToggle={id => setResolverId(prev => (prev === id ? null : id))}
+                renderResolver={renderResolver}
+                onRefresh={refreshEstadoCierre}
+                onGoTo={onGoTo ? () => { setShowCierre(false); onGoTo('orders') } : null}
+              />
+            )}
 
             {/* Resumen — muestra snapshot si ya se cerró, o datos en vivo si aún no */}
             <div style={{
@@ -590,7 +618,7 @@ export default function CashierPanel() {
               <div style={{ fontSize: 10, color: 'var(--fog)', letterSpacing: 1, textTransform: 'uppercase' }}>
                 Total {cierreMsg === 'success' ? 'cerrado' : 'a cerrar'}
               </div>
-              <div style={{ fontFamily: 'var(--display)', fontSize: 30, color: '#2E8B57', lineHeight: 1, marginTop: 4 }}>
+              <div style={{ fontFamily: 'var(--display)', fontSize: 30, color: '#2E8556', lineHeight: 1, marginTop: 4 }}>
                 {formatPEN(modalTotal)}
               </div>
               <div style={{ fontSize: 10, color: 'var(--fog)', marginTop: 4 }}>
@@ -616,8 +644,14 @@ export default function CashierPanel() {
                 <span>Venta Digital (Yape/Plin/Tarjeta)</span>
                 <span style={{ fontFamily: 'var(--mono)', color: 'var(--snow)' }}>{formatPEN(modalDigitalVentas)}</span>
               </div>
+              {modalEnvases.count > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: '#5B7A99', marginBottom: 6 }}>
+                  <span>🥡 de lo cual, envases ({modalEnvases.count})</span>
+                  <span style={{ fontFamily: 'var(--mono)' }}>{formatPEN(modalEnvases.total)}</span>
+                </div>
+              )}
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--mist)', marginBottom: 8 }}>
-                <span>Egresos del día</span>
+                <span>Egresos pagados en efectivo</span>
                 <span style={{ fontFamily: 'var(--mono)', color: '#C0392B' }}>− {formatPEN(modalTotalEgresos)}</span>
               </div>
               <div style={{
@@ -630,92 +664,6 @@ export default function CashierPanel() {
                 </span>
               </div>
             </div>
-
-            {previewDifiere && (
-              <div style={{ fontSize: 10.5, color: '#B5832A', lineHeight: 1.45, marginTop: -8, marginBottom: 12 }}>
-                El servidor cuenta {serverPreview.count} pedido(s) cobrado(s) y este panel {paid.length}: incluye cobros
-                de un turno anterior que no se cerró. El cierre usa los montos del servidor.
-              </div>
-            )}
-
-            {/* Pedidos sin cobrar: bloquean el cierre del turno */}
-            {cierreMsg !== 'success' && (
-              <div style={{ marginBottom: 14 }}>
-                {!cierreInfo || (cierreInfoLoading && !openOrders) ? (
-                  <div style={{ fontSize: 11, color: 'var(--fog)', display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <Loader2 size={12} style={{ animation: 'spin .8s linear infinite' }}/> Verificando pedidos sin cobrar…
-                  </div>
-                ) : cierreInfo.source === 'error' ? (
-                  <div style={{ fontSize: 11, color: '#C0392B', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                    <AlertTriangle size={12}/> No se pudo verificar los pedidos sin cobrar.
-                    <button onClick={loadCierreInfo} style={{
-                      padding: '3px 10px', borderRadius: 14, border: '1px solid var(--line2)', background: 'var(--ink3)',
-                      color: 'var(--mist)', fontSize: 10.5, fontWeight: 700, cursor: 'pointer',
-                    }}>Reintentar</button>
-                  </div>
-                ) : openOrders && openOrders.length > 0 ? (
-                  <div style={{
-                    background: 'rgba(192,57,43,.08)', border: '1px solid rgba(192,57,43,.3)',
-                    borderRadius: 10, padding: '10px 12px',
-                  }}>
-                    <div style={{ fontSize: 11.5, fontWeight: 800, color: '#C0392B', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
-                      <AlertTriangle size={13}/> {openOrders.length} pedido{openOrders.length !== 1 ? 's' : ''} sin cobrar — cóbralos o anúlalos para cerrar
-                    </div>
-                    <div style={{ maxHeight: 150, overflowY: 'auto' }}>
-                      {openOrders.map(o => {
-                        const created = o.created_at ? new Date(o.created_at) : null
-                        const old = created && created.toDateString() !== new Date().toDateString()
-                        return (
-                          <div key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 0', borderTop: '1px solid var(--line)' }}>
-                            <div style={{ flex: 1, minWidth: 0, fontSize: 10.5, color: 'var(--snow)', lineHeight: 1.35 }}>
-                              <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{openOrderLabel(o)}</div>
-                              <div style={{ color: 'var(--fog)' }}>
-                                {formatPEN(o.total || 0)} · {ORDER_STATUS_LABEL[o.status] || o.status || 'pendiente'}
-                                {old && created ? ` · del ${created.toLocaleDateString('es-PE')}` : ''}
-                              </div>
-                            </div>
-                            <button
-                              onClick={() => handleAnularAbierto(o)}
-                              disabled={!!anulandoId}
-                              title="Anular pedido (devuelve el stock)"
-                              style={{
-                                padding: '4px 8px', borderRadius: 8, border: '1px solid rgba(192,57,43,.4)',
-                                background: 'transparent', color: '#C0392B', fontSize: 10, fontWeight: 800,
-                                cursor: anulandoId ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0,
-                              }}
-                            >{anulandoId === o.id ? <Loader2 size={10} style={{ animation: 'spin .8s linear infinite' }}/> : <Ban size={10}/>} Anular</button>
-                          </div>
-                        )
-                      })}
-                    </div>
-                    <button
-                      onClick={() => { setShowCierre(false); setCierreErr(''); setTab('pending') }}
-                      style={{
-                        marginTop: 8, width: '100%', padding: '7px', borderRadius: 8, border: '1px solid var(--line2)',
-                        background: 'var(--ink3)', color: 'var(--mist)', fontSize: 11, fontWeight: 700, cursor: 'pointer',
-                      }}
-                    >Ir a "Por Cobrar"</button>
-                    <div style={{ fontSize: 9.5, color: 'var(--fog)', marginTop: 6, lineHeight: 1.4 }}>
-                      Las mesas también pueden cobrarse desde la app del mesero. La lista se actualiza sola.
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ fontSize: 11, color: '#2E8B57', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 5 }}>
-                    <Check size={12}/> Sin pedidos pendientes de cobro
-                  </div>
-                )}
-                {mesasHuerfanas.length > 0 && (
-                  <div style={{ fontSize: 10, color: 'var(--fog)', marginTop: 6, lineHeight: 1.4 }}>
-                    Mesa{mesasHuerfanas.length !== 1 ? 's' : ''} {mesasHuerfanas.join(', ')} marcada{mesasHuerfanas.length !== 1 ? 's' : ''} como ocupada{mesasHuerfanas.length !== 1 ? 's' : ''} sin pedido: se liberarán al cerrar.
-                  </div>
-                )}
-                {cierreInfo?.source === 'local' && !DEMO_MODE && (
-                  <div style={{ fontSize: 9.5, color: '#B5832A', marginTop: 6, lineHeight: 1.4 }}>
-                    Ejecuta migracion-cierres-turno.sql para guardar el historial de cierres.
-                  </div>
-                )}
-              </div>
-            )}
 
             {/* Arqueo — conteo físico de efectivo, solo antes de confirmar */}
             {cierreMsg !== 'success' && (
@@ -750,7 +698,7 @@ export default function CashierPanel() {
                     </span>
                     <span style={{
                       fontFamily: 'var(--mono)', fontWeight: 800, fontSize: 13,
-                      color: diferenciaCaja === 0 ? 'var(--mist)' : diferenciaCaja > 0 ? '#2E8B57' : '#C0392B',
+                      color: diferenciaCaja === 0 ? 'var(--mist)' : diferenciaCaja > 0 ? '#2E8556' : '#C0392B',
                     }}>
                       {diferenciaCaja > 0 ? '+' : ''}{formatPEN(diferenciaCaja)}
                     </span>
@@ -771,7 +719,7 @@ export default function CashierPanel() {
                 <span style={{ color: 'var(--fog)' }}>Efectivo contado: {formatPEN(cierreResumen.efectivoReal)}</span>
                 <span style={{
                   fontFamily: 'var(--mono)', fontWeight: 800, fontSize: 13,
-                  color: cierreResumen.diferencia === 0 ? 'var(--mist)' : cierreResumen.diferencia > 0 ? '#2E8B57' : '#C0392B',
+                  color: cierreResumen.diferencia === 0 ? 'var(--mist)' : cierreResumen.diferencia > 0 ? '#2E8556' : '#C0392B',
                 }}>
                   {cierreResumen.diferencia > 0 ? '+' : ''}{formatPEN(cierreResumen.diferencia)}
                 </span>
@@ -780,34 +728,34 @@ export default function CashierPanel() {
 
             {cierreMsg === 'success' && (
               <div style={{
-                background: 'rgba(46,139,87,.12)', border: '1px solid rgba(46,139,87,.3)',
+                background: 'rgba(46,133,86,.12)', border: '1px solid rgba(46,133,86,.3)',
                 borderRadius: 8, padding: '10px 14px', fontSize: 12,
-                color: '#2E8B57', textAlign: 'center', marginBottom: 14,
+                color: '#2E8556', textAlign: 'center', marginBottom: 14,
               }}>
                 ✓ Caja cerrada exitosamente. El reporte PDF ha sido generado.
-                {cierreResumen && !cierreResumen.historialGuardado && !DEMO_MODE && (
-                  <div style={{ fontSize: 10.5, color: '#B5832A', marginTop: 4 }}>
-                    El cierre no quedó en el historial: ejecuta migracion-cierres-turno.sql.
+                {cierreResumen?.historial && (
+                  <div style={{ fontSize: 10, marginTop: 4, color: 'var(--mist)' }}>
+                    Arqueo guardado en el historial{cierreResumen.id ? ` · N° ${String(cierreResumen.id).slice(0, 8).toUpperCase()}` : ''}
                   </div>
                 )}
               </div>
             )}
-            {cierreErr && cierreMsg !== 'success' && (
-              <div style={{
-                background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
-                borderRadius: 8, padding: '10px 14px', fontSize: 12,
-                color: '#C0392B', textAlign: 'center', marginBottom: 14,
+            {cierreMsg === 'success' && cierreAviso && (
+              <div role="note" style={{
+                background: 'rgba(183,121,31,.08)', border: '1px solid rgba(183,121,31,.3)',
+                borderRadius: 8, padding: '8px 12px', fontSize: 10,
+                color: '#B7791F', textAlign: 'center', marginBottom: 14, lineHeight: 1.4,
               }}>
-                ⚠ {cierreErr}
+                {cierreAviso}
               </div>
             )}
-            {cierreMsg === 'error' && !cierreErr && (
-              <div style={{
+            {cierreMsg === 'error' && (
+              <div role="alert" style={{
                 background: 'rgba(192,57,43,.12)', border: '1px solid rgba(192,57,43,.3)',
                 borderRadius: 8, padding: '10px 14px', fontSize: 12,
-                color: '#C0392B', textAlign: 'center', marginBottom: 14,
+                color: '#C0392B', textAlign: 'center', marginBottom: 14, lineHeight: 1.4,
               }}>
-                ⚠ Error al cerrar caja. Verifica la conexión e intenta nuevamente.
+                ⚠ {cierreError || 'Error al cerrar caja. Verifica la conexión e intenta nuevamente.'}
               </div>
             )}
 
@@ -821,14 +769,16 @@ export default function CashierPanel() {
                     setShowCierre(false)
                     setCierreMsg('')
                     setCierreResumen(null)
-                    setCierreInfo(null)
+                    setCierreAviso('')
+                    setCierreError('')
+                    setResolverId(null)
                     setEfectivoReal('')
                     saveCajaSession(null)
                     setCajaSession(null)
                   }}
                   style={{
-                    flex: 1, padding: '11px', borderRadius: 10, border: '1px solid rgba(46,139,87,.4)',
-                    background: 'rgba(46,139,87,.12)', color: '#2E8B57',
+                    flex: 1, padding: '11px', borderRadius: 10, border: '1px solid rgba(46,133,86,.4)',
+                    background: 'rgba(46,133,86,.12)', color: '#2E8556',
                     fontSize: 13, fontWeight: 700, cursor: 'pointer',
                     display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                   }}
@@ -841,9 +791,9 @@ export default function CashierPanel() {
                     onClick={() => {
                       setShowCierre(false)
                       setCierreMsg('')
-                      setCierreErr('')
+                      setCierreError('')
                       setCierreResumen(null)
-                      setCierreInfo(null)
+                      setResolverId(null)
                     }}
                     disabled={cierreLoading}
                     style={{
@@ -856,18 +806,23 @@ export default function CashierPanel() {
                   </button>
                   <button
                     onClick={handleCierreCaja}
-                    disabled={cierreLoading || !efectivoRealValido || cierreBloqueado}
-                    title={cierreBloqueado ? 'Hay pedidos sin cobrar (o aún se están verificando)' : !efectivoRealValido ? 'Ingresa el efectivo real contado para poder cerrar caja' : undefined}
+                    disabled={confirmDisabled}
+                    title={confirmTitle}
                     style={{
                       flex: 2, padding: '11px', borderRadius: 10, border: 'none',
-                      background: (cierreLoading || !efectivoRealValido || cierreBloqueado) ? 'var(--ink3)' : 'linear-gradient(135deg, #C0392B, #A4301F)',
-                      color: (cierreLoading || !efectivoRealValido || cierreBloqueado) ? 'var(--fog)' : '#fff',
+                      background: confirmDisabled ? 'var(--ink3)' : '#C0392B',
+                      color: confirmDisabled ? 'var(--fog)' : '#fff',
                       fontSize: 13, fontWeight: 800,
-                      cursor: (cierreLoading || !efectivoRealValido || cierreBloqueado) ? 'not-allowed' : 'pointer',
+                      cursor: confirmDisabled ? 'not-allowed' : 'pointer',
                       letterSpacing: .5,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5,
                     }}
                   >
-                    {cierreLoading ? <><RotateCw size={13} style={{animation:'spin .8s linear infinite', marginRight:5}}/> Cerrando...</> : 'Confirmar Cierre'}
+                    {cierreLoading
+                      ? <><RotateCw size={13} style={{animation:'spin .8s linear infinite'}}/> Cerrando...</>
+                      : abiertos.length > 0
+                        ? <><Lock size={13}/> Hay pedidos sin cobrar</>
+                        : 'Confirmar Cierre'}
                   </button>
                 </>
               )}
@@ -889,8 +844,8 @@ export default function CashierPanel() {
             <p style={{ fontFamily: 'var(--display)', fontSize: 36, color: 'var(--amber)', lineHeight: 1, marginTop: 4 }}>
               {formatPEN(totalRevenue)}
             </p>
-            <p style={{ fontSize: 9, color: '#2E8B57', marginTop: 3, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
-              <Circle size={7} fill="#2E8B57" color="#2E8B57"/> Turno desde las {openTime}
+            <p style={{ fontSize: 9, color: '#2E8556', marginTop: 3, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <Circle size={7} fill="#2E8556" color="#2E8556"/> Turno desde las {openTime}
               {cajaSession?.fondoInicial > 0 && ` · Fondo: ${formatPEN(cajaSession.fondoInicial)}`}
             </p>
             {/* Saldo en efectivo disponible en caja ahora mismo — ya descuenta
@@ -900,8 +855,23 @@ export default function CashierPanel() {
               <span style={{ color: efectivoEsperado >= 0 ? 'var(--snow)' : '#C0392B' }}>
                 {formatPEN(efectivoEsperado)}
               </span>
-              {totalEgresos > 0 && ` (después de ${formatPEN(totalEgresos)} en egresos)`}
+              {totalEgresos > 0 && ` (después de ${formatPEN(totalEgresos)} en egresos en efectivo)`}
             </p>
+            {envases.count > 0 && (
+              <p style={{ fontSize: 10, color: '#5B7A99', marginTop: 2, fontWeight: 700 }}>
+                🥡 Envases cobrados: {envases.count} · {formatPEN(envases.total)} (incluidos en las ventas)
+              </p>
+            )}
+            {cobradosAnteriores.length > 0 && (
+              <p style={{ fontSize: 10, color: '#B7791F', marginTop: 2, fontWeight: 700 }}>
+                Incluye {cobradosAnteriores.length} cobro{cobradosAnteriores.length !== 1 ? 's' : ''} de días anteriores aún sin cerrar
+              </p>
+            )}
+            {abiertos.length > 0 && (
+              <p style={{ fontSize: 10, color: '#C0392B', marginTop: 2, fontWeight: 700 }}>
+                {abiertos.length} pedido{abiertos.length !== 1 ? 's' : ''} sin cobrar · cóbralos o anúlalos antes de cerrar caja
+              </p>
+            )}
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-end' }}>
             <button
@@ -916,16 +886,23 @@ export default function CashierPanel() {
               <FileText size={13}/> Reporte PDF
             </button>
             <button
-              onClick={() => { setCierreInfo(null); setCierreErr(''); setShowCierre(true) }}
+              onClick={() => { setShowCierre(true); setCierreMsg(''); setCierreError(''); refreshEstadoCierre() }}
+              title={abiertos.length > 0 ? `${abiertos.length} pedido(s) sin cobrar bloquean el cierre` : undefined}
               style={{
                 padding: '8px 14px',
-                background: 'linear-gradient(135deg, rgba(192,57,43,.12), rgba(164,48,31,.08))',
+                background: 'rgba(192,57,43,.10)',
                 border: '1px solid rgba(192,57,43,.35)', borderRadius: 'var(--r2)',
                 color: '#C0392B', fontSize: 11, fontWeight: 800, cursor: 'pointer',
                 display: 'flex', alignItems: 'center', gap: 6, letterSpacing: .5,
               }}
             >
               <Flag size={13}/> Cerrar Caja
+              {abiertos.length > 0 && (
+                <span aria-label={`${abiertos.length} pedidos sin cobrar`} style={{
+                  background: '#C0392B', color: '#fff', borderRadius: 10,
+                  fontSize: 9, fontWeight: 800, padding: '1px 6px', lineHeight: 1.4,
+                }}>{abiertos.length}</span>
+              )}
             </button>
           </div>
         </div>
@@ -934,19 +911,19 @@ export default function CashierPanel() {
         {printBanner && (
           <div style={{
             display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-            background: 'rgba(46,139,87,.1)', border: '1px solid rgba(46,139,87,.3)',
+            background: 'rgba(46,133,86,.1)', border: '1px solid rgba(46,133,86,.3)',
             borderRadius: 'var(--r2)', padding: '8px 12px', marginBottom: 10,
             animation: 'fadeUp .25s ease forwards',
           }}>
-            <span style={{ fontSize: 12, fontWeight: 700, color: '#2E8B57', display: 'flex', alignItems: 'center', gap: 5 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: '#2E8556', display: 'flex', alignItems: 'center', gap: 5 }}>
               <Printer size={13}/> {printBanner.msg} — Ticket impreso
             </span>
             <button
               onClick={() => { if (lastPrintRef.current) printReceipt(lastPrintRef.current) }}
               style={{
                 padding: '4px 12px', borderRadius: 20, cursor: 'pointer',
-                background: 'transparent', border: '1px solid rgba(46,139,87,.5)',
-                color: '#2E8B57', fontSize: 11, fontWeight: 700,
+                background: 'transparent', border: '1px solid rgba(46,133,86,.5)',
+                color: '#2E8556', fontSize: 11, fontWeight: 700,
                 display: 'flex', alignItems: 'center', gap: 5,
               }}
             >
@@ -963,7 +940,7 @@ export default function CashierPanel() {
               borderRadius: 'var(--r2)', padding: '6px 12px',
               display: 'flex', alignItems: 'center', gap: 6,
             }}>
-              <PayIcon method={pm} size={26} />
+              {(() => { const PmIcon = PAYMENT_ICONS[pm] || Wallet; return <PmIcon size={14}/>; })()}
               <div>
                 <div style={{ fontSize: 10, color: 'var(--fog)', textTransform: 'capitalize' }}>{pm}</div>
                 <div style={{ fontFamily: 'var(--mono)', fontSize: 12, color: 'var(--emerald)', fontWeight: 700 }}>
@@ -982,8 +959,8 @@ export default function CashierPanel() {
         {/* Contadores */}
         <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
           {[
-            { label: 'Por cobrar', val: served.length, color: '#8C6D2C' },
-            { label: 'Cobrados',   val: paid.length,   color: '#2E8B57' },
+            { label: 'Por cobrar', val: served.length, color: '#9A6F1F' },
+            { label: 'Cobrados',   val: paid.length,   color: '#2E8556' },
           ].map(s => (
             <div key={s.label} style={{
               flex: 1, background: 'var(--ink2)', border: '1px solid var(--line)',
@@ -1011,8 +988,8 @@ export default function CashierPanel() {
             style={{
               padding: '6px 14px', borderRadius: 20, border: 'none',
               fontWeight: 700, fontSize: 11, cursor: 'pointer', transition: 'all .15s',
-              background: tab === t.key ? 'var(--primary)' : 'var(--ink3)',
-              color: tab === t.key ? 'var(--primary-fg)' : 'var(--mist)',
+              background: tab === t.key ? 'var(--brand-ink)' : 'var(--ink3)',
+              color: tab === t.key ? 'var(--on-brand)' : 'var(--mist)',
             }}
           >
             {t.label}
@@ -1023,19 +1000,12 @@ export default function CashierPanel() {
       {/* ── Lista de órdenes ── */}
       <div style={{ flex: 1, overflowY: 'auto', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
         {(tab === 'pending' ? served : paid).map(order => (
-          <div key={order.id}>
-            <OrderCard
-              order={order}
-              role="cashier"
-              onUpdate={tab === 'pending' ? handleUpdate : updateOrder}
-            />
-            {FACTURACION_ACTIVA && tab === 'paid' && (
-              <ComprobanteChip
-                c={comprobantes[order.id]}
-                onClick={() => setComprobantePara({ orderId: order.id, total: order.total || 0, titulo: tituloPedido(order) })}
-              />
-            )}
-          </div>
+          <OrderCard
+            key={order.id}
+            order={order}
+            role="cashier"
+            onUpdate={tab === 'pending' ? handleUpdate : updateOrder}
+          />
         ))}
 
         {(tab === 'pending' ? served : paid).length === 0 && (
@@ -1052,48 +1022,102 @@ export default function CashierPanel() {
           </div>
         )}
       </div>
-      {comprobantePara && (
-        <ComprobanteModal
-          sb={supabase}
-          orderId={comprobantePara.orderId}
-          total={comprobantePara.total}
-          titulo={comprobantePara.titulo}
-          emitidoPor={user?.name || 'Caja'}
-          onEmitido={recargarComprobantes}
-          onClose={() => { setComprobantePara(null); recargarComprobantes() }}
-        />
-      )}
     </div>
   )
 }
 
-function tituloPedido(o) {
-  if (o?.table_number > 0) return `Mesa ${o.table_number}`
-  return o?.zone || 'Pedido'
-}
+// ── Pedidos sin cobrar que bloquean el cierre ────────────────────────────────
+// "Mesa 4 · Juan · S/ 58.00 · servido" — con la fecha si es de otro día. Cada
+// fila se puede abrir para resolverla ahí mismo (cobrar / avanzar / anular).
+function PendientesCierre({
+  abiertos, verificando, error, mesasHuerfanas, hoyKey,
+  resolverId, onToggle, renderResolver, onRefresh, onGoTo,
+}) {
+  if (!verificando && !error && abiertos.length === 0 && mesasHuerfanas.length === 0) return null
 
-// Barra bajo cada venta cobrada: número del comprobante o botón para emitirlo
-function ComprobanteChip({ c, onClick }) {
-  const estado = c ? (ESTADOS[c.estado] || { label: c.estado, color: '#78716C' }) : null
+  const fechaCorta = iso => {
+    const key = limaDateKey(iso)
+    if (!key || key === hoyKey) return ''
+    const [, m, d] = key.split('-')
+    return ` · ${d}/${m}`
+  }
+
   return (
-    <button
-      onClick={onClick}
-      style={{
-        width: '100%', marginTop: 4, padding: '7px 12px', borderRadius: 10, cursor: 'pointer',
-        border: `1.5px ${c ? 'solid' : 'dashed'} ${c ? estado.color : 'var(--line2)'}`,
-        background: c ? `${estado.color}12` : 'transparent',
-        color: c ? estado.color : 'var(--mist)', fontSize: 12, fontWeight: 700,
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-      }}
-    >
-      {c ? (
-        <>
-          <span><FileText size={13} style={{ verticalAlign: -2 }}/> {NOMBRE_TIPO[c.tipo_doc] || 'Comprobante'} {c.numero}</span>
-          <span style={{ fontWeight: 600 }}>{estado.label}</span>
-        </>
-      ) : (
-        <span><FileText size={13} style={{ verticalAlign: -2 }}/> Emitir boleta o factura</span>
+    <div data-testid="pendientes-cierre" style={{ marginBottom: 16 }}>
+      {verificando && abiertos.length === 0 && (
+        <div style={{ fontSize: 11, color: 'var(--fog)', display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+          <Loader2 size={12} style={{ animation: 'spin .8s linear infinite' }}/> Verificando pedidos abiertos…
+        </div>
       )}
-    </button>
+
+      {error && (
+        <div style={{ fontSize: 10, color: '#B7791F', marginBottom: 8, lineHeight: 1.4 }}>
+          No se pudo verificar en el servidor los pedidos abiertos de otros días; se revisan los de hoy.
+        </div>
+      )}
+
+      {abiertos.length > 0 && (
+        <div style={{
+          border: '1px solid rgba(192,57,43,.35)', background: 'rgba(192,57,43,.06)',
+          borderRadius: 10, padding: '10px 12px',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+            <span style={{ fontSize: 11, fontWeight: 800, color: '#C0392B', display: 'flex', alignItems: 'center', gap: 5 }}>
+              <AlertTriangle size={13}/> {abiertos.length} pedido{abiertos.length !== 1 ? 's' : ''} sin cobrar
+            </span>
+            <button onClick={onRefresh} style={{
+              background: 'transparent', border: '1px solid var(--line2)', color: 'var(--mist)',
+              borderRadius: 8, padding: '3px 8px', fontSize: 10, fontWeight: 700, cursor: 'pointer',
+              display: 'inline-flex', alignItems: 'center', gap: 4,
+            }}><RotateCw size={11}/> Actualizar</button>
+          </div>
+          <p style={{ fontSize: 10, color: 'var(--mist)', marginBottom: 8, lineHeight: 1.4 }}>
+            No se puede cerrar el turno hasta cobrar o anular estos pedidos.
+          </p>
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {abiertos.map(o => {
+              const open = resolverId === o.id
+              return (
+                <li key={o.id} style={{ background: 'var(--ink2)', border: '1px solid var(--line)', borderRadius: 8 }}>
+                  <button
+                    onClick={() => onToggle(o.id)}
+                    aria-expanded={open}
+                    style={{
+                      width: '100%', background: 'transparent', border: 'none', cursor: 'pointer',
+                      padding: '8px 10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                      gap: 8, textAlign: 'left', color: 'var(--snow)',
+                    }}
+                  >
+                    <span style={{ fontSize: 11, lineHeight: 1.4, minWidth: 0, overflowWrap: 'anywhere' }}>
+                      <strong>{pedidoLabel(o)}</strong>
+                      {' · '}{o.waiter_name || 'Sin mesero'}
+                      {' · '}<span style={{ fontFamily: 'var(--mono)' }}>{formatPEN(o.total || 0)}</span>
+                      {' · '}{statusLabelCorto(o.status)}
+                      <span style={{ color: '#B7791F', fontWeight: 700 }}>{fechaCorta(o.created_at)}</span>
+                    </span>
+                    <span style={{ fontSize: 10, color: 'var(--amber)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                      {open ? <>Ocultar <ChevronUp size={12}/></> : <>Resolver <ChevronDown size={12}/></>}
+                    </span>
+                  </button>
+                  {open && <div style={{ padding: '0 8px 8px' }}>{renderResolver(o)}</div>}
+                </li>
+              )
+            })}
+          </ul>
+          {onGoTo && (
+            <button onClick={onGoTo} style={{
+              marginTop: 8, background: 'transparent', border: 'none', padding: 0,
+              color: 'var(--amber)', fontSize: 11, fontWeight: 700, cursor: 'pointer',
+            }}>Ir a la sección Pedidos →</button>
+          )}
+        </div>
+      )}
+
+      {mesasHuerfanas.length > 0 && (
+        <div style={{ fontSize: 10, color: 'var(--mist)', marginTop: 8, lineHeight: 1.4 }}>
+          Mesas marcadas ocupadas sin pedido abierto: {mesasHuerfanas.join(', ')}. No bloquean el cierre; se liberarán al cerrar.
+        </div>
+      )}
+    </div>
   )
 }
