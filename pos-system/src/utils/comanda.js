@@ -51,7 +51,7 @@ function printComandaWindow(data, quiet = false) {
   </style></head><body>
     <div class="sep2"></div>
     <div class="c b">${data?.reprint ? '** REIMPRESIÓN COMANDA **' : '** NUEVA COMANDA **'}</div>
-    <div class="c b" style="font-size:18px;background:#000;color:#fff;padding:2px;margin:3px 0">${escHtml(String(data?.zone || 'Para Llevar').toUpperCase())}</div>
+    <div class="c b" style="font-size:18px;color:#000;padding:2px;margin:3px 0">${escHtml(String(data?.zone || 'Para Llevar').toUpperCase())}</div>
     <div class="sep2"></div>
     ${Number(data?.mesa) > 0 ? `<div class="b" style="font-size:16px">MESA ${Math.floor(Number(data.mesa))}</div>` : ''}
     ${data?.customerName ? `<div>CLIENTE: <b>${escHtml(String(data.customerName).toUpperCase())}</b></div>` : ''}

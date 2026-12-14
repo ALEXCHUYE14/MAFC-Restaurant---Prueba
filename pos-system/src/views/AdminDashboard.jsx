@@ -2049,12 +2049,12 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
   return (
     <div onClick={onClose} style={{
       position: 'fixed', inset: 0, background: 'rgba(20,19,17,.45)',
-      display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
-      zIndex: 1000, backdropFilter: 'blur(4px)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      padding: 16, zIndex: 1000, backdropFilter: 'blur(4px)',
     }}>
       <div onClick={e => e.stopPropagation()} style={{
         background: 'var(--ink2)', border: '1px solid var(--line2)',
-        borderRadius: '20px 20px 0 0', padding: '24px 20px 32px',
+        borderRadius: 20, padding: '24px 20px 32px',
         width: '100%', maxWidth: 420,
         animation: 'slideUp .3s cubic-bezier(0.22,1,0.36,1)',
         maxHeight: '90vh', overflowY: 'auto',

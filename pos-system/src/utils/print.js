@@ -176,7 +176,7 @@ function printReceiptWindow({ mesa, zone, waiterName, items, total, paymentMetho
     </div>`).join('')
 
   const zoneHeader = isTakeaway
-    ? `<div style="background:#000;color:#fff;text-align:center;padding:3px;font-weight:bold;margin:4px 0">🥡 ${escHtml(zone || 'PARA LLEVAR')}</div>`
+    ? `<div style="color:#000;text-align:center;padding:3px;font-weight:bold;margin:4px 0">🥡 ${escHtml(zone || 'PARA LLEVAR')}</div>`
     : `<div style="display:flex;justify-content:space-between"><span>Mesa:</span><span>${escHtml(String(mesa))} · ${escHtml(zone)}</span></div>`
 
   const customerBlock = customerName ? `

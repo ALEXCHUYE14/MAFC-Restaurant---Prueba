@@ -1307,7 +1307,7 @@ const printComandaWeb = (mesa, items, waiter, zone, isModification = false, roun
       @page { margin:2mm 1mm; }
     }
   </style></head><body>
-  <div class="hdr" style="${isModification ? 'background:#000;color:#fff;' : ''}">
+  <div class="hdr" style="color:#000;">
     <span class="hdr-title">${isModification ? `** AMPLIACIÓN — RONDA ${roundN||'?'} **` : '** NUEVA COMANDA — RONDA 1 **'}</span>
     ${esc(up(BIZ.nombre))}
   </div>
@@ -1320,7 +1320,7 @@ const printComandaWeb = (mesa, items, waiter, zone, isModification = false, roun
     ${isModification ? '<div style="font-weight:900;">⚠ SOLO ÍTEMS NUEVOS DE ESTA RONDA</div>' : ''}
   </div>
   <div class="items-section">${rows}</div>
-  ${clampPackagingCount(packagingCount) > 0 ? `<div style="text-align:center;font-weight:900;font-size:15px;padding:5px;border-bottom:2px solid #000;background:#000;color:#fff;">PARA LLEVAR: ${clampPackagingCount(packagingCount)} ENVASE${clampPackagingCount(packagingCount)!==1?'S':''}</div>` : ''}
+  ${clampPackagingCount(packagingCount) > 0 ? `<div style="text-align:center;font-weight:900;font-size:15px;padding:5px;border-bottom:2px solid #000;color:#000;">PARA LLEVAR: ${clampPackagingCount(packagingCount)} ENVASE${clampPackagingCount(packagingCount)!==1?'S':''}</div>` : ''}
   <div class="ftr">TOTAL: ${totalItems} ITEM${totalItems!==1?'S':''}</div>
   <script>
     (function(){
