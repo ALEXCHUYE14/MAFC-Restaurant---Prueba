@@ -160,6 +160,28 @@ function applyBizRow(r) {
   try { localStorage.setItem(BIZ_LS_KEY, JSON.stringify(BIZ)); } catch (_) {}
   _bizListeners.forEach(fn => { try { fn(BIZ); } catch (_) {} });
 }
+/* `orders.notes` → objeto. Nunca lanza ni devuelve null: notas vacías, texto
+   suelto o un JSON que no es objeto ("null", "3", "[...]") salen como {}. */
+function parseOrderNotes(notes) {
+  try {
+    const v = JSON.parse(notes || '{}');
+    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  } catch (_) { return {}; }
+}
+
+/* ¿Hay que callar el aviso "pedido listo" de un externo (Para Llevar /
+   Delivery / Recojo)? Sí en modo SOLO TIQUETERA: ahí el pedido nace con
+   kitchen_status='ready' (no hay pantalla de cocina que lo marque), así que
+   el UPDATE del COBRO coincide con el filtro de "listo" aunque la comida
+   aún se esté preparando — el mesero iría a recoger algo que no está.
+   Se calla si el pedido se creó en ese modo (marca en notes, la pone el
+   panel admin) o si el modo está activo ahora (pedidos creados antes de la
+   marca). Solo `=== true` cuenta: null / undefined / config sin cargar →
+   se avisa como siempre (modo Pantalla de cocina + ticket). */
+function skipExternalReadyAlert(info) {
+  return (info && info.soloTiquetera === true) || (BIZ && BIZ.soloTiquetera === true);
+}
+
 function useBiz() {
   const [b, setB] = useState(BIZ);
   useEffect(() => {
@@ -5888,8 +5910,8 @@ function App() {
         payload => {
           const ord = payload.new;
           if (!ord || ord.kitchen_status !== 'ready' || ord.zone !== 'Para Llevar') return;
-          let info = {};
-          try { info = JSON.parse(ord.notes || '{}'); } catch(_) {}
+          const info = parseOrderNotes(ord.notes);
+          if (skipExternalReadyAlert(info)) return; // solo tiquetera: "listo" ≠ comida terminada
           const customerName = info.customerName || 'Cliente';
           if (isReadyAcked(readyAckKey(ord))) return; // ya aceptado — no repetir
           playKitchenBell();
@@ -5941,8 +5963,8 @@ function App() {
           const ord = payload.new;
           if (!ord || ord.kitchen_status !== 'ready') return;
           if (!['Delivery', 'Recojo en Local'].includes(ord.zone)) return;
-          let info = {};
-          try { info = JSON.parse(ord.notes || '{}'); } catch(_) {}
+          const info = parseOrderNotes(ord.notes);
+          if (skipExternalReadyAlert(info)) return; // solo tiquetera: "listo" ≠ comida terminada
           const customerName = info.customerName || 'Cliente';
           const zoneIcon     = ord.zone === 'Delivery' ? '🛵' : '🏪';
           if (isReadyAcked(readyAckKey(ord))) return; // ya aceptado — no repetir

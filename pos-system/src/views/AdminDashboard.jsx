@@ -40,11 +40,24 @@ const InventoryPanel = lazyPanel(() => import('@/features/inventory/InventoryPan
    el panel. Normal: 'pending' (cocina lo ve en pantalla y lo marca "Listo").
    Modo solo tiquetera (Ajustes): nace "Listo" — así pasa directo a "Por
    Cobrar" en caja y se archiva normalmente al cerrar caja (el cierre solo
-   archiva externos con kitchen_status = 'ready'). Se lee al momento de crear. */
-function estadoInicialExterno() {
-  return isSoloTiquetera()
+   archiva externos con kitchen_status = 'ready'). Se lee al momento de crear.
+   `solo` se pasa ya leído para que el estado y la marca de `notes` (ver
+   marcaSoloTiquetera) salgan de la MISMA lectura del modo. */
+function estadoInicialExterno(solo = isSoloTiquetera()) {
+  return solo === true
     ? { status: 'ready',   kitchen_status: 'ready' }
     : { status: 'pending', kitchen_status: 'pending' }
+}
+
+/* Marca en `notes` de un externo creado en modo solo tiquetera. Como nace
+   con kitchen_status='ready', el UPDATE del cobro coincide con el filtro
+   "pedido listo" de la app del mesero; con esta marca el mesero sabe que
+   ese "listo" NO significa que la comida esté terminada y no avisa. Va en
+   el propio pedido (no solo en el modo global) para que cambiar el modo en
+   Ajustes con pedidos abiertos no genere avisos falsos. Las demás pantallas
+   leen solo sus claves de `notes` y la ignoran. */
+function marcaSoloTiquetera(solo) {
+  return solo === true ? { soloTiquetera: true } : {}
 }
 
 const CashierPanel = lazyPanel(() => import('@/features/cashier/CashierPanel'))
@@ -609,6 +622,7 @@ function POSSection() {
     if (takeawayKitchenOrderId || sendingRef.current) return  // ya enviado / enviándose, no duplicar
     sendingRef.current = true
 
+    const solo = isSoloTiquetera()  // una sola lectura: estado y marca coinciden
     let orderId = null
     try {
     orderId = await addOrder({
@@ -616,12 +630,12 @@ function POSSection() {
       zone:           'Para Llevar',
       waiter_name:    null,
       items: cartItems.map(c => ({ id: c.item.id, name: c.item.name, price: c.item.price, qty: c.qty })),
-      ...estadoInicialExterno(),
+      ...estadoInicialExterno(solo),
       total:          cartTotal,
       ...packagingFields(packaging.count, pkUnit),
       payment_method: null,
       paid_at:        null,
-      notes:          JSON.stringify({ customerName: takeawayCustomerName.trim() }),
+      notes:          JSON.stringify({ customerName: takeawayCustomerName.trim(), ...marcaSoloTiquetera(solo) }),
     }).catch(() => null)
     } finally {
       sendingRef.current = false
@@ -953,11 +967,13 @@ function ExternalOrdersSection() {
     if (kitchenOrderId || sendingRef.current) return  // ya enviado / enviándose, no duplicar
     sendingRef.current = true
 
+    const solo = isSoloTiquetera()  // una sola lectura: estado y marca coinciden
     const notes = JSON.stringify({
       customerName: form.customerName,
       phone:        form.phone,
       address:      form.address || null,
       pickupTime:   form.pickupTime || null,
+      ...marcaSoloTiquetera(solo),
     })
 
     let orderId = null
@@ -967,7 +983,7 @@ function ExternalOrdersSection() {
       zone:           cfg.zone,
       waiter_name:    'Admin',
       items: cartItems.map(c => ({ id: c.item.id, name: c.item.name, price: c.item.price, qty: c.qty })),
-      ...estadoInicialExterno(),
+      ...estadoInicialExterno(solo),
       total:          cartTotal,
       ...packagingFields(packaging.count, pkUnit),
       payment_method: null,
