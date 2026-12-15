@@ -7,9 +7,11 @@
    Garantías de diseño — por qué no puede afectar al resto del sistema:
      · SOLO LEE. No hay un solo insert/update/delete en este archivo.
        Pedidos, mesas, caja y cocina no se tocan.
-     · "Mi selección" vive únicamente en el teléfono del cliente
-       (localStorage). No se envía a ningún lado: el cliente se la muestra
-       al mesero, que toma el pedido como siempre.
+     · "Mi pedido" (cantidades + notas por plato) vive únicamente en el
+       teléfono del cliente (localStorage). "Confirmar pedido" NO escribe
+       en la base: muestra el QR que el mesero escanea (y opcionalmente
+       abre WhatsApp con el texto del pedido), y el mesero o la caja lo
+       registran como siempre.
      · Bajo consumo de Supabase: 2 consultas livianas (solo las columnas
        necesarias, unos pocos KB), SIN Realtime (cada cliente conectado en
        vivo agotaría el límite de conexiones del plan gratuito) y fotos con
@@ -28,7 +30,8 @@ import {
   UtensilsCrossed, Fish, Soup, Salad, Beer, Wine, Coffee, CakeSlice, IceCreamCone,
   Pizza, Drumstick, EggFried, Sandwich, CupSoda, Martini, Flame, Beef, Shell,
   Cookie, GlassWater, Croissant, Search, X, MapPin, Plus, Minus, ShoppingBag,
-  BookOpen, ConciergeBell, RefreshCw, Info, Trash2, ImageOff, ScanLine,
+  BookOpen, RefreshCw, Info, Trash2, ImageOff, ScanLine,
+  CheckCircle2, MessageCircle, NotebookPen, Store, Clock, Navigation, LayoutGrid,
 } from 'lucide-react'
 import { encodeOrderQr } from '@/utils/orderQr'
 import { normalizeVariants, hasVariants, variantLineId, baseProductId, resolveCatalogItem, priceLabel } from '@/utils/variants'
@@ -217,7 +220,23 @@ function useCarta() {
   return { items, biz, loading, error, reload: load }
 }
 
-// Selección del cliente { id: qty } — solo en este teléfono
+/* ── Texto del cliente (buscador y notas) ──────────────────────────
+   React ya escapa todo lo que se muestra (sin dangerouslySetInnerHTML),
+   así que el texto nunca se interpreta como HTML. Además se limpia:
+   sin caracteres de control ni saltos raros y con largo máximo, para
+   que una nota no rompa el diseño, el mensaje de WhatsApp ni localStorage. */
+const NOTE_MAX   = 120
+const SEARCH_MAX = 60
+function cleanText(s, max) {
+  return String(s ?? '')
+    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .slice(0, max)
+}
+const cleanNote = s => cleanText(s, NOTE_MAX).trim()
+
+// Selección del cliente { id: qty } + notas { id: texto } — solo en este teléfono
+const NOTES_KEY = 'carta_notas_v1'
 function useSelection() {
   const [sel, setSel] = useState(() => {
     const raw = lsGet(SEL_KEY) || {}
@@ -228,19 +247,41 @@ function useSelection() {
     }
     return clean
   })
+  const [notes, setNotes] = useState(() => {
+    const raw = lsGet(NOTES_KEY) || {}
+    const clean = {}
+    for (const [id, t] of Object.entries(raw)) {
+      const n = typeof t === 'string' ? cleanNote(t) : ''
+      if (n) clean[id] = n
+    }
+    return clean
+  })
   useEffect(() => { lsSet(SEL_KEY, sel) }, [sel])
+  useEffect(() => { lsSet(NOTES_KEY, notes) }, [notes])
 
   const setQty = useCallback((id, qty) => {
+    const n = Math.max(0, Math.min(MAX_QTY, Math.floor(Number(qty) || 0)))
     setSel(prev => {
-      const n = Math.max(0, Math.min(MAX_QTY, Math.floor(Number(qty) || 0)))
       const next = { ...prev }
       if (n === 0) delete next[id]
       else next[id] = n
       return next
     })
+    // Sin unidades, la nota del plato no tiene sentido: se borra con él
+    if (n === 0) setNotes(prev => { if (!(id in prev)) return prev; const { [id]: _, ...rest } = prev; return rest })
   }, [])
-  const clear = useCallback(() => setSel({}), [])
-  return { sel, setQty, clear }
+  const setNote = useCallback((id, text) => {
+    const t = cleanNote(text)
+    setNotes(prev => {
+      if ((prev[id] || '') === t) return prev
+      const next = { ...prev }
+      if (t) next[id] = t
+      else delete next[id]
+      return next
+    })
+  }, [])
+  const clear = useCallback(() => { setSel({}); setNotes({}) }, [])
+  return { sel, notes, setQty, setNote, clear }
 }
 
 /* ── Componentes ────────────────────────────────────────────────── */
@@ -248,27 +289,6 @@ function Thumb({ src, alt, size = 30 }) {
   const [broken, setBroken] = useState(false)
   if (!src || broken) return <ImageOff size={size} strokeWidth={1.5} aria-hidden="true" />
   return <img src={src} alt={alt} loading="lazy" decoding="async" onError={() => setBroken(true)} />
-}
-
-function ItemCard({ item, qty, onOpen }) {
-  return (
-    <button className={`item${item.available ? '' : ' off'}`} onClick={() => onOpen(item)}
-      aria-label={`${item.name}, ${priceLabel(item, fmt)}${item.available ? '' : ', agotado'}`}>
-      <div className="item-body">
-        <div className="item-name">{item.name}</div>
-        {item.description && <div className="item-desc">{item.description}</div>}
-        <div className="item-foot">
-          <span className="price">{priceLabel(item, fmt)}</span>
-          {!item.available && <span className="badge out">Agotado</span>}
-          {item.available && qty > 0 && <span className="badge qty">{qty} en tu lista</span>}
-        </div>
-      </div>
-      <div className="thumb">
-        <Thumb src={item.img} alt={item.name} />
-        {item.available && <span className="thumb-add" aria-hidden="true"><Plus size={16} strokeWidth={2.5} /></span>}
-      </div>
-    </button>
-  )
 }
 
 function useSheetLock(open, onClose) {
@@ -284,43 +304,116 @@ function useSheetLock(open, onClose) {
   }, [open, onClose])
 }
 
-function ItemSheet({ item, sel, onClose, onSave }) {
+function Navbar({ bizName, count, onCart, onTrack }) {
+  return (
+    <nav className="nav" aria-label="Principal">
+      <div className="wrap nav-in">
+        <a className="brand" href="#top" aria-label={`${bizName} — inicio`}>
+          <img className="brand-logo" src="/img/logo/logo.png" alt="" onError={e => { e.currentTarget.style.display = 'none' }} />
+          <span className="brand-name">{bizName}</span>
+        </a>
+        <div className="nav-links">
+          <a href="#carta">Carta</a>
+          <a href="#ubicacion">Ubicación</a>
+          <button type="button" onClick={onTrack}>Seguir mi pedido</button>
+        </div>
+        <button type="button" className="cart-btn" onClick={onCart}
+          aria-label={`Mi pedido, ${count} ${count === 1 ? 'producto' : 'productos'}`}>
+          <ShoppingBag size={20} />
+          <span className={`cart-badge${count > 0 ? ' on' : ''}`}>{count}</span>
+        </button>
+      </div>
+    </nav>
+  )
+}
+
+function Hero({ biz, heroImg }) {
+  const [broken, setBroken] = useState(false)
+  return (
+    <header className="hero" id="top">
+      {heroImg && !broken && (
+        // <img> (no background-image): la URL viene de la base y en un
+        // style CSS podría romper la regla; como atributo src no hay riesgo.
+        <img className="hero-bg" src={heroImg} alt="" decoding="async" onError={() => setBroken(true)} />
+      )}
+      <div className="hero-shade" />
+      <div className="wrap hero-in">
+        <div className="hero-eyebrow"><BookOpen size={14} /> Carta digital</div>
+        <h1 className="hero-title">{biz.nombre}</h1>
+        <p className="hero-copy">Arma tu pedido desde tu celular, <strong>elige tus antojos</strong> y confírmalo en un toque.</p>
+        <div className="hero-cta">
+          <a className="btn btn-accent btn-lg" href="#carta"><UtensilsCrossed size={18} /> Ver la carta</a>
+          {biz.direccion && <a className="btn btn-glass btn-lg" href="#ubicacion"><MapPin size={18} /> Cómo llegar</a>}
+        </div>
+      </div>
+    </header>
+  )
+}
+
+function ItemCard({ item, qty, onOpen }) {
+  return (
+    <article className={`card${item.available ? '' : ' off'}`}>
+      <button type="button" className="card-hit" onClick={() => onOpen(item)}
+        aria-label={`${item.name}, ${priceLabel(item, fmt)}${item.available ? '' : ', agotado'}`}>
+        <div className="card-img">
+          <Thumb src={item.img} alt={item.name} size={34} />
+          {!item.available && <span className="pill pill-out">Agotado</span>}
+          {item.available && qty > 0 && <span className="pill pill-qty">{qty} en tu pedido</span>}
+        </div>
+        <div className="card-body">
+          <h3 className="card-name">{item.name}</h3>
+          {item.description && <p className="card-desc">{item.description}</p>}
+        </div>
+      </button>
+      <div className="card-foot">
+        <span className="price">{priceLabel(item, fmt)}</span>
+        {item.available
+          ? <button type="button" className="add-btn" onClick={() => onOpen(item)} aria-label={`Agregar ${item.name}`}><Plus size={16} strokeWidth={2.6} /> Agregar</button>
+          : <span className="soldout">No disponible</span>}
+      </div>
+    </article>
+  )
+}
+
+function ItemModal({ item, sel, notes, onClose, onSave }) {
   const sizes = hasVariants(item) ? item.variants : null
-  // Tamaño elegido: el que ya está en la lista del cliente, o el primero.
+  // Tamaño elegido: el que ya está en el pedido del cliente, o el primero.
   const [size, setSize] = useState(() => {
     if (!sizes) return null
     const inList = sizes.find(v => (sel[variantLineId(item.id, v.k)] || 0) > 0)
     return (inList || sizes[0]).k
   })
-  const v         = sizes ? (sizes.find(x => x.k === size) || sizes[0]) : null
-  const lineId    = v ? variantLineId(item.id, v.k) : item.id
-  const unitPrice = v ? v.price : item.price
+  const v          = sizes ? (sizes.find(x => x.k === size) || sizes[0]) : null
+  const lineId     = v ? variantLineId(item.id, v.k) : item.id
+  const unitPrice  = v ? v.price : item.price
   const currentQty = sel[lineId] || 0
-  const [qty, setQty] = useState(currentQty > 0 ? currentQty : 1)
+  const [qty, setQty]   = useState(currentQty > 0 ? currentQty : 1)
+  const [note, setNote] = useState(() => notes[lineId] || '')
   const [broken, setBroken] = useState(false)
   useSheetLock(true, onClose)
   const img = !broken && item.img
   function pickSize(k) {
     setSize(k)
-    const q = sel[variantLineId(item.id, k)] || 0
+    const id = variantLineId(item.id, k)
+    const q = sel[id] || 0
     setQty(q > 0 ? q : 1)
+    setNote(notes[id] || '')
   }
   return (
-    <>
-      <div className="scrim" onClick={onClose} />
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={item.name}>
-        <button className="sheet-close" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
-        <div className="sheet-scroll">
+    <div className="modal-wrap" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={item.name} onClick={e => e.stopPropagation()}>
+        <button className="x-btn" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
+        <div className="modal-scroll">
           {img
-            ? <img className="sheet-img" src={img} alt={item.name} decoding="async" onError={() => setBroken(true)} />
-            : <div className="sheet-img sheet-img-ph"><ImageOff size={40} strokeWidth={1.4} /></div>}
-          <div className="sheet-pad">
-            <div className="sheet-cat">{prettyCat(item.cat)}</div>
-            <h2 className="sheet-title">{item.name}</h2>
-            {item.description && <p className="sheet-desc">{item.description}</p>}
-            <div className="sheet-price">{fmt(unitPrice)}</div>
+            ? <img className="modal-img" src={img} alt={item.name} decoding="async" onError={() => setBroken(true)} />
+            : <div className="modal-img modal-img-ph"><ImageOff size={40} strokeWidth={1.4} /></div>}
+          <div className="modal-pad">
+            <div className="eyebrow">{prettyCat(item.cat)}</div>
+            <h2 className="modal-title">{item.name}</h2>
+            {item.description && <p className="modal-desc">{item.description}</p>}
+            <div className="modal-price">{fmt(unitPrice)}</div>
             {sizes && item.available && (
-              <div role="radiogroup" aria-label="Tamaño" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
+              <div role="radiogroup" aria-label="Tamaño" className="sizes">
                 {sizes.map(s => (
                   <button key={s.k} type="button" role="radio" aria-checked={s.k === v.k}
                     className={`chip${s.k === v.k ? ' on' : ''}`} onClick={() => pickSize(s.k)}>
@@ -329,8 +422,16 @@ function ItemSheet({ item, sel, onClose, onSave }) {
                 ))}
               </div>
             )}
-            {!item.available && (
-              <div className="notice" style={{ marginTop: 14 }}>
+            {item.available ? (
+              <label className="note">
+                <span className="note-label"><NotebookPen size={15} /> Nota para este plato (opcional)</span>
+                <textarea value={note} rows={2} maxLength={NOTE_MAX}
+                  onChange={e => setNote(cleanText(e.target.value, NOTE_MAX))}
+                  placeholder="Ej.: sin cebolla, poco ají, bien cocido" />
+                <span className="note-count">{note.length}/{NOTE_MAX}</span>
+              </label>
+            ) : (
+              <div className="notice">
                 <Info size={16} style={{ marginTop: 1 }} />
                 <span>Este producto está agotado por ahora. Consulta con tu mesero por alternativas.</span>
               </div>
@@ -338,7 +439,7 @@ function ItemSheet({ item, sel, onClose, onSave }) {
           </div>
         </div>
         {item.available && (
-          <div className="sheet-foot">
+          <div className="modal-foot">
             <div className="stepper">
               <button onClick={() => setQty(q => Math.max(currentQty > 0 ? 0 : 1, q - 1))}
                 disabled={qty <= (currentQty > 0 ? 0 : 1)} aria-label="Quitar uno"><Minus size={18} /></button>
@@ -346,10 +447,10 @@ function ItemSheet({ item, sel, onClose, onSave }) {
               <button onClick={() => setQty(q => Math.min(MAX_QTY, q + 1))}
                 disabled={qty >= MAX_QTY} aria-label="Agregar uno"><Plus size={18} /></button>
             </div>
-            <button className={`btn btn-block ${qty === 0 ? 'btn-ghost' : 'btn-primary'}`}
-              onClick={() => { onSave(lineId, qty); onClose() }}>
+            <button className={`btn btn-block ${qty === 0 ? 'btn-ghost' : 'btn-accent'}`}
+              onClick={() => { onSave(lineId, qty, note); onClose() }}>
               {qty === 0
-                ? <><Trash2 size={18} /> Quitar de mi lista</>
+                ? <><Trash2 size={18} /> Quitar del pedido</>
                 : currentQty > 0
                   ? <>Actualizar · {fmt(unitPrice * qty)}</>
                   : <><Plus size={18} /> Agregar · {fmt(unitPrice * qty)}</>}
@@ -357,50 +458,62 @@ function ItemSheet({ item, sel, onClose, onSave }) {
           </div>
         )}
       </div>
-    </>
+    </div>
   )
 }
 
-function SelectionSheet({ lines, total, count, onQty, onClear, onShow, onClose }) {
+function CartDrawer({ lines, notes, subtotal, count, onQty, onClear, onConfirm, onClose }) {
   useSheetLock(true, onClose)
+  const [confirmClear, setConfirmClear] = useState(false)
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <div className="sheet" role="dialog" aria-modal="true" aria-label="Mi selección">
-        <div className="sheet-grip" />
-        <button className="sheet-close" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
-        <h2 className="sheet-h">Mi selección</h2>
-        <p className="sheet-sub">{count} {count === 1 ? 'producto' : 'productos'} · muéstrala a tu mesero para hacer tu pedido</p>
-        <div className="sheet-scroll">
+      <aside className="drawer" role="dialog" aria-modal="true" aria-label="Mi pedido">
+        <div className="drawer-head">
+          <div>
+            <h2 className="drawer-title">Mi pedido</h2>
+            <p className="drawer-sub">{count} {count === 1 ? 'producto' : 'productos'}</p>
+          </div>
+          <button className="x-btn static" onClick={onClose} aria-label="Cerrar"><X size={18} /></button>
+        </div>
+        <div className="drawer-scroll">
           {lines.map(({ item, qty }) => (
-            <div className="sel-row" key={item.id}>
-              <div className="sel-img"><Thumb src={item.img} alt="" size={20} /></div>
-              <div className="sel-info">
-                <div className="sel-name">{item.name}</div>
-                <div className="sel-price">{fmt(item.price)} c/u</div>
+            <div className="line" key={item.id}>
+              <div className="line-img"><Thumb src={item.img} alt="" size={20} /></div>
+              <div className="line-info">
+                <div className="line-name">{item.name}</div>
+                <div className="line-price">{fmt(item.price)} c/u</div>
+                {notes[item.id] && <div className="line-note"><NotebookPen size={12} /> {notes[item.id]}</div>}
               </div>
-              <div className="stepper">
+              <div className="stepper sm">
                 <button onClick={() => onQty(item.id, qty - 1)} aria-label={`Quitar un ${item.name}`}>
-                  {qty === 1 ? <Trash2 size={16} /> : <Minus size={16} />}
+                  {qty === 1 ? <Trash2 size={15} /> : <Minus size={15} />}
                 </button>
                 <span>{qty}</span>
-                <button onClick={() => onQty(item.id, qty + 1)} disabled={qty >= MAX_QTY} aria-label={`Agregar un ${item.name}`}><Plus size={16} /></button>
+                <button onClick={() => onQty(item.id, qty + 1)} disabled={qty >= MAX_QTY} aria-label={`Agregar un ${item.name}`}><Plus size={15} /></button>
               </div>
             </div>
           ))}
-          <div className="sel-total"><span>Total referencial</span><strong>{fmt(total)}</strong></div>
-          <div style={{ padding: '0 20px 14px' }}>
-            <div className="notice" style={{ marginTop: 0 }}>
-              <Info size={16} style={{ marginTop: 1 }} />
-              <span>Esta lista no se envía automáticamente. Tu pedido se confirma con tu mesero.</span>
-            </div>
+        </div>
+        <div className="drawer-foot">
+          <div className="sum">
+            <div className="sum-row"><span>Subtotal</span><span>{fmt(subtotal)}</span></div>
+            <div className="sum-row"><span>Delivery</span><span className="muted">Se coordina con el local</span></div>
+            <div className="sum-row total"><span>Total</span><strong>{fmt(subtotal)}</strong></div>
           </div>
+          <button className="btn btn-accent btn-block btn-lg" onClick={onConfirm}><CheckCircle2 size={19} /> Confirmar pedido</button>
+          {confirmClear ? (
+            <div className="clear-ask">
+              <span>¿Vaciar todo el pedido?</span>
+              <button className="btn btn-ghost sm" onClick={() => setConfirmClear(false)}>No</button>
+              <button className="btn btn-danger sm" onClick={onClear}>Sí, vaciar</button>
+            </div>
+          ) : (
+            <button className="btn btn-link btn-block" onClick={() => setConfirmClear(true)}><Trash2 size={16} /> Vaciar pedido</button>
+          )}
+          <p className="fine">Precios referenciales en soles. El monto final lo confirma el local.</p>
         </div>
-        <div className="sheet-foot">
-          <button className="btn btn-ghost" onClick={onClear} aria-label="Vaciar selección"><Trash2 size={18} /></button>
-          <button className="btn btn-accent btn-block" onClick={onShow}><ConciergeBell size={18} /> Mostrar al mesero</button>
-        </div>
-      </div>
+      </aside>
     </>
   )
 }
@@ -435,52 +548,99 @@ function OrderQr({ lines }) {
       </div>
       <div className="qr-cap"><ScanLine size={16} /> Tu mesero escanea este código para tomar tu pedido</div>
       {enc.omitted > 0 && (
-        <div className="qr-warn">Tu lista es muy larga para un solo código: {enc.omitted} {enc.omitted === 1 ? 'producto no entró' : 'productos no entraron'}. El mesero los verá en la lista de abajo.</div>
+        <div className="qr-warn">Tu pedido es muy largo para un solo código: {enc.omitted} {enc.omitted === 1 ? 'producto no entró' : 'productos no entraron'}. El mesero los verá en la lista de abajo.</div>
       )}
     </div>
   )
 }
 
-function ShowToWaiter({ lines, total, bizName, onClose }) {
+// Texto del pedido para WhatsApp. Solo datos ya limpios (nombres de la
+// carta, notas con cleanNote) y todo pasa por encodeURIComponent.
+function buildWhatsappText(bizName, lines, notes, subtotal) {
+  const rows = lines.map(({ item, qty }) => {
+    const n = notes[item.id]
+    return `• ${qty} × ${item.name} — ${fmt(item.price * qty)}${n ? `\n   Nota: ${n}` : ''}`
+  })
+  const text = [`Hola ${bizName}, quiero hacer este pedido:`, '', ...rows, '', `Total referencial: ${fmt(subtotal)}`].join('\n')
+  return text.slice(0, 1800)
+}
+
+function ConfirmScreen({ lines, notes, subtotal, bizName, onClose, onClear }) {
   useSheetLock(true, onClose)
+  const waHref = `https://wa.me/?text=${encodeURIComponent(buildWhatsappText(bizName, lines, notes, subtotal))}`
   return (
-    <div className="show" role="dialog" aria-modal="true" aria-label="Pedido para el mesero">
-      <div className="show-inner">
-        <div className="show-head">
-          <div>
-            <div className="sheet-cat">{bizName}</div>
-            <div className="show-title">Mi pedido</div>
-          </div>
-          <button className="btn btn-ghost" onClick={onClose} aria-label="Cerrar"><X size={20} /></button>
+    <div className="confirm" role="dialog" aria-modal="true" aria-label="Pedido listo">
+      <div className="confirm-in">
+        <div className="confirm-top">
+          <div className="ok-badge"><CheckCircle2 size={30} /></div>
+          <h2 className="confirm-title">¡Tu pedido está listo!</h2>
+          <p className="confirm-sub">Tu código de pedido es este QR: muéstralo a tu mesero o en caja para registrarlo.</p>
         </div>
         <OrderQr lines={lines} />
-        <div className="show-list">
+        <div className="confirm-list">
           {lines.map(({ item, qty }) => (
-            <div className="show-row" key={item.id}>
-              <span className="show-qty">{qty}×</span>
-              <span className="show-name">{item.name}</span>
-              <span className="show-sub">{fmt(item.price * qty)}</span>
+            <div className="confirm-row" key={item.id}>
+              <span className="confirm-qty">{qty}×</span>
+              <span className="confirm-name">
+                {item.name}
+                {notes[item.id] && <small>Nota: {notes[item.id]}</small>}
+              </span>
+              <span className="confirm-sub-t">{fmt(item.price * qty)}</span>
             </div>
           ))}
+          <div className="confirm-total"><span>Total referencial</span><strong>{fmt(subtotal)}</strong></div>
         </div>
-        <div className="show-total"><span>Total referencial</span><strong>{fmt(total)}</strong></div>
-        <div className="notice"><Info size={16} style={{ marginTop: 1 }} /><span>El precio final lo confirma el mesero al tomar tu pedido.</span></div>
+        <div className="confirm-actions">
+          <a className="btn btn-wa btn-block btn-lg" href={waHref} target="_blank" rel="noopener noreferrer">
+            <MessageCircle size={19} /> Avisar por WhatsApp
+          </a>
+          <button className="btn btn-primary btn-block btn-lg" onClick={onClose}><UtensilsCrossed size={18} /> Seguir viendo la carta</button>
+          <button className="btn btn-link btn-block" onClick={onClear}><Trash2 size={16} /> Empezar un pedido nuevo</button>
+        </div>
+        <div className="notice"><Info size={16} style={{ marginTop: 1 }} /><span>Este pedido se guarda solo en tu celular. El precio final lo confirma el local al registrarlo.</span></div>
       </div>
     </div>
   )
 }
 
+function Visit({ biz }) {
+  const mapsHref = biz.direccion
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${biz.nombre} ${biz.direccion}`)}`
+    : null
+  return (
+    <section className="visit" id="ubicacion" aria-labelledby="visit-title">
+      <div className="wrap visit-in">
+        <div>
+          <div className="eyebrow">Te esperamos</div>
+          <h2 className="h2" id="visit-title">Visítanos</h2>
+          <p className="visit-copy">Ven a disfrutar nuestros platos en el local o arma tu pedido desde esta carta.</p>
+        </div>
+        <div className="visit-card">
+          <div className="visit-row"><Store size={20} /><div><strong>{biz.nombre}</strong><span>Restaurante</span></div></div>
+          {biz.direccion
+            ? <div className="visit-row"><MapPin size={20} /><div><strong>Dirección</strong><span>{biz.direccion}</span></div></div>
+            : <div className="visit-row"><MapPin size={20} /><div><strong>Dirección</strong><span>Consúltala con nuestro personal</span></div></div>}
+          <div className="visit-row"><Clock size={20} /><div><strong>Carta actualizada</strong><span>Precios y disponibilidad al día</span></div></div>
+          {mapsHref && (
+            <a className="btn btn-primary btn-block" href={mapsHref} target="_blank" rel="noopener noreferrer"><Navigation size={18} /> Cómo llegar</a>
+          )}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 function Skeleton() {
   return (
-    <div className="grid" style={{ paddingTop: 26 }} aria-hidden="true">
+    <div className="grid" aria-hidden="true">
       {Array.from({ length: 6 }).map((_, i) => (
-        <div key={i} className="item" style={{ boxShadow: 'none' }}>
-          <div className="item-body">
+        <div key={i} className="card" style={{ boxShadow: 'none' }}>
+          <div className="card-img skel" />
+          <div className="card-body">
             <div className="skel" style={{ height: 16, width: '70%' }} />
             <div className="skel" style={{ height: 12, width: '90%', marginTop: 10 }} />
-            <div className="skel" style={{ height: 16, width: 70, marginTop: 'auto' }} />
           </div>
-          <div className="thumb skel" />
+          <div className="card-foot"><div className="skel" style={{ height: 18, width: 70 }} /></div>
         </div>
       ))}
     </div>
@@ -489,21 +649,19 @@ function Skeleton() {
 
 function App() {
   const { items, biz, loading, error, reload } = useCarta()
-  const { sel, setQty, clear } = useSelection()
-  const [query, setQuery]       = useState('')
-  const [activeCat, setActive]  = useState(null)
+  const { sel, notes, setQty, setNote, clear } = useSelection()
+  const [query, setQueryRaw]    = useState('')
+  const [activeCat, setActive]  = useState('__all')
   const [openId, setOpenId]     = useState(null)
   const [notice, setNotice]     = useState('')
-  const [showSel, setShowSel]   = useState(false)
-  const [showWaiter, setShowWaiter] = useState(false)
-  const sectionRefs = useRef({})
-  const chipsRef    = useRef(null)
-  const jumping     = useRef(false)
+  const [showCart, setShowCart] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
+  const setQuery = v => setQueryRaw(cleanText(v, SEARCH_MAX))
 
   useEffect(() => { document.title = `Carta · ${biz.nombre}` }, [biz.nombre])
 
   // Agrupa por categoría (sin distinguir mayúsculas/tildes) y ordena
-  const sections = useMemo(() => {
+  const allSections = useMemo(() => {
     if (!items) return []
     const q = norm(query)
     const groups = new Map()
@@ -519,7 +677,16 @@ function App() {
     return list.sort((a, b) => (a.rank - b.rank) || a.title.localeCompare(b.title, 'es'))
   }, [items, query])
 
-  // Líneas de la selección con datos vigentes (descarta lo eliminado o agotado)
+  // Filtro por categoría. Si la elegida ya no tiene resultados (búsqueda o
+  // cambio de carta), se vuelve a "Todo" en lugar de mostrar una página vacía.
+  const catExists = activeCat === '__all' || allSections.some(s => s.key === activeCat)
+  useEffect(() => { if (!catExists) setActive('__all') }, [catExists])
+  const sections = activeCat === '__all' || !catExists ? allSections : allSections.filter(s => s.key === activeCat)
+
+  // Foto del banner: el primer plato disponible con foto
+  const heroImg = useMemo(() => (items || []).find(i => i.available && i.img)?.img || null, [items])
+
+  // Líneas del pedido con datos vigentes (descarta lo eliminado o agotado)
   const lines = useMemo(() => {
     if (!items) return []
     // resolveCatalogItem entiende los tamaños ('<id>~m') con su precio vigente
@@ -527,7 +694,7 @@ function App() {
       .map(([id, qty]) => ({ item: resolveCatalogItem(items, id), qty }))
       .filter(l => l.item && l.item.available && l.qty > 0)
   }, [items, sel])
-  // Unidades en la lista por plato (suma todos sus tamaños) — para la tarjeta
+  // Unidades en el pedido por plato (suma todos sus tamaños) — para la tarjeta
   const qtyByBase = useMemo(() => {
     const m = {}
     for (const [id, qty] of Object.entries(sel)) {
@@ -536,8 +703,8 @@ function App() {
     }
     return m
   }, [sel])
-  const count = lines.reduce((s, l) => s + l.qty, 0)
-  const total = lines.reduce((s, l) => s + l.item.price * l.qty, 0)
+  const count    = lines.reduce((s, l) => s + l.qty, 0)
+  const subtotal = lines.reduce((s, l) => s + l.item.price * l.qty, 0)
 
   // El detalle abierto se lee SIEMPRE de los datos vigentes: si el precio o
   // la disponibilidad cambian mientras el cliente lo mira, se ve al instante.
@@ -545,8 +712,8 @@ function App() {
   const openItem = useMemo(() => (items && openId ? items.find(i => i.id === openId) || null : null), [items, openId])
   useEffect(() => { if (openId && items && !openItem) setOpenId(null) }, [openId, items, openItem])
 
-  // Limpia de la selección lo que ya no existe o se agotó — y lo AVISA
-  // (no debe desaparecer de la lista del cliente sin explicación).
+  // Limpia del pedido lo que ya no existe o se agotó — y lo AVISA
+  // (no debe desaparecer del pedido del cliente sin explicación).
   useEffect(() => {
     if (!items) return
     const valid = new Set(lines.map(l => l.item.id))
@@ -556,9 +723,9 @@ function App() {
     const names = [...new Set(stale.map(id => byId.get(String(baseProductId(id)))?.name).filter(Boolean))]
     stale.forEach(id => setQty(id, 0))
     if (names.length) {
-      setNotice(`${names.join(', ')} ${names.length === 1 ? 'se agotó y se quitó' : 'se agotaron y se quitaron'} de tu lista.`)
+      setNotice(`${names.join(', ')} ${names.length === 1 ? 'se agotó y se quitó' : 'se agotaron y se quitaron'} de tu pedido.`)
     } else {
-      setNotice('Algunos productos ya no están disponibles y se quitaron de tu lista.')
+      setNotice('Algunos productos ya no están disponibles y se quitaron de tu pedido.')
     }
   }, [items, lines, sel, setQty])
 
@@ -568,142 +735,131 @@ function App() {
     return () => clearTimeout(t)
   }, [notice])
 
-  // Si la lista queda vacía, cierra las vistas de selección
-  useEffect(() => { if (count === 0) { setShowSel(false); setShowWaiter(false) } }, [count])
+  // Si el pedido queda vacío, cierra el panel y la confirmación
+  useEffect(() => { if (count === 0) { setShowCart(false); setShowConfirm(false) } }, [count])
 
-  // Categoría activa según la sección visible (scroll-spy)
-  useEffect(() => {
-    if (!sections.length || typeof IntersectionObserver === 'undefined') return
-    const obs = new IntersectionObserver(entries => {
-      if (jumping.current) return
-      const visible = entries.filter(e => e.isIntersecting)
-        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0]
-      if (visible) setActive(visible.target.dataset.key)
-    }, { rootMargin: '-140px 0px -55% 0px', threshold: 0 })
-    sections.forEach(s => { const el = sectionRefs.current[s.key]; if (el) obs.observe(el) })
-    return () => obs.disconnect()
-  }, [sections])
-
-  // Mantiene visible el chip activo dentro de la barra horizontal
-  useEffect(() => {
-    if (!activeCat || !chipsRef.current) return
-    // Búsqueda por dataset (no por selector CSS): la clave es texto libre del admin
-    const chip = [...chipsRef.current.children].find(c => c.dataset.key === activeCat)
-    if (chip) chip.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' })
-  }, [activeCat])
-
-  const jumpTo = key => {
-    const el = sectionRefs.current[key]
-    if (!el) return
+  const pickCat = key => {
     setActive(key)
-    jumping.current = true
-    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    setTimeout(() => { jumping.current = false }, 700)
+    document.getElementById('carta')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  const saveLine = useCallback((id, qty, note) => {
+    setQty(id, qty)
+    if (qty > 0) setNote(id, note)
+  }, [setQty, setNote])
+  const openCart = () => {
+    if (count > 0) setShowCart(true)
+    else setNotice('Tu pedido está vacío. Elige un plato de la carta para empezar.')
+  }
+  const openTrack = () => {
+    if (count > 0) setShowConfirm(true)
+    else setNotice('Aún no tienes un pedido. Arma uno desde la carta y confírmalo.')
   }
 
   const closeItem    = useCallback(() => setOpenId(null), [])
-  const closeSel     = useCallback(() => setShowSel(false), [])
-  const closeWaiter  = useCallback(() => setShowWaiter(false), [])
+  const closeCart    = useCallback(() => setShowCart(false), [])
+  const closeConfirm = useCallback(() => setShowConfirm(false), [])
   const totalItems   = items ? items.length : 0
+  const anyOverlay   = showCart || showConfirm || !!openItem
 
   return (
     <>
-      <header className="hero">
-        <img className="hero-logo" src="/img/logo/logo.png" alt="" onError={e => { e.currentTarget.style.display = 'none' }} />
-        <div className="hero-eyebrow"><BookOpen size={14} /> Carta digital</div>
-        <h1 className="hero-name">{biz.nombre}</h1>
-        {biz.direccion && (
-          <div className="hero-addr"><MapPin size={14} /><span>{biz.direccion}</span></div>
-        )}
-      </header>
+      <Navbar bizName={biz.nombre} count={count} onCart={openCart} onTrack={openTrack} />
+      <Hero biz={biz} heroImg={heroImg} />
 
-      <div className="bar">
+      <main className="catalog" id="carta">
         <div className="wrap">
-          <label className="search">
-            <Search size={18} aria-hidden="true" />
-            <input
-              type="search" value={query} onChange={e => setQuery(e.target.value)}
-              placeholder="Buscar plato, bebida o trago" aria-label="Buscar en la carta"
-              enterKeyHint="search" autoComplete="off"
-            />
-            {query && <button className="search-clear" onClick={() => setQuery('')} aria-label="Borrar búsqueda"><X size={16} /></button>}
-          </label>
-          {sections.length > 1 && (
-            <nav className="chips" ref={chipsRef} aria-label="Categorías">
-              {sections.map(s => (
-                <button key={s.key} data-key={s.key}
-                  className={`chip${activeCat === s.key ? ' on' : ''}`} onClick={() => jumpTo(s.key)}>
-                  <s.icon size={16} strokeWidth={1.9} /> {s.title}
+          <div className="catalog-head">
+            <div className="eyebrow">Nuestra carta</div>
+            <h2 className="h2">Elige tu antojo</h2>
+          </div>
+
+          <div className="tools">
+            <label className="search">
+              <Search size={18} aria-hidden="true" />
+              <input
+                type="search" value={query} onChange={e => setQuery(e.target.value)}
+                placeholder="Buscar plato, bebida o trago" aria-label="Buscar en la carta"
+                enterKeyHint="search" autoComplete="off" maxLength={SEARCH_MAX}
+              />
+              {query && <button className="search-clear" onClick={() => setQuery('')} aria-label="Borrar búsqueda"><X size={16} /></button>}
+            </label>
+            {allSections.length > 1 && (
+              <div className="chips" role="tablist" aria-label="Categorías">
+                <button role="tab" aria-selected={activeCat === '__all'}
+                  className={`chip${activeCat === '__all' ? ' on' : ''}`} onClick={() => pickCat('__all')}>
+                  <LayoutGrid size={16} strokeWidth={1.9} /> Todo
                 </button>
-              ))}
-            </nav>
-          )}
-        </div>
-      </div>
-
-      <main className="wrap">
-        {loading && !items && <Skeleton />}
-
-        {!loading && !items && error && (
-          <div className="state">
-            <div className="state-icon"><RefreshCw size={28} /></div>
-            <h2>No pudimos cargar la carta</h2>
-            <p>Revisa tu conexión a internet e inténtalo nuevamente.</p>
-            <button className="btn btn-primary" style={{ marginTop: 18 }} onClick={reload}><RefreshCw size={18} /> Reintentar</button>
-          </div>
-        )}
-
-        {items && totalItems === 0 && (
-          <div className="state">
-            <div className="state-icon"><UtensilsCrossed size={28} /></div>
-            <h2>Estamos preparando nuestra carta</h2>
-            <p>Pronto verás aquí nuestros platos, bebidas y tragos.</p>
-          </div>
-        )}
-
-        {items && totalItems > 0 && sections.length === 0 && (
-          <div className="state">
-            <div className="state-icon"><Search size={28} /></div>
-            <h2>Sin resultados</h2>
-            <p>No encontramos “{query}”. Prueba con otra palabra.</p>
-            <button className="btn btn-ghost" style={{ marginTop: 18 }} onClick={() => setQuery('')}>Ver toda la carta</button>
-          </div>
-        )}
-
-        {sections.map(s => (
-          <section key={s.key} className="section" data-key={s.key}
-            ref={el => { if (el) sectionRefs.current[s.key] = el; else delete sectionRefs.current[s.key] }}
-            aria-labelledby={`sec-${s.key}`}>
-            <div className="section-head">
-              <div className="section-icon"><s.icon size={20} strokeWidth={1.9} /></div>
-              <div style={{ minWidth: 0 }}>
-                <h2 className="section-title" id={`sec-${s.key}`}>{s.title}</h2>
-                <div className="section-count">{s.items.length} {s.items.length === 1 ? 'opción' : 'opciones'}</div>
+                {allSections.map(s => (
+                  <button key={s.key} role="tab" aria-selected={activeCat === s.key}
+                    className={`chip${activeCat === s.key ? ' on' : ''}`} onClick={() => pickCat(s.key)}>
+                    <s.icon size={16} strokeWidth={1.9} /> {s.title}
+                  </button>
+                ))}
               </div>
-              <div className="section-rule" />
-            </div>
-            <div className="grid">
-              {s.items.map(it => <ItemCard key={it.id} item={it} qty={qtyByBase[String(it.id)] || 0} onOpen={i => setOpenId(i.id)} />)}
-            </div>
-          </section>
-        ))}
+            )}
+          </div>
 
-        {items && totalItems > 0 && (
-          <footer className="site">
-            <div><strong>{biz.nombre}</strong></div>
-            <div style={{ marginTop: 4 }}>Precios en soles (S/) · sujetos a disponibilidad</div>
-            {error && <div style={{ marginTop: 8 }}>Mostrando la última carta guardada · sin conexión</div>}
-          </footer>
-        )}
+          {loading && !items && <Skeleton />}
+
+          {!loading && !items && error && (
+            <div className="state">
+              <div className="state-icon"><RefreshCw size={28} /></div>
+              <h2>No pudimos cargar la carta</h2>
+              <p>Revisa tu conexión a internet e inténtalo nuevamente.</p>
+              <button className="btn btn-primary" style={{ marginTop: 18 }} onClick={reload}><RefreshCw size={18} /> Reintentar</button>
+            </div>
+          )}
+
+          {items && totalItems === 0 && (
+            <div className="state">
+              <div className="state-icon"><UtensilsCrossed size={28} /></div>
+              <h2>Estamos preparando nuestra carta</h2>
+              <p>Pronto verás aquí nuestros platos, bebidas y tragos.</p>
+            </div>
+          )}
+
+          {items && totalItems > 0 && allSections.length === 0 && (
+            <div className="state">
+              <div className="state-icon"><Search size={28} /></div>
+              <h2>Sin resultados</h2>
+              <p>No encontramos “{query}”. Prueba con otra palabra.</p>
+              <button className="btn btn-ghost" style={{ marginTop: 18 }} onClick={() => setQuery('')}>Ver toda la carta</button>
+            </div>
+          )}
+
+          {sections.map(s => (
+            <section key={s.key} className="section" aria-labelledby={`sec-${s.key}`}>
+              <div className="section-head">
+                <div className="section-icon"><s.icon size={20} strokeWidth={1.9} /></div>
+                <div style={{ minWidth: 0 }}>
+                  <h3 className="section-title" id={`sec-${s.key}`}>{s.title}</h3>
+                  <div className="section-count">{s.items.length} {s.items.length === 1 ? 'opción' : 'opciones'}</div>
+                </div>
+                <div className="section-rule" />
+              </div>
+              <div className="grid">
+                {s.items.map(it => <ItemCard key={it.id} item={it} qty={qtyByBase[String(it.id)] || 0} onOpen={i => setOpenId(i.id)} />)}
+              </div>
+            </section>
+          ))}
+        </div>
       </main>
 
-      {count > 0 && !showSel && !showWaiter && !openItem && (
+      <Visit biz={biz} />
+
+      <footer className="site">
+        <div><strong>{biz.nombre}</strong> · Carta digital</div>
+        <div style={{ marginTop: 4 }}>Precios en soles (S/) · sujetos a disponibilidad</div>
+        {error && items && <div style={{ marginTop: 8 }}>Mostrando la última carta guardada · sin conexión</div>}
+      </footer>
+
+      {count > 0 && !anyOverlay && (
         <div className="dock">
-          <button className="dock-btn" onClick={() => setShowSel(true)}>
+          <button className="dock-btn" onClick={() => setShowCart(true)}>
             <ShoppingBag size={20} />
-            <span className="dock-label">Mi selección</span>
+            <span className="dock-label">Ver mi pedido</span>
             <span className="dock-count">{count}</span>
-            <span className="dock-total">{fmt(total)}</span>
+            <span className="dock-total">{fmt(subtotal)}</span>
           </button>
         </div>
       )}
@@ -717,17 +873,18 @@ function App() {
       )}
 
       {openItem && (
-        <ItemSheet key={openItem.id} item={openItem} sel={sel}
-          onClose={closeItem} onSave={setQty} />
+        <ItemModal key={openItem.id} item={openItem} sel={sel} notes={notes}
+          onClose={closeItem} onSave={saveLine} />
       )}
-      {showSel && count > 0 && (
-        <SelectionSheet lines={lines} total={total} count={count} onQty={setQty}
-          onClear={() => { clear(); setShowSel(false) }}
-          onShow={() => { setShowSel(false); setShowWaiter(true) }}
-          onClose={closeSel} />
+      {showCart && count > 0 && (
+        <CartDrawer lines={lines} notes={notes} subtotal={subtotal} count={count} onQty={setQty}
+          onClear={() => { clear(); setShowCart(false) }}
+          onConfirm={() => { setShowCart(false); setShowConfirm(true) }}
+          onClose={closeCart} />
       )}
-      {showWaiter && count > 0 && (
-        <ShowToWaiter lines={lines} total={total} bizName={biz.nombre} onClose={closeWaiter} />
+      {showConfirm && count > 0 && (
+        <ConfirmScreen lines={lines} notes={notes} subtotal={subtotal} bizName={biz.nombre}
+          onClose={closeConfirm} onClear={() => { clear(); setShowConfirm(false) }} />
       )}
     </>
   )
