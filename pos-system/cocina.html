@@ -50,6 +50,18 @@
   --fog:        #64748B;
   --ghost:      #94A3B8;
 
+  /* Tarjetas de comanda + textos de acento (estado, zona, notas).
+     Modo claro = los mismos colores fijos de siempre; en oscuro se
+     aclaran para mantener contraste (ver [data-theme="dark"]). */
+  --card:       #FFFFFF;
+  --card-muted: #FAFAFA;
+  --t-green:    #047857;
+  --t-blue:     #1D4ED8;
+  --t-violet:   #7C3AED;
+  --t-purple:   #9333EA;
+  --t-red:      #DC2626;
+  --t-amber:    #D97706;
+
   --display:    'Bebas Neue', sans-serif;
   --body:       'Outfit', sans-serif;
   --mono:       'JetBrains Mono', monospace;
@@ -123,6 +135,16 @@ body::before {
   --mist:  #CBD5E1;
   --fog:   #94A3B8;
   --ghost: #64748B;
+  /* Comanda: tarjeta oscura (como las del panel admin y del mesero) y
+     acentos claros legibles sobre ella */
+  --card:       #1E293B;
+  --card-muted: #172033;
+  --t-green:    #34D399;
+  --t-blue:     #60A5FA;
+  --t-violet:   #A78BFA;
+  --t-purple:   #C084FC;
+  --t-red:      #F87171;
+  --t-amber:    #FBBF24;
 }
 [data-theme="dark"] body { background: var(--ink); color: var(--snow); }
 [data-theme="dark"] body::before {

@@ -496,9 +496,9 @@ function playOverdueAlarm() {
    STATUS CONFIG
 ══════════════════════════════════════════════ */
 const STATUS = {
-  pending:   { label:'PENDIENTE',  color:'#D97706', bg:'rgba(245,158,11,0.07)',  border:'rgba(245,158,11,0.22)',  dot:'#F59E0B' },
-  preparing: { label:'PREPARANDO', color:'#1D4ED8', bg:'rgba(37,99,235,0.07)',   border:'rgba(37,99,235,0.22)',   dot:'#3B82F6' },
-  ready:     { label:'LISTO ✓',   color:'#047857', bg:'rgba(16,185,129,0.07)',  border:'rgba(16,185,129,0.22)',  dot:'#10B981' },
+  pending:   { label:'PENDIENTE',  color:'var(--t-amber)', bg:'rgba(245,158,11,0.07)',  border:'rgba(245,158,11,0.22)',  dot:'#F59E0B' },
+  preparing: { label:'PREPARANDO', color:'var(--t-blue)', bg:'rgba(37,99,235,0.07)',   border:'rgba(37,99,235,0.22)',   dot:'#3B82F6' },
+  ready:     { label:'LISTO ✓',   color:'var(--t-green)', bg:'rgba(16,185,129,0.07)',  border:'rgba(16,185,129,0.22)',  dot:'#10B981' },
 };
 
 const isPaid = s => s && (s.startsWith('Pagado') || s === 'paid' || s === 'served' || s === 'archivado');
@@ -868,7 +868,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
 
   return (
     <div style={{
-      background:'#FFFFFF',
+      background:'var(--card)',
       border:`1px solid ${urgBorder}`,
       borderRadius:'var(--r)',
       overflow:'hidden',
@@ -891,7 +891,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
         }}>
           <div style={{
             fontSize:10, fontWeight:800, letterSpacing:1.5,
-            color: urgency === 'critical' ? '#DC2626' : '#D97706',
+            color: urgency === 'critical' ? 'var(--t-red)' : 'var(--t-amber)',
             display:'flex', alignItems:'center', gap:6,
           }}>
             <span style={{ display:'inline-flex', animation:'blink 1s infinite' }}>
@@ -899,7 +899,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
             </span>
             {urgency === 'critical' ? 'URGENTE — MÁS DE 20 MIN' : 'DEMORADO — MÁS DE 10 MIN'}
           </div>
-          <div style={{ fontFamily:'var(--mono)', fontSize:11, fontWeight:700, color: urgency === 'critical' ? '#DC2626' : '#D97706' }}>
+          <div style={{ fontFamily:'var(--mono)', fontSize:11, fontWeight:700, color: urgency === 'critical' ? 'var(--t-red)' : 'var(--t-amber)' }}>
             {elapsed_}
           </div>
         </div>
@@ -915,7 +915,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
           animation:'urgWarn 1.4s ease-in-out infinite',
         }}>
           <span style={{ display:'inline-flex', animation:'blink 0.9s infinite' }}><PlusCircle size={15} color="#D97706"/></span>
-          <div style={{ fontSize:11, fontWeight:800, color:'#D97706', letterSpacing:1, textTransform:'uppercase' }}>
+          <div style={{ fontSize:11, fontWeight:800, color:'var(--t-amber)', letterSpacing:1, textTransform:'uppercase' }}>
             {hasRounds
               ? `Ampliación — Ronda ${order.rounds[order.rounds.length-1].n} — Solo lo nuevo abajo`
               : 'Pedido modificado — Revisa los cambios'}
@@ -927,7 +927,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
           background:'rgba(16,185,129,0.08)',
           borderBottom:'1px solid rgba(16,185,129,0.25)',
           padding:'5px 14px',
-          fontSize:10, fontWeight:800, color:'#047857', letterSpacing:1, textTransform:'uppercase',
+          fontSize:10, fontWeight:800, color:'var(--t-green)', letterSpacing:1, textTransform:'uppercase',
           display:'flex', alignItems:'center', gap:4,
         }}>
           <Sparkles size={11}/> Nueva Comanda{hasRounds ? ' — Ronda 1' : ''}
@@ -939,9 +939,9 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
         const isExt = EXTERNAL_ZONES.includes(order.zone);
         let extInfo = {};
         if (isExt) { try { extInfo = JSON.parse(order.notes || '{}'); } catch(_) {} }
-        const urgColor = urgency === 'critical' ? '#DC2626' : urgency === 'warning' ? '#D97706' : cfg.color;
+        const urgColor = urgency === 'critical' ? 'var(--t-red)' : urgency === 'warning' ? 'var(--t-amber)' : cfg.color;
         const ZoneIcon  = order.zone === 'Para Llevar' ? ShoppingBag : order.zone === 'Delivery' ? Bike : Store;
-        const zoneColor = order.zone === 'Delivery' ? '#1D4ED8' : order.zone === 'Para Llevar' ? '#7C3AED' : '#9333EA';
+        const zoneColor = order.zone === 'Delivery' ? 'var(--t-blue)' : order.zone === 'Para Llevar' ? 'var(--t-violet)' : 'var(--t-purple)';
         return (
       <div style={{
         background: cfg.bg,
@@ -952,7 +952,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
         <div style={{ display:'flex', alignItems:'center', gap:10 }}>
           {isExt ? (
             <>
-              <ZoneIcon size={34} strokeWidth={1.5} style={{opacity:.9, flexShrink:0}} color={zoneColor}/>
+              <ZoneIcon size={34} strokeWidth={1.5} style={{opacity:.9, flexShrink:0, color:zoneColor}} color="currentColor"/>
               <div>
                 <div style={{ fontSize:9, color:'var(--fog)', letterSpacing:1.5, textTransform:'uppercase' }}>{order.zone}</div>
                 <div style={{ fontSize:16, fontWeight:800, color: urgency!=='normal' ? urgColor : zoneColor, marginTop:2, lineHeight:1.2 }}>
@@ -992,7 +992,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
             display:'inline-flex', alignItems:'center', gap:5,
             fontSize:10, fontWeight:800, letterSpacing:1,
             color:cfg.color, padding:'4px 10px', borderRadius:20,
-            border:`1px solid ${cfg.border}`, background:'#FFFFFF',
+            border:`1px solid ${cfg.border}`, background:'var(--card)',
           }}>
             <div style={{
               width:6, height:6, borderRadius:'50%', background:cfg.dot,
@@ -1065,7 +1065,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
             <div style={{ display:'flex', flexWrap:'wrap', gap:6, padding:'8px 14px', borderBottom:'1px solid var(--line)' }}>
               {doneRounds.map(r => (
                 <span key={r.n} style={{
-                  fontSize:10, fontWeight:800, color:'#047857',
+                  fontSize:10, fontWeight:800, color:'var(--t-green)',
                   background:'rgba(16,185,129,0.08)', border:'1px solid rgba(16,185,129,0.25)',
                   borderRadius:20, padding:'2px 9px',
                   display:'inline-flex', alignItems:'center', gap:3,
@@ -1113,7 +1113,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
                 )}
                 <div style={{
                   padding:'6px 14px', fontSize:10, fontWeight:800, letterSpacing:1,
-                  color: round.status === 'en_cocina' ? '#1D4ED8' : '#D97706',
+                  color: round.status === 'en_cocina' ? 'var(--t-blue)' : 'var(--t-amber)',
                   background: round.status === 'en_cocina' ? 'rgba(37,99,235,0.06)' : 'rgba(245,158,11,0.06)',
                   textTransform:'uppercase',
                 }}>
@@ -1166,7 +1166,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
                       )}
                       {item.note && (
                         <div style={{
-                          fontSize:12, color:'#DC2626', marginTop:4, fontWeight:700,
+                          fontSize:12, color:'var(--t-red)', marginTop:4, fontWeight:700,
                           background:'rgba(239,68,68,0.07)', padding:'3px 8px',
                           borderRadius:4, borderLeft:'2px solid #EF4444',
                         }}>
@@ -1253,7 +1253,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
                   )}
                   {item.note && (
                     <div style={{
-                      fontSize:12, color:'#DC2626', marginTop:4, fontWeight:700,
+                      fontSize:12, color:'var(--t-red)', marginTop:4, fontWeight:700,
                       background:'rgba(239,68,68,0.07)', padding:'3px 8px',
                       borderRadius:4, borderLeft:'2px solid #EF4444',
                     }}>
@@ -1315,7 +1315,7 @@ function OrderCard({ order, onAction, onRoundAction, isNew, isModified }) {
                 width:'100%', padding:'11px 16px',
                 background:'rgba(16,185,129,0.07)',
                 border:'1px solid rgba(16,185,129,0.22)',
-                borderRadius:'var(--r2)', color:'#047857',
+                borderRadius:'var(--r2)', color:'var(--t-green)',
                 fontSize:13, fontWeight:700, textAlign:'center',
                 display:'flex', alignItems:'center', justifyContent:'center', gap:6,
               }}>
@@ -1338,7 +1338,7 @@ function CompletedCard({ order }) {
 
   return (
     <div style={{
-      background:'#FAFAFA',
+      background:'var(--card-muted)',
       border:'1px solid var(--line)',
       borderRadius:'var(--r)',
       overflow:'hidden',
@@ -1364,7 +1364,7 @@ function CompletedCard({ order }) {
         </div>
         <div style={{ textAlign:'right' }}>
           <div style={{
-            fontSize:10, fontWeight:700, color:'#047857',
+            fontSize:10, fontWeight:700, color:'var(--t-green)',
             background:'rgba(16,185,129,0.08)', padding:'3px 9px', borderRadius:20,
             border:'1px solid rgba(16,185,129,0.22)',
             display:'flex', alignItems:'center', gap:4,
@@ -1379,7 +1379,7 @@ function CompletedCard({ order }) {
       <div style={{ padding:'8px 14px', display:'flex', flexWrap:'wrap', gap:6 }}>
         {items.slice(0,6).map((item,i) => (
           <span key={i} style={{
-            fontSize:11, color:'var(--fog)', background:'#FFFFFF',
+            fontSize:11, color:'var(--fog)', background:'var(--card)',
             border:'1px solid var(--line)', borderRadius:6,
             padding:'3px 8px',
           }}>
@@ -1887,7 +1887,7 @@ function ProductionView({ groups, onReady, busyKey, canMark }) {
               style={{
                 alignSelf:'center', flexShrink:0, minWidth:84,
                 padding:'10px 12px', borderRadius:10, fontSize:12, fontWeight:900,
-                background:'rgba(5,150,105,.10)', color:'#047857', border:'1px solid rgba(5,150,105,.45)',
+                background:'rgba(5,150,105,.10)', color:'var(--t-green)', border:'1px solid rgba(5,150,105,.45)',
               }}
             >✓ LISTO</ConfirmTapButton>
           )}
@@ -2586,9 +2586,9 @@ function KitchenApp({ onLogout }) {
         flexShrink:0,
       }}>
         {[
-          { key:'pending',   label:'PENDIENTES', count:cnt.pending,        color:'#D97706' },
-          { key:'preparing', label:'EN COCINA',  count:cnt.preparing,      color:'#1D4ED8' },
-          { key:'ready',     label:'LISTOS',     count:cnt.ready,          color:'#047857' },
+          { key:'pending',   label:'PENDIENTES', count:cnt.pending,        color:'var(--t-amber)' },
+          { key:'preparing', label:'EN COCINA',  count:cnt.preparing,      color:'var(--t-blue)' },
+          { key:'ready',     label:'LISTOS',     count:cnt.ready,          color:'var(--t-green)' },
           { key:'done',      label:'HOY',        count:completedCount,     color:'var(--fog)' },
         ].map((s,i) => (
           <div key={s.key} style={{
