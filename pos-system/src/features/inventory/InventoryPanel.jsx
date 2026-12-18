@@ -4,7 +4,11 @@ import { Skeleton } from '@/components/Loader'
 import { IMG_PLACEHOLDER, handleImgError } from '@/utils/image'
 import { uploadDishImage } from '@/services/storage'
 import StockBackupModal from './StockBackupModal'
-import { DEFAULT_VARIANT_SLOTS, hasVariants, normalizeVariants, variantPriceRange } from '@/utils/variants'
+import {
+  hasVariants, normalizeVariants, variantPriceRange,
+  SIZE_PRESETS, SIZE_SLOT_KEYS, detectSizePreset, isDrinkCategory,
+} from '@/utils/variants'
+import { useGuardedClose, UnsavedNudge, DiscardChangesDialog } from '@/components/GuardedClose'
 import {
   PlusCircle, AlertTriangle, X, Check, Pencil, Trash2, Loader2, Camera,
   Save, Archive,
@@ -426,15 +430,23 @@ export default function InventoryPanel() {
 }
 
 // ── Modal de alta / edición de plato ───────────────────────────────────────────
-// Casillas de tamaños del formulario: P / M / G (+ una cuarta opcional).
+// Casillas de tamaños del formulario: 4 casillas (claves p, m, g, x).
 // Precio vacío = ese tamaño no se ofrece. La etiqueta se puede cambiar.
-function initialSizeSlots(item) {
+// Tipo "Platos" sugiere Fuente P./M./G.; tipo "Bebidas" sugiere 500 ml /
+// 1 L / 1.5 L / 2 L. Es la MISMA estructura guardada (ver SIZE_PRESETS).
+function initialSizeSlots(item, preset) {
   const current = hasVariants(item) ? item.variants : []
-  const slots = [...DEFAULT_VARIANT_SLOTS, { k: 'x', label: '' }]
-  return slots.map(slot => {
-    const found = current.find(v => v.k === slot.k)
-    return { k: slot.k, label: found?.label ?? slot.label, price: found ? String(found.price) : '' }
+  const labels  = (SIZE_PRESETS[preset] || SIZE_PRESETS.plato).labels
+  return SIZE_SLOT_KEYS.map((k, i) => {
+    const found = current.find(v => v.k === k)
+    return { k, label: found?.label ?? labels[i], price: found ? String(found.price) : '' }
   })
+}
+
+// ¿Las casillas siguen tal cual las sugirió un tipo (sin precios ni nombres propios)?
+function slotsUntouched(sizes, preset) {
+  const labels = (SIZE_PRESETS[preset] || SIZE_PRESETS.plato).labels
+  return sizes.every((s, i) => String(s.price).trim() === '' && s.label === labels[i])
 }
 
 function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
@@ -445,7 +457,28 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
     description: item.description || '', available: item.available !== false,
   } : EMPTY_FORM)
   const [useSizes, setUseSizes] = useState(hasVariants(item))
-  const [sizes, setSizes]       = useState(() => initialSizeSlots(item))
+  // Tipo de tamaño: el del plato guardado, o el sugerido por su categoría
+  const [sizePreset, setSizePreset] = useState(() => hasVariants(item)
+    ? detectSizePreset(item.variants)
+    : (isDrinkCategory(item?.cat) ? 'litros' : 'plato'))
+  const [sizes, setSizes]       = useState(() => initialSizeSlots(item, sizePreset))
+
+  // Cambia el tipo: reemplaza los NOMBRES sugeridos y conserva los precios ya escritos
+  function applyPreset(p) {
+    if (!SIZE_PRESETS[p]) return
+    setSizePreset(p)
+    setSizes(prev => prev.map((s, i) => ({ ...s, label: SIZE_PRESETS[p].labels[i] })))
+    setError('')
+  }
+  function toggleSizes(on) {
+    setUseSizes(on)
+    setError('')
+    // Plato nuevo en una categoría de bebidas: sugiere litros si aún no se tocó nada
+    if (on && !isEdit && sizePreset === 'plato' && slotsUntouched(sizes, 'plato')
+        && isDrinkCategory(useNewCat ? form.newCat : form.cat)) {
+      applyPreset('litros')
+    }
+  }
 
   function setSize(k, key, val) { setSizes(prev => prev.map(s => s.k === k ? { ...s, [key]: val } : s)); setError('') }
   const [useNewCat, setUseNewCat] = useState(false)
@@ -453,8 +486,19 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
   const [saving, setSaving]   = useState(false)
   const [uploading, setUploading] = useState(false)
   const fileRef = useRef(null)
+  // Candado síncrono: dos clics seguidos en Guardar no crean el plato dos veces
+  // (el estado `saving` recién cambia en el siguiente render).
+  const savingRef = useRef(false)
 
   function setField(key, val) { setForm(p => ({ ...p, [key]: val })); setError('') }
+
+  // ── Cierre protegido: con cambios sin guardar, tocar fuera o Escape NO
+  //    cierra; Cancelar pide confirmación. Guardando o subiendo foto no se cierra.
+  const snapshot = JSON.stringify({ form, useSizes, sizes, useNewCat })
+  const initialSnapshot = useRef(null)
+  if (initialSnapshot.current === null) initialSnapshot.current = snapshot
+  const isDirty = snapshot !== initialSnapshot.current
+  const guard = useGuardedClose({ dirty: isDirty, busy: saving || uploading, onClose })
 
   async function handleFile(e) {
     const file = e.target.files?.[0]
@@ -487,7 +531,7 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
       const filled = sizes.filter(s => String(s.price).trim() !== '')
       for (const s of filled) {
         const p = Number(s.price)
-        if (!s.label.trim()) { setError('Cada tamaño con precio necesita un nombre (ej. Fuente M.)'); return }
+        if (!s.label.trim()) { setError('Cada tamaño con precio necesita un nombre (ej. Fuente M. o 1 L)'); return }
         if (!isFinite(p) || p <= 0) { setError(`El precio de "${s.label.trim()}" debe ser mayor a 0`); return }
       }
       const labels = filled.map(s => s.label.trim().toLowerCase())
@@ -499,6 +543,8 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
       setError('El precio debe ser un número mayor a 0'); return
     }
 
+    if (savingRef.current) return
+    savingRef.current = true
     setSaving(true)
     setError('')
     try {
@@ -513,6 +559,7 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
     } catch (err) {
       setError(err?.message || 'No se pudo guardar el plato')
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -523,8 +570,8 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
     <div style={{
       position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(20,19,17,.5)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16,
-    }} onClick={onClose}>
-      <div onClick={e => e.stopPropagation()} style={{
+    }} onClick={guard.softClose}>
+      <div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={isEdit ? 'Editar plato' : 'Nuevo plato o bebida'} style={{
         background: 'var(--ink2)', border: '1px solid var(--line2)', borderRadius: 16,
         padding: '22px 20px', maxWidth: 420, width: '100%', maxHeight: '90vh', overflowY: 'auto',
         boxShadow: '0 20px 60px rgba(20,19,17,.3)',
@@ -579,9 +626,9 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
         )}
 
         <label style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, cursor: 'pointer' }}>
-          <input type="checkbox" checked={useSizes} onChange={e => { setUseSizes(e.target.checked); setError('') }} style={{ width: 15, height: 15 }} />
+          <input type="checkbox" checked={useSizes} onChange={e => toggleSizes(e.target.checked)} style={{ width: 15, height: 15 }} />
           <span style={{ textTransform: 'none', fontSize: 12, letterSpacing: 0 }}>
-            Tiene tamaños con distinto precio <span style={{ color: 'var(--fog)' }}>(Fuente P. / M. / G.)</span>
+            Tiene tamaños con distinto precio <span style={{ color: 'var(--fog)' }}>(Fuente P./M./G. o litros)</span>
           </span>
         </label>
 
@@ -592,18 +639,36 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
           </>
         ) : (
           <div style={{ border: '1px dashed var(--line2)', borderRadius: 10, padding: 10, marginBottom: 10 }}>
+            <div role="radiogroup" aria-label="Tipo de tamaño" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginBottom: 8 }}>
+              {Object.entries(SIZE_PRESETS).map(([key, p]) => {
+                const on = sizePreset === key
+                return (
+                  <button key={key} type="button" role="radio" aria-checked={on} onClick={() => applyPreset(key)} style={{
+                    padding: '7px 8px', borderRadius: 8, fontSize: 11, fontWeight: on ? 800 : 600, cursor: 'pointer',
+                    border: on ? '1.5px solid var(--amber)' : '1px solid var(--line2)',
+                    background: on ? 'rgba(183,121,31,.12)' : 'var(--ink3)',
+                    color: on ? 'var(--amber)' : 'var(--mist)',
+                  }}>{p.name}</button>
+                )
+              })}
+            </div>
             <div style={{ fontSize: 10, color: 'var(--fog)', marginBottom: 8, lineHeight: 1.5 }}>
-              Pon el precio solo en los tamaños que ofreces (deja vacío el resto). Puedes cambiar el nombre,
-              p. ej. <strong>Personal</strong> o <strong>Jarra</strong>. Al vender se elige el tamaño.
+              {sizePreset === 'litros'
+                ? <>Pon el precio solo en los volúmenes que vendes (deja vacío el resto). Puedes cambiar el nombre,
+                    p. ej. <strong>1/2 L</strong> o <strong>3 L</strong>. Al vender se elige el volumen.</>
+                : <>Pon el precio solo en los tamaños que ofreces (deja vacío el resto). Puedes cambiar el nombre,
+                    p. ej. <strong>Personal</strong> o <strong>Jarra</strong>. Al vender se elige el tamaño.</>}
             </div>
             {sizes.map((s, i) => (
               <div key={s.k} style={{ display: 'grid', gridTemplateColumns: '1fr 100px', gap: 6, marginBottom: 6 }}>
                 <input value={s.label} maxLength={24}
                   onChange={e => setSize(s.k, 'label', e.target.value)}
-                  placeholder={i === 3 ? 'Otro tamaño (opcional)' : 'Nombre del tamaño'}
+                  placeholder={i === 3 ? (sizePreset === 'litros' ? 'Otro volumen (opcional)' : 'Otro tamaño (opcional)') : (sizePreset === 'litros' ? 'Volumen, ej. 1 L' : 'Nombre del tamaño')}
+                  aria-label={`Nombre del tamaño ${i + 1}`}
                   style={inputStyle} />
                 <input type="number" min="0" step="0.10" value={s.price}
                   onChange={e => setSize(s.k, 'price', e.target.value)}
+                  aria-label={`Precio de ${s.label || `tamaño ${i + 1}`}`}
                   placeholder="S/ —" style={inputStyle} />
               </div>
             ))}
@@ -624,8 +689,12 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
           </div>
         )}
 
+        <UnsavedNudge show={guard.nudge} text={saving || uploading
+          ? 'Espera a que termine de guardar.'
+          : 'Tienes cambios sin guardar. Usa Guardar o Cancelar.'} />
+
         <div style={{ display: 'flex', gap: 8 }}>
-          <button onClick={onClose} style={{ flex: 1, padding: 11, background: 'var(--ink3)', border: '1px solid var(--line2)', borderRadius: 'var(--r2)', color: 'var(--fog)', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
+          <button onClick={guard.requestClose} disabled={saving} style={{ flex: 1, padding: 11, background: 'var(--ink3)', border: '1px solid var(--line2)', borderRadius: 'var(--r2)', color: 'var(--fog)', fontWeight: 700, fontSize: 12, cursor: saving ? 'not-allowed' : 'pointer' }}>
             Cancelar
           </button>
           <button onClick={handleSave} disabled={saving} style={{
@@ -636,6 +705,14 @@ function MenuItemFormModal({ item, categories, onAdd, onUpdate, onClose }) {
           }}>{saving ? <><Loader2 size={13} style={{animation:'spin .8s linear infinite'}}/> Guardando…</> : isEdit ? <><Save size={13}/> Guardar cambios</> : <><PlusCircle size={13}/> Crear plato</>}</button>
         </div>
       </div>
+      <DiscardChangesDialog
+        open={guard.asking}
+        onKeep={guard.keepEditing}
+        onDiscard={guard.discard}
+        message={isEdit
+          ? 'Los cambios que hiciste en este plato no se guardarán.'
+          : 'El plato que estabas registrando no se guardará.'}
+      />
     </div>
   )
 }

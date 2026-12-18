@@ -20,6 +20,7 @@ import { escHtml, printReceipt } from '@/utils/print'
 import { sendComandaToKitchen, COMANDA_VIA_LABEL } from '@/utils/comanda'
 import { DB } from '@/services/supabase'
 import { lazyPanel } from '@/utils/lazyPanel'
+import { useGuardedClose, UnsavedNudge, DiscardChangesDialog } from '@/components/GuardedClose'
 import {
   UtensilsCrossed, Bike, LayoutDashboard, ClipboardList, Map, CalendarDays,
   Package, Wallet, Users, Contact, ShoppingCart, Receipt, ShieldCheck, Settings,
@@ -2027,7 +2028,19 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
   const [split,   setSplit]   = useState(false)       // "Dividir pago" activado
   const [legAmounts, setLegAmounts] = useState({})     // { efectivo: '30', yape: '20' }
   const [splitError, setSplitError] = useState('')
+  const [payError,   setPayError]   = useState('')
   const { business } = useBusiness() // número/titular/QR de Yape — se editan en Ajustes
+  // Candado síncrono: un doble clic en "Confirmar pago" no cobra dos veces
+  // (el estado `loading` recién se ve en el siguiente render).
+  const payingRef = useRef(false)
+
+  // ── Cierre protegido ── Con un método elegido, pago dividido abierto o
+  // montos escritos, tocar fuera o Escape NO cierra; Cancelar pide confirmar.
+  // Mientras se procesa el cobro no se puede cerrar de ninguna forma. Cerrar
+  // nunca toca el pedido: sigue en el carrito, listo para cobrarlo después.
+  const payInProgress = !!method || split ||
+    Object.values(legAmounts).some(v => String(v ?? '').trim() !== '')
+  const guard = useGuardedClose({ dirty: payInProgress, busy: loading, onClose })
 
   const title = mesa ? `Cobrar Mesa ${mesa}` : `Cobrar · ${zone}`
 
@@ -2048,27 +2061,38 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
   }
 
   async function confirm() {
+    if (payingRef.current) return
+    let payload
     if (split) {
       const check = validateBreakdown(legs, total)
       if (!check.ok) { setSplitError(check.message); return }
-      setLoading(true)
-      await onConfirm({ mixto: true, legs: check.legs })
-      setLoading(false)
-      return
+      payload = { mixto: true, legs: check.legs }
+    } else {
+      if (!method) return
+      payload = method
     }
-    if (!method) return
+    payingRef.current = true
+    setPayError('')
     setLoading(true)
-    await onConfirm(method)
-    setLoading(false)
+    try {
+      await onConfirm(payload)
+    } catch (err) {
+      // Quien llama ya maneja sus errores; esto es la red de seguridad para
+      // que la ventana nunca quede trabada en "Procesando…".
+      setPayError(err?.message || 'No se pudo registrar el cobro — intenta de nuevo')
+    } finally {
+      payingRef.current = false
+      setLoading(false)
+    }
   }
 
   return (
-    <div onClick={onClose} style={{
+    <div onClick={guard.softClose} style={{
       position: 'fixed', inset: 0, background: 'rgba(20,19,17,.45)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
       padding: 16, zIndex: 1000, backdropFilter: 'blur(4px)',
     }}>
-      <div onClick={e => e.stopPropagation()} style={{
+      <div onClick={e => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title} style={{
         background: 'var(--ink2)', border: '1px solid var(--line2)',
         borderRadius: 20, padding: '24px 20px 32px',
         width: '100%', maxWidth: 420,
@@ -2240,6 +2264,15 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
           </div>
         )}
 
+        {payError && (
+          <div role="alert" style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 8, fontSize: 12, color: '#C0392B', background: 'rgba(192,57,43,.10)', border: '1px solid rgba(192,57,43,.3)', display: 'flex', alignItems: 'center', gap: 6 }}>
+            <AlertTriangle size={13}/> {payError}
+          </div>
+        )}
+        <UnsavedNudge show={guard.nudge} text={loading
+          ? 'Procesando el cobro… espera un momento.'
+          : 'Cobro en curso. Confírmalo o usa Cancelar.'} />
+
         {(split ? legs.length > 0 : !!method) && (
           <button
             onClick={confirm}
@@ -2261,12 +2294,22 @@ function PaymentModal({ mesa, zone, waiter, total, onConfirm, onClose, customerN
               : <><Check size={16}/> Confirmar pago en {PAYMENT_METHODS.find(m => m.key === method)?.label}</>}
           </button>
         )}
-        <button onClick={onClose} style={{
+        <button onClick={guard.requestClose} disabled={loading} style={{
           width: '100%', padding: 11, background: 'transparent',
           border: '1px solid var(--line2)', borderRadius: 10,
-          color: 'var(--fog)', fontSize: 13, cursor: 'pointer',
+          color: 'var(--fog)', fontSize: 13, cursor: loading ? 'not-allowed' : 'pointer',
+          opacity: loading ? .5 : 1,
         }}>Cancelar</button>
       </div>
+      <DiscardChangesDialog
+        open={guard.asking}
+        onKeep={guard.keepEditing}
+        onDiscard={guard.discard}
+        title="¿Cancelar el cobro?"
+        message="No se registrará ningún pago. El pedido no se pierde: queda tal cual para cobrarlo después."
+        keepLabel="Seguir cobrando"
+        discardLabel="Sí, cancelar"
+      />
     </div>
   )
 }

@@ -28,6 +28,35 @@ export const DEFAULT_VARIANT_SLOTS = [
   { k: 'g', label: 'Fuente G.' },
 ]
 
+/* Tipos de tamaño que ofrece el formulario de Stock. Ambos usan EXACTAMENTE
+   la misma estructura {k, label, price} (misma columna `variants`, mismo
+   máximo de 4): solo cambian las etiquetas sugeridas, que el admin puede
+   editar. Por eso venta, comanda, tickets, caja, stock y recetas no
+   distinguen entre "Fuente M." y "1 L". Las claves k se reparten igual
+   (p, m, g, x) en los dos tipos. */
+export const SIZE_PRESETS = {
+  plato:  { name: 'Platos (fuentes)', labels: ['Fuente P.', 'Fuente M.', 'Fuente G.', ''] },
+  litros: { name: 'Bebidas (litros)', labels: ['500 ml', '1 L', '1.5 L', '2 L'] },
+}
+export const SIZE_SLOT_KEYS = ['p', 'm', 'g', 'x']
+
+// "1 L", "1.5 L", "500 ml", "2 litros", "1/2 Lt" → es un tamaño por volumen
+const VOLUME_RE = /\d\s*(ml|l|lt|lts|litros?)\b/i
+export function isVolumeLabel(label) {
+  return VOLUME_RE.test(String(label || ''))
+}
+
+/* Tipo de tamaño de un plato ya guardado (para abrir el formulario igual) */
+export function detectSizePreset(variants) {
+  return Array.isArray(variants) && variants.some(v => isVolumeLabel(v?.label)) ? 'litros' : 'plato'
+}
+
+// Categorías que suelen venderse por volumen (solo para SUGERIR el tipo)
+const DRINK_CAT_RE = /bebida|gaseosa|cerveza|jugo|refresco|chicha|limonada|agua|trago|coctel|licor|vino|infusion|cafe/i
+export function isDrinkCategory(cat) {
+  return DRINK_CAT_RE.test(String(cat || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
+}
+
 const KEY_RE = /^[a-z]$/
 
 /* Limpia lo que venga de la base de datos (o de un formulario).
