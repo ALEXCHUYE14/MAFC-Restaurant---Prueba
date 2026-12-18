@@ -157,6 +157,31 @@ export function subscribeAuth(callback) {
   return () => subscription.unsubscribe()
 }
 
+// ── Errores de las funciones de zonas y mesas → mensaje para el admin ─────────
+const MESAS_ERRORES = {
+  ZONA_VACIA:        'Escribe el nombre de la zona',
+  ZONA_LARGA:        'El nombre de la zona es muy largo (máx. 30 caracteres)',
+  ZONA_CARACTERES:   'El nombre tiene caracteres no permitidos',
+  ZONA_RESERVADA:    'Ese nombre está reservado para pedidos sin mesa. Usa otro.',
+  ZONA_DUPLICADA:    'Ya existe una zona con ese nombre',
+  ZONA_CAMBIO:       'Otro dispositivo cambió esta zona. La lista se actualizó: revisa e inténtalo de nuevo.',
+  ZONA_NO_EXISTE:    'Esa zona ya no existe. La lista se actualizó.',
+  CANTIDAD_INVALIDA: 'La cantidad de mesas no es válida',
+  MESAS_YA_EXISTEN:  'Otro dispositivo agregó esas mesas. La lista se actualizó: inténtalo de nuevo.',
+  MESAS_CAMBIARON:   'Otro dispositivo cambió esas mesas. La lista se actualizó: inténtalo de nuevo.',
+  ULTIMA_MESA:       'El local debe tener al menos una mesa',
+  NO_AUTORIZADO:     'Solo un administrador puede cambiar zonas y mesas',
+}
+function _mesasError(error) {
+  const msg = String(error?.message || '')
+  const code = Object.keys(MESAS_ERRORES).find(c => msg.includes(c))
+  if (code) return new Error(MESAS_ERRORES[code])
+  if (error?.code === 'PGRST202') return new Error('Falta correr migracion-zonas-mesas.sql en Supabase.')
+  if (error?.code === '42501') return new Error(MESAS_ERRORES.NO_AUTORIZADO)
+  if (/failed to fetch|network|load failed/i.test(msg)) return new Error('Sin conexión: no se pudo confirmar el cambio. Revisa la lista antes de reintentar.')
+  return new Error(msg || 'No se pudo guardar el cambio')
+}
+
 // ── Helper: row de mesas → shape interna ─────────────────────────────────────
 function mesaToTable(m) {
   const statusMap = { libre: 'available', ocupada: 'occupied', pendiente: 'cleaning' }
@@ -167,6 +192,9 @@ function mesaToTable(m) {
     capacity: m.numero_mesa <= 4 ? 2 : m.numero_mesa <= 12 ? 4 : 6,
     // zona guardada (mesas agregadas desde Ajustes) o la de siempre por rango
     zone: (m.zona || '').trim() || defaultZoneOf(m.numero_mesa),
+    zoneId: m.zona_id || null,
+    // migracion-zonas-mesas.sql: false = quitada en Ajustes. undefined = sin la migración
+    active: m.activa,
     status: statusMap[m.estado] || 'available',
     waiterId:       null,
     waiterName:     isLibre ? null : (m.mesero_nombre || null),
@@ -897,7 +925,10 @@ export const DB = {
   // ── Mesas ─────────────────────────────────────────────────────────────────
   async getMesas() {
     if (!supabase) return []
-    const { data } = await supabase.from('mesas').select('*').order('numero_mesa')
+    const { data, error } = await supabase.from('mesas').select('*').order('numero_mesa')
+    // Sin esto una falla de red parecía "no hay mesas" y se mostraban las 30 de
+    // fábrica (con mesas ya quitadas) en vez de la copia guardada en el equipo.
+    if (error) throw error
     return (data || []).map(mesaToTable)
   },
   async updateMesaEstado(numero_mesa, estado, extra = {}) {
@@ -1261,6 +1292,29 @@ export const DB = {
     if (!data || data.length === 0) {
       throw new Error('No se pudo quitar la mesa: debe estar libre y ser una mesa agregada (mayor a 30).')
     }
+  },
+
+  // ── Zonas y capacidad (migracion-zonas-mesas.sql) ────────────────────────────
+  // Cada llamada es UNA transacción en la base, que valida rol, nombres, pedidos
+  // abiertos y reservas. Devuelven lo que quedó guardado.
+  async renameZone({ id, current, name }) {
+    const { data, error } = await _requireSB().rpc('zona_renombrar', { p_zona: id, p_actual: current, p_nuevo: name })
+    if (error) throw _mesasError(error)
+    return data
+  },
+  async addTablesToZone({ zoneId, newZone, numbers }) {
+    const { data, error } = await _requireSB().rpc('mesas_agregar', {
+      p_zona: zoneId || null, p_zona_nueva: zoneId ? null : newZone, p_numeros: numbers,
+    })
+    if (error) throw _mesasError(error)
+    return data
+  },
+  // → { ok } | { ok:false, motivo:'OCUPADAS', mesas } | { ok:false, motivo:'RESERVAS', reservas }
+  async removeTables(numbers, reservasOk = []) {
+    const { data, error } = await _requireSB().rpc('mesas_quitar', { p_numeros: numbers, p_reservas_ok: reservasOk })
+    if (error) throw _mesasError(error)
+    if (!data) throw new Error('No hubo respuesta del servidor. Revisa la lista de mesas antes de reintentar.')
+    return data
   },
 
   // ── Perfiles de meseros (tabla `meseros`) ────────────────────────────────────

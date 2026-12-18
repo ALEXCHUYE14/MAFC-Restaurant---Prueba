@@ -39,6 +39,7 @@ const ACTION_META = {
   printer_net_save:  { label: 'Impresora de red guardada', icon: Pencil, color: '#9A6F1F' },
   print_agent_token: { label: 'Token de agente de impresión generado', icon: KeyRound, color: '#B7791F' },
   order_cancel:      { label: 'Pedido anulado',     icon: Trash2,     color: '#C0392B' },
+  zone_rename:       { label: 'Zona renombrada',    icon: Pencil,     color: '#B7791F' },
   table_transfer:    { label: 'Mesa transferida',   icon: ArrowLeftRight, color: '#9A6F1F' },
   insumo_create:     { label: 'Insumo creado',      icon: PlusCircle, color: '#2E8556' },
   insumo_update:     { label: 'Insumo editado',     icon: Pencil,     color: '#B7791F' },
@@ -81,7 +82,10 @@ function describe(entry) {
       return d.plato || d.name || 'Plato'
     case 'table_add':
       return d.hasta > d.desde ? `Mesas ${d.desde} a ${d.hasta} · ${d.zona}` : `Mesa ${d.desde} · ${d.zona}`
+    case 'zone_rename':
+      return `${d.antes} → ${d.despues}`
     case 'table_remove':
+      if (Array.isArray(d.mesas)) return `${d.mesas.length === 1 ? 'Mesa' : 'Mesas'} ${d.mesas.join(', ')}${d.zona ? ` · ${d.zona}` : ''}`
       return `Mesa ${d.numero}${d.zona ? ` · ${d.zona}` : ''}`
     case 'waiter_create':
       return `${d.nombre}${d.pinAsignado === false ? ' (sin PIN propio)' : ''}`

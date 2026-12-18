@@ -29,18 +29,18 @@ begin
   if jsonb_array_length(v) < 1 or jsonb_array_length(v) > 4 then return false; end if;
 
   for e in select * from jsonb_array_elements(v) loop
-    if jsonb_typeof(e) <> 'object' then return false; end if;
+    if jsonb_typeof(e) is distinct from 'object' then return false; end if;
 
-    if jsonb_typeof(e->'k') <> 'string' then return false; end if;
+    if jsonb_typeof(e->'k') is distinct from 'string' then return false; end if;
     k := e->>'k';
     if k !~ '^[a-z]$' or k = any(ks) then return false; end if;
     ks := ks || k;
 
-    if jsonb_typeof(e->'label') <> 'string' then return false; end if;
+    if jsonb_typeof(e->'label') is distinct from 'string' then return false; end if;
     lbl := btrim(e->>'label');
     if char_length(lbl) < 1 or char_length(lbl) > 24 then return false; end if;
 
-    if jsonb_typeof(e->'price') <> 'number' then return false; end if;
+    if jsonb_typeof(e->'price') is distinct from 'number' then return false; end if;
     if (e->>'price')::numeric < 0 or (e->>'price')::numeric > 100000 then return false; end if;
   end loop;
   return true;

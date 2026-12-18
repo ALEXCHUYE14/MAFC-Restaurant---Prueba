@@ -1165,40 +1165,43 @@ const MENU = [];
 // categorías nuevas que el admin haya creado (ver useMemo en MenuScreen).
 
 /* ══════════════════════════════════════════════
-   MESAS Y ZONAS — 30 base + las que agrega el admin en Ajustes
+   MESAS Y ZONAS — las define el admin en Ajustes
    ══════════════════════════════════════════════
-   Las 30 mesas originales siguen repartidas por rango (1-12 Salón Principal,
-   13-22 Terraza, 23-30 Privados). Las mesas nuevas viven en la tabla `mesas`
-   con su `zona` y llegan por Realtime (INSERT/DELETE). TABLE_LAYOUT es la
+   Las 30 mesas originales arrancan repartidas por rango (1-12 Salón Principal,
+   13-22 Terraza, 23-30 Privados). La tabla `mesas` manda: puede agregar mesas,
+   cambiar el nombre de su `zona` o quitarlas (`activa` = false), y llega por
+   Realtime. TABLE_LAYOUT es la
    lista de mesas vigente y ZONES la agrupación por zona; arrancan con las 30
    de siempre (o con la copia local del dispositivo), así que sin la migración
    o sin conexión el mapa es idéntico al de antes. La regla de zona por
    defecto es la misma de src/data/zones.js (defaultZoneOf). */
 const LAYOUT_LS_KEY = 'antojitos_mesas_layout_v1';
-const DEFAULT_ZONE_NAMES = ['Salón Principal', 'Terraza', 'Privados'];
+const REMOVED_LS_KEY = 'antojitos_mesas_quitadas_v1'; // números quitados en Ajustes
 const defaultZoneOf = n => n <= 12 ? 'Salón Principal' : n <= 22 ? 'Terraza' : n <= 30 ? 'Privados' : 'Salón Principal';
 const DEFAULT_LAYOUT = Array.from({length:30}, (_,i) => ({ n:i+1, zona:defaultZoneOf(i+1) }));
 const buildZones = layout => {
   const by = new Map();
   layout.forEach(({n, zona}) => { if (!by.has(zona)) by.set(zona, []); by.get(zona).push(n); });
-  const names = [
-    ...DEFAULT_ZONE_NAMES.filter(z => by.has(z)),
-    ...[...by.keys()].filter(z => !DEFAULT_ZONE_NAMES.includes(z)),
-  ];
-  return names.map(name => ({ name, tables: by.get(name).sort((a,b) => a-b) }));
+  // Por su mesa más baja: una zona no cambia de lugar al renombrarla (= zones.js)
+  return [...by].map(([name, nums]) => ({ name, tables: nums.sort((a,b) => a-b) }))
+    .sort((a,b) => a.tables[0] - b.tables[0]);
 };
-// Las 30 mesas base SIEMPRE forman parte del mapa, existan o no como fila en la tabla
+// Las 30 mesas base forman parte del mapa aunque no existan como fila en la tabla
 // `mesas` (el esquema base solo siembra 1-15; el resto vivía solo en el código). Las
-// mesas extra (31+) llegan de la base. Misma regla que el panel admin (mergeTables).
-const withBaseTables = extra => {
+// mesas extra (31+) llegan de la base. Solo se omiten las que el admin quitó. Misma regla que el panel admin (mergeTables).
+const withBaseTables = (extra, removed) => {
   const byN = new Map(DEFAULT_LAYOUT.map(x => [x.n, x]));
   (extra || []).forEach(x => { if (x && Number.isInteger(x.n) && x.n > 0 && typeof x.zona === 'string') byN.set(x.n, x); });
+  (removed || []).forEach(n => byN.delete(n));
   return [...byN.values()].sort((a,b) => a.n - b.n);
 };
 let TABLE_LAYOUT = (() => {
   try {
     const c = JSON.parse(localStorage.getItem(LAYOUT_LS_KEY) || 'null');
-    if (Array.isArray(c) && c.length) return withBaseTables(c);
+    if (Array.isArray(c) && c.length) {
+      const q = JSON.parse(localStorage.getItem(REMOVED_LS_KEY) || '[]');
+      return withBaseTables(c, Array.isArray(q) ? q : []);
+    }
   } catch (_) {}
   return DEFAULT_LAYOUT;
 })();
@@ -1211,11 +1214,14 @@ const _layoutListeners = new Set();
 // válida no se toca nada (una lectura vacía nunca debe vaciar el mapa).
 function applyMesasRows(rows) {
   if (!Array.isArray(rows)) return;
+  const removed = rows.filter(r => r.activa === false).map(r => r.numero_mesa);
   const fromDb = rows
+    .filter(r => r.activa !== false)
     .map(r => ({ n: r.numero_mesa, zona: String(r.zona || '').trim() || defaultZoneOf(r.numero_mesa) }))
     .filter(x => Number.isInteger(x.n) && x.n > 0);
   if (!fromDb.length) return;
-  const layout = withBaseTables(fromDb);
+  const layout = withBaseTables(fromDb, removed);
+  try { localStorage.setItem(REMOVED_LS_KEY, JSON.stringify(removed)); } catch (_) {}
   if (JSON.stringify(layout) === JSON.stringify(TABLE_LAYOUT)) return;
   TABLE_LAYOUT = layout;
   ZONES = buildZones(layout);
@@ -2650,10 +2656,10 @@ function MesasScreen({tables,waiter,onSelectTable,selectedTable,orderStatuses}) 
   const mine = tables.filter(t=>t.waiterId===waiter.id).length;
   const myTotal = tables.filter(t=>t.waiterId===waiter.id).reduce((s,t)=>s+t.items.reduce((ss,i)=>ss+i.price*i.qty,0),0);
 
-  const getZone = tableId => {
-    for(const z of ZONES) if(z.tables.includes(tableId)) return z.name;
-    return 'General';
-  };
+  // Mesa quitada en Ajustes mientras este teléfono tenía un carrito sin enviar:
+  // sigue a la vista para terminarla (al enviar el pedido, la mesa se reactiva).
+  const quitadas = tables.filter(t => !TABLE_LAYOUT.some(x => x.n === t.id)).map(t => t.id);
+  const zonas = quitadas.length ? [...ZONES, { name: 'Mesas quitadas con pedido', tables: quitadas }] : ZONES;
 
   // Resuelve info del mesero desde el estado de la mesa (soporta meseros externos vía Realtime)
   const waiterInfoOf = t => {
@@ -2684,7 +2690,7 @@ function MesasScreen({tables,waiter,onSelectTable,selectedTable,orderStatuses}) 
       </div>
 
       {/* Zones */}
-      {ZONES.map(zone => (
+      {zonas.map(zone => (
         <div key={zone.name}>
           <div className="zone-label">{zone.name} · {zone.tables.length} mesas</div>
           <div className="tables-grid">
@@ -4595,11 +4601,16 @@ const loadSavedCart = (waiterId) => {
     if (!raw) return mkTables();
     const saved = JSON.parse(raw);
     const cutoff = Date.now() - CART_TTL;
-    return mkTables().map(t => {
-      const s = saved.find(x => x.id === t.id);
-      if (!s || !s.occupied || (s.openAt && s.openAt < cutoff)) return t;
-      return { ...t, ...s };
-    });
+    const vigente = s => !!s && s.occupied && !(s.openAt && s.openAt < cutoff);
+    const base = mkTables();
+    return [
+      ...base.map(t => {
+        const s = saved.find(x => x.id === t.id);
+        return vigente(s) ? { ...t, ...s } : t;
+      }),
+      // Mesa quitada en Ajustes con un carrito en curso en este teléfono: no se pierde
+      ...saved.filter(s => vigente(s) && Number.isInteger(s.id) && !base.some(t => t.id === s.id)).map(s => ({ ...mkTable(s.id), ...s })),
+    ];
   } catch(e) { return mkTables(); }
 };
 
@@ -5531,15 +5542,26 @@ function App() {
     };
     const loadLayout = async () => {
       try {
-        let res = await _supabase.from('mesas').select('numero_mesa, zona').order('numero_mesa');
-        // Si aún no existe la columna `zona` (migración pendiente) se lee solo el número
-        if (res.error) res = await _supabase.from('mesas').select('numero_mesa').order('numero_mesa');
+        // '*': `zona` y `activa` solo existen si ya se corrieron sus migraciones
+        const res = await _supabase.from('mesas').select('*').order('numero_mesa');
         if (!mounted || res.error || !res.data) return;
         applyMesasRows(res.data);
       } catch (e) { console.warn('[Mesas] fetch de distribución falló:', e?.message); }
     };
     loadWaiters();
     loadLayout();
+
+    // Cambiar una zona llega como un evento por mesa: se relee una sola vez
+    let layoutTimer = null;
+    const scheduleLayout = () => { clearTimeout(layoutTimer); layoutTimer = setTimeout(loadLayout, 250); };
+    // La mayoría de UPDATE son de ocupación: solo se relee si cambió la zona o si se quitó/reactivó
+    const onMesaUpdate = payload => {
+      const r = payload?.new;
+      if (!r || !Number.isInteger(r.numero_mesa)) return;
+      const cur = TABLE_LAYOUT.find(x => x.n === r.numero_mesa);
+      const zona = String(r.zona || '').trim() || defaultZoneOf(r.numero_mesa);
+      if (r.activa === false ? !!cur : (!cur || cur.zona !== zona)) scheduleLayout();
+    };
 
     const chans = [];
     try {
@@ -5551,8 +5573,9 @@ function App() {
     try {
       chans.push(_supabase
         .channel(`app-mesas-layout-${Date.now()}`)
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mesas' }, () => loadLayout())
-        .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'mesas' }, () => loadLayout())
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'mesas' }, scheduleLayout)
+        .on('postgres_changes', { event: 'DELETE', schema: 'public', table: 'mesas' }, scheduleLayout)
+        .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'mesas' }, onMesaUpdate)
         .subscribe());
     } catch (e) { console.warn('[Mesas] suscripción realtime falló:', e?.message); }
 
@@ -5571,6 +5594,7 @@ function App() {
 
     return () => {
       mounted = false;
+      clearTimeout(layoutTimer);
       document.removeEventListener('visibilitychange', onVisible);
       chans.forEach(c => { try { _supabase.removeChannel(c); } catch (_) {} });
     };

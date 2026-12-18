@@ -1,11 +1,11 @@
-import { createContext, useContext, useState, useEffect, useCallback } from 'react'
+import { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react'
 import { DEMO_MODE, DB } from '@/services/supabase'
 import * as IDB           from '@/services/offlineDB'
 import { defaultZoneOf }  from '@/data/zones'
 
-// ─── 30 mesas base en 3 zonas — el mínimo que el sistema siempre muestra ──────
-// Las mesas agregadas desde Ajustes (número > 30) llegan de la tabla `mesas`
-// (ver mergeTables): esta lista es solo el punto de partida y el respaldo.
+// ─── 30 mesas base en 3 zonas — punto de partida y respaldo ──────────────────
+// La tabla `mesas` manda (ver mergeTables): puede agregar mesas, cambiarles la
+// zona o quitarlas, también las base.
 export const DEFAULT_TABLES = Array.from({ length: 30 }, (_, i) => ({
   id:             `table-${i + 1}`,
   number:         i + 1,
@@ -41,11 +41,13 @@ const DemoTableStore = {
 // Une las 30 base con cualquier mesa que exista en `mesas` (las agregadas desde
 // Ajustes). `prev` (opcional) conserva los campos locales de cada mesa
 // (waiterId, openedAt…) al refrescar; el estado y la zona vienen de la base.
-// Una mesa que ya no existe en la base y no es una de las 30 base se descarta.
+// Una mesa quitada en Ajustes (active === false) no se muestra; una que ya no
+// existe en la base y no es una de las 30 base se descarta.
 function mergeTables(data, prev = []) {
   const prevBy = new Map(prev.map(t => [t.number, t]))
   const dataBy = new Map(data.map(d => [d.number, d]))
   const numbers = [...new Set([...DEFAULT_TABLES.map(t => t.number), ...data.map(d => d.number)])]
+    .filter(n => dataBy.get(n)?.active !== false)
     .sort((a, b) => a - b)
   return numbers.map(n => {
     const def = DEFAULT_TABLES.find(t => t.number === n) || {
@@ -55,7 +57,7 @@ function mergeTables(data, prev = []) {
     const base = prevBy.get(n) || def
     const m = dataBy.get(n)
     return m
-      ? { ...base, zone: m.zone || base.zone, status: m.status, waiterName: m.waiterName || null, waiterColor: m.waiterColor || null, unidaA: m.unidaA ?? null }
+      ? { ...base, zone: m.zone || base.zone, zoneId: m.zoneId, status: m.status, waiterName: m.waiterName || null, waiterColor: m.waiterColor || null, unidaA: m.unidaA ?? null }
       : base
   })
 }
@@ -86,6 +88,10 @@ export function TablesProvider({ children }) {
   // Solo se calcula cuando la lectura devolvió filas: una lectura vacía por error
   // de red no debe hacer creer que faltan las 30.
   const [missingBase, setMissingBase] = useState([])
+  // ¿La base ya tiene migracion-zonas-mesas.sql? (renombrar zonas / quitar mesas)
+  const [zonesReady, setZonesReady] = useState(false)
+  const numbersRef = useRef(new Set())
+  useEffect(() => { numbersRef.current = new Set(tables.map(t => t.number)) }, [tables])
 
   // Refresca la lista desde la base — se usa cuando se AGREGA o QUITA una mesa
   // (eventos INSERT/DELETE de Realtime) y al terminar una alta desde Ajustes.
@@ -95,6 +101,7 @@ export function TablesProvider({ children }) {
       .then(data => {
         if (!data.length) return
         setMissingBase(missingBaseTables(data))
+        setZonesReady(data.some(d => d.active !== undefined))
         setTables(prev => {
           const merged = mergeTables(data, prev)
           IDB.saveTablesBulk(merged).catch(() => {})
@@ -114,9 +121,12 @@ export function TablesProvider({ children }) {
     DB.getMesas()
       .then(data => {
         const merged = data.length ? mergeTables(data) : DEFAULT_TABLES
-        if (data.length) setMissingBase(missingBaseTables(data))
+        if (data.length) {
+          setMissingBase(missingBaseTables(data))
+          setZonesReady(data.some(d => d.active !== undefined))
+          IDB.saveTablesBulk(merged).catch(() => {})
+        }
         setTables(merged)
-        IDB.saveTablesBulk(merged).catch(() => {})
         setLoading(false)
       })
       .catch(async () => {
@@ -124,26 +134,26 @@ export function TablesProvider({ children }) {
         try {
           const local = await IDB.getTables()
           if (local?.length) {
-            const baseIds = new Set(DEFAULT_TABLES.map(d => d.id))
-            setTables([
-              ...DEFAULT_TABLES.map(def => {
-                const l = local.find(t => t.id === def.id)
-                return l ? { ...def, ...l } : def
-              }),
-              // mesas agregadas desde Ajustes que quedaron guardadas en este dispositivo
-              ...local.filter(l => !baseIds.has(l.id)),
-            ])
+            // La copia del equipo siempre es la lista completa (saveTablesBulk):
+            // no se rellena con las 30 base, que pudieron quitarse en Ajustes.
+            setTables([...local].sort((a, b) => a.number - b.number))
           }
         } catch { /* IDB no disponible */ }
         setLoading(false)
       })
 
+    // Agregar o quitar varias mesas llega como un evento por fila: se relee una vez
+    let reloadTimer = null
+    const scheduleReload = () => { clearTimeout(reloadTimer); reloadTimer = setTimeout(reload, 250) }
+
     // Realtime — cambios en mesas
     const unsub = DB.subscribeMesas(payload => {
       // Mesa agregada o quitada (desde Ajustes, en este u otro dispositivo)
-      if (payload.eventType === 'INSERT' || payload.eventType === 'DELETE') { reload(); return }
+      if (payload.eventType === 'INSERT' || payload.eventType === 'DELETE') { scheduleReload(); return }
       if (!payload.new) return
-      const { numero_mesa, estado, mesero_nombre, mesero_color, zona } = payload.new
+      const { numero_mesa, estado, mesero_nombre, mesero_color, zona, zona_id, activa } = payload.new
+      // Quitada o vuelta a activar
+      if (activa !== undefined && activa !== numbersRef.current.has(numero_mesa)) { scheduleReload(); return }
       const status  = ESTADO_MAP[estado] || 'available'
       const isLibre = estado === 'libre'
 
@@ -154,6 +164,7 @@ export function TablesProvider({ children }) {
             ...t,
             status,
             zone:           (zona || '').trim() || t.zone,
+            zoneId:         zona_id || t.zoneId || null,
             waiterName:     isLibre ? null : (mesero_nombre ?? t.waiterName),
             waiterId:       isLibre ? null : t.waiterId,
             currentOrderId: isLibre ? null : t.currentOrderId,
@@ -168,7 +179,7 @@ export function TablesProvider({ children }) {
       })
     })
 
-    return unsub
+    return () => { clearTimeout(reloadTimer); unsub() }
   }, [reload])
 
   /* ── occupyTable ── Híbrido online/offline ─────────────────────────── */
@@ -257,7 +268,7 @@ export function TablesProvider({ children }) {
 
   return (
     <TablesCtx.Provider value={{
-      tables, loading, missingBase,
+      tables, loading, missingBase, zonesReady,
       available, occupied, reserved, cleaning,
       updateTable, occupyTable, freeTable, reload,
     }}>

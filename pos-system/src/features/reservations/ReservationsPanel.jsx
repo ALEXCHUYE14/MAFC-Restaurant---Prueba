@@ -36,9 +36,9 @@ function combineFechaHora(fecha, hora) {
 
 export default function ReservationsPanel() {
   const { user } = useAuth()
-  // Última mesa que existe hoy (30 de base + las agregadas desde Ajustes)
+  // Última mesa que existe hoy (según Ajustes → Mesas del Local)
   const { tables } = useTables()
-  const maxMesa = tables.reduce((m, t) => Math.max(m, t.number), 30)
+  const maxMesa = tables.reduce((m, t) => Math.max(m, t.number), 1)
   const [reservas, setReservas] = useState([])
   const [loading,  setLoading]  = useState(true)
   const [error,    setError]    = useState('')
@@ -92,8 +92,8 @@ export default function ReservationsPanel() {
     const personas = Number(form.personas)
     if (!isFinite(personas) || personas < 1) { setFormError('El número de personas debe ser al menos 1'); return }
     const mesaNumero = form.mesaNumero ? Number(form.mesaNumero) : null
-    if (mesaNumero != null && (!isFinite(mesaNumero) || mesaNumero < 1 || mesaNumero > maxMesa)) {
-      setFormError(`La mesa debe ser un número entre 1 y ${maxMesa}`); return
+    if (mesaNumero != null && !tables.some(t => t.number === mesaNumero)) {
+      setFormError(`La mesa ${form.mesaNumero} no existe en el local`); return
     }
 
     setSaving(true)

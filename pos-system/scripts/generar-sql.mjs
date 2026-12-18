@@ -50,6 +50,7 @@ export const TODAS = [
   'migracion-facturacion-nubefact.sql',
   'migracion-modo-solo-tiquetera.sql',
   'migracion-validar-tamanos.sql',
+  'migracion-zonas-mesas.sql',
 ]
 
 // Las que tu base actual todavía NO tiene (todas se pueden repetir sin daño)
@@ -61,6 +62,7 @@ export const NUEVAS = [
   'migracion-facturacion-nubefact.sql',
   'migracion-modo-solo-tiquetera.sql',
   'migracion-validar-tamanos.sql',
+  'migracion-zonas-mesas.sql',
 ]
 
 const GUARDA_NUEVA = `-- Candado: este archivo es SOLO para un proyecto vacío.

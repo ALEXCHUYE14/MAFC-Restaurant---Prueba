@@ -126,6 +126,7 @@ export async function saveTablesBulk(tables) {
   return new Promise((resolve, reject) => {
     const tx    = db.transaction('tables', 'readwrite')
     const store = tx.objectStore('tables')
+    store.clear() // la lista llega completa: así no reaparecen mesas ya quitadas
     tables.forEach(t => store.put(t))
     tx.oncomplete = resolve
     tx.onerror    = reject
